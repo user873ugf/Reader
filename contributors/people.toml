@@ -13,3 +13,9 @@
 #
 # To remove your names, delete your entry (or set fields empty) in a PR. The next
 # contributors.py run, and the next build, drop them.
+
+# PLACEHOLDER name: the project owner can put their own names here.
+[people.user873ugf]
+real_name = "Project Owner"
+display_name = "Project Owner"
+sync_github_name = false

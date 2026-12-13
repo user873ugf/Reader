@@ -4,8 +4,10 @@ use std::path::PathBuf;
 
 use craft_nightly::AppProfileSpec;
 
-/// The app id of the nightly Flatpak bundle (`packaging/linux/flatpak-bundle.sh`).
-pub const NIGHTLY_FLATPAK_ID: &str = "com.example.myapp.nightly";
+/// The app id of the nightly Flatpak bundle (`packaging/linux/flatpak-bundle.sh`). The `ai.storyteller.`
+/// prefix is fixed by the upstream `craft_nightly` library (`nightly_flatpak_id`), which also names the
+/// nightly profile folder after it; it can only change once that library is forked.
+pub const NIGHTLY_FLATPAK_ID: &str = "ai.storyteller.myapp.nightly";
 
 /// The app id eframe derives stable's storage folder from.
 const STABLE_APP_ID: &str = "com.example.myapp";

@@ -70,14 +70,14 @@ case "${1-}" in
   # plain version query answers without touching any profile.
   --launch-profile | --version | -V) exec /app/libexec/myapp "$@" ;;
 esac
-profile_base="${XDG_DATA_HOME:-${HOME:?HOME is required}/.var/app/com.example.myapp.nightly/data}"
+profile_base="${XDG_DATA_HOME:-${HOME:?HOME is required}/.var/app/ai.storyteller.myapp.nightly/data}"
 exec /app/libexec/myapp \
   --launch-profile nightly-v1 --profile-root "$profile_base/myapp-nightly" -- "$@"
 WRAPPER
   chmod 755 "$WORK/stage/bin/myapp"
   sed -e "s|^Icon=$APP_ID$|Icon=$FLATPAK_ID|" \
       -e "s|^Name=MyApp$|Name=MyApp Nightly|" \
-      -e 's|^StartupWMClass=.*|StartupWMClass=com.example.myapp.nightly|' \
+      -e 's|^StartupWMClass=.*|StartupWMClass=ai.storyteller.myapp.nightly|' \
       -e '/^MimeType=/d' \
       "$WORK/stage/share/applications/$APP_ID.desktop" >"$WORK/stage/share/applications/$FLATPAK_ID.desktop"
   rm -f "$WORK/stage/share/applications/$APP_ID.desktop"

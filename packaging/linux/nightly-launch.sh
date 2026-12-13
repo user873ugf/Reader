@@ -6,7 +6,7 @@ dir=$(CDPATH='' cd -- "$(dirname -- "$0")" && pwd -P)
 readonly dir
 target="$dir/myapp-bin"
 readonly target
-profile_root="${XDG_DATA_HOME:-$HOME/.local/share}/com.example.myapp.nightly"
+profile_root="${XDG_DATA_HOME:-$HOME/.local/share}/ai.storyteller.myapp.nightly"
 readonly profile_root
 case "${1-}" in
   # The MyOrg Launcher passes its own profile and per-install root; the app validates the pair.

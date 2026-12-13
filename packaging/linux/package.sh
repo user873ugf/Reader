@@ -82,7 +82,7 @@ install -Dm755 "$BIN/myapp-cli" "$STAGE/usr/bin/myapp-cli"
 "${CROSS_COMPILE:-}strip" "$STAGE/usr/bin/myapp" "$STAGE/usr/bin/myapp-cli" 2>/dev/null || true
 install -Dm644 "$HERE/$APP_ID.desktop" "$STAGE/usr/share/applications/$APP_ID.desktop"
 if [[ "$IS_NIGHTLY" = 1 ]]; then
-  sed -e 's|^StartupWMClass=.*|StartupWMClass=com.example.myapp.nightly|' \
+  sed -e 's|^StartupWMClass=.*|StartupWMClass=ai.storyteller.myapp.nightly|' \
       "$STAGE/usr/share/applications/$APP_ID.desktop" >"$STAGE/usr/share/applications/$APP_ID.desktop.tmp"
   mv "$STAGE/usr/share/applications/$APP_ID.desktop.tmp" "$STAGE/usr/share/applications/$APP_ID.desktop"
 fi

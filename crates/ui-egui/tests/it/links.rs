@@ -62,11 +62,11 @@ fn about_dialog_has_contributors_and_models_tabs() {
     let mut h = harness(|app| app.set_option(&egui::Context::default(), "dialog", "about").unwrap());
     settled(&mut h, "Contributors").click();
     // The owner is always in the compiled-in credits (contributors/contributors.json), shown by username.
-    settled(&mut h, "@echelon");
+    settled(&mut h, "@user873ugf");
     settled(&mut h, "Table").click();
     settled(&mut h, "PRs");
     settled(&mut h, "Display name").click();
-    settled(&mut h, "Brandon Thomas");
+    settled(&mut h, "Project Owner");
     settled(&mut h, "Models").click();
     h.run_steps(4);
     assert!(h.query_all_by_label("Anthropic").count() >= 1);

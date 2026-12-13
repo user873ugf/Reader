@@ -172,7 +172,7 @@ pub fn show(app: &mut MyAppApp, ui: &mut egui::Ui) {
                             asked.borrow_mut().push(Asked::CloseCommunityCard);
                         }
                     });
-                    let _ = Text::new(tl!("Get help, share feedback and follow development on Community.").to_string()).show(ui);
+                    let _ = Text::new(tl!("Get help, share feedback and follow development in the community.").to_string()).show(ui);
                     Row::new().wrap(true).show(ui, |ui, _| {
                         for (i, link) in myapp_engine::links::LINKS.iter().enumerate() {
                             let label = if i == 0 { tl!("Join the community") } else { tl!(link.label) };

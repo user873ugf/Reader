@@ -4,8 +4,32 @@
   "branch": "main",
   "head": "",
   "head_date": "",
-  "commits": 0,
+  "commits": 1,
   "unattributed_commits": 0,
-  "contributors": [],
-  "models": []
+  "contributors": [
+    {
+      "login": "user873ugf",
+      "people_entry": true,
+      "github_name": null,
+      "prs": 0,
+      "commits": 1,
+      "lines_added": 16961,
+      "lines_deleted": 19240,
+      "binary_added": 22,
+      "binary_deleted": 30,
+      "first_commit": "2026-12-13T12:00:00Z",
+      "last_commit": "2026-12-13T12:00:00Z"
+    }
+  ],
+  "models": [
+    {
+      "id": "anthropic/claude-opus/5.5",
+      "company": "Anthropic",
+      "model": "Claude Opus",
+      "version": "5.5",
+      "commits": 1,
+      "lines_added": 16961,
+      "lines_deleted": 19240
+    }
+  ]
 }
