@@ -66,12 +66,39 @@ fn craft_i18n() -> String {
     let mut o = String::from("/// (locale, shared catalog, MyApp's catalog), one entry per locale; `\"\"` for a missing file.\n");
     o.push_str("pub static CRAFT_I18N: &craft_i18n::Embedded = &[\n");
     for (code, shared, app) in entries {
+        let (Some(app), shared) = (renamed(&code, &app), shared.map(|p| renamed(&code, &p))) else { continue };
         // `{:?}` escapes the path (Windows backslashes) as a Rust string literal.
-        let shared = shared.map_or_else(|| "\"\"".to_string(), |p| format!("include_str!({p:?})"));
+        let shared = shared.flatten().map_or_else(|| "\"\"".to_string(), |p| format!("include_str!({p:?})"));
         let _ = writeln!(o, "    ({code:?}, {shared}, include_str!({app:?})),");
     }
     o.push_str("];\n");
     o
+}
+
+/// The app and organisation names the upstream catalogs were written with, and the names this app
+/// shows instead. Rewriting both the English keys and the translations keeps every translated
+/// string that names the app (the app's own strings use the new names as their keys).
+const RENAMES: [(&str, &str); 2] = [("PdfCraft", "MyApp"), ("ArtCraft", "MyOrg")];
+
+/// A copy of the catalog at `path` in `OUT_DIR` with [`RENAMES`] applied, for `include_str!`.
+/// `None` (with a warning) when it can't be read or written.
+fn renamed(code: &str, path: &std::path::Path) -> Option<std::path::PathBuf> {
+    let text = match std::fs::read_to_string(path) {
+        Ok(t) => t,
+        Err(e) => {
+            println!("cargo::warning={}: {e}; that catalog is left out", path.display());
+            return None;
+        }
+    };
+    let text = RENAMES.iter().fold(text, |t, (from, to)| t.replace(from, to));
+    let name = path.file_name().and_then(|n| n.to_str()).unwrap_or("catalog.tsv");
+    let out = std::path::PathBuf::from(std::env::var_os("OUT_DIR")?).join("craft-i18n").join(code).join(name);
+    let written = out.parent().is_some_and(|d| std::fs::create_dir_all(d).is_ok()) && std::fs::write(&out, text).is_ok();
+    if !written {
+        println!("cargo::warning={}: could not be written; that catalog is left out", out.display());
+        return None;
+    }
+    Some(out)
 }
 
 /// One embedded locale: its code, its `common.tsv` if it has one, and its MyApp catalog.
