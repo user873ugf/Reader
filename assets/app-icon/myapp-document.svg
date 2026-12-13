@@ -1,0 +1,6 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512">
+  <!-- PLACEHOLDER document icon: generic page with a coloured band. -->
+  <path d="M112 32H320L416 128V480H112Z" fill="#ffffff" stroke="#334155" stroke-width="24" stroke-linejoin="round"/>
+  <path d="M320 32V128H416" fill="none" stroke="#334155" stroke-width="24" stroke-linejoin="round"/>
+  <rect x="64" y="272" width="288" height="128" rx="24" fill="#2563eb"/>
+</svg>

@@ -1,0 +1,38 @@
+[package]
+name = "myapp-cli"
+description = "MyApp command-line tool: inspect, render and robustness-check PDFs"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[[bin]]
+name = "myapp-cli"
+path = "src/main.rs"
+
+[lints]
+workspace = true
+
+[dependencies]
+myapp-render = { workspace = true }
+serde_json = { workspace = true }
+myapp-engine = { workspace = true }
+myapp-audit = { workspace = true }
+myapp-cos = { workspace = true }
+myapp-preflight = { workspace = true }
+myapp-automation = { workspace = true }
+myapp-platform = { workspace = true }
+base64 = "0.23"
+craft = { workspace = true, features = ["automation", "atomic", "control-agents", "settings"] }
+
+[dev-dependencies]
+# Decodes `render` output in tests/it/owner_password.rs.
+craft-image-codecs = { workspace = true }
+
+[build-dependencies]
+# VERSIONINFO for myapp-cli.exe; build.rs only uses it when targeting Windows.
+winresource = "0.1"
+
+[features]
+default = ["mcp"]
+# The opt-in MCP server (`myapp-cli mcp`). Build with --no-default-features to leave it out.
+mcp = ["myapp-automation/mcp"]

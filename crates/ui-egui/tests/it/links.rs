@@ -3,9 +3,9 @@
 
 use egui_kittest::Harness;
 use egui_kittest::kittest::Queryable;
-use pdfcraft_ui_egui::PdfCraftApp;
+use myapp_ui_egui::MyAppApp;
 
-fn harness(setup: impl FnOnce(&mut PdfCraftApp) + 'static) -> Harness<'static, PdfCraftApp> {
+fn harness(setup: impl FnOnce(&mut MyAppApp) + 'static) -> Harness<'static, MyAppApp> {
     let mut h = Harness::builder().with_size(egui::vec2(1400.0, 900.0)).build_eframe(move |cc| {
         crate::support::install_runtime(&cc.egui_ctx);
         {
@@ -22,7 +22,7 @@ fn harness(setup: impl FnOnce(&mut PdfCraftApp) + 'static) -> Harness<'static, P
 #[test]
 fn home_community_card_closes_for_this_run() {
     let mut h = harness(|_| {});
-    let card = h.get_by_role_and_label(egui::accesskit::Role::Group, "Join the ArtCraft community");
+    let card = h.get_by_role_and_label(egui::accesskit::Role::Group, "Join the MyOrg community");
     let close = card.get_by_label("Close");
     let close_rect = close.rect();
     let end_gap = card.rect().right() - close_rect.right();
@@ -30,8 +30,8 @@ fn home_community_card_closes_for_this_run() {
     close.click();
     h.run_steps(2);
     assert!(h.state().community_card_closed);
-    assert!(h.query_by_label("Join the ArtCraft community").is_none());
-    assert!(h.query_by_label("Join our Discord").is_none());
+    assert!(h.query_by_label("Join the MyOrg community").is_none());
+    assert!(h.query_by_label("Join the community").is_none());
     // Not remembered: a fresh app shows the card again.
     assert!(!crate::control::new_app().community_card_closed);
 }
@@ -44,7 +44,7 @@ fn home_community_card_closes_for_this_run() {
 /// fixed number of frames is a guess at how long that takes: it was too few after the 0.5.0
 /// contributors refresh (78 names instead of 5) on some machines, the click on Table landed where
 /// the button had been, and the table never opened (#671).
-fn settled<'a>(h: &'a mut Harness<'static, PdfCraftApp>, label: &'a str) -> egui_kittest::Node<'a> {
+fn settled<'a>(h: &'a mut Harness<'static, MyAppApp>, label: &'a str) -> egui_kittest::Node<'a> {
     let mut last = None;
     for _ in 0..60 {
         h.run_steps(1);
@@ -73,16 +73,16 @@ fn about_dialog_has_contributors_and_models_tabs() {
 }
 
 #[test]
-fn embedded_mode_hides_community_links_and_discord_button() {
+fn embedded_mode_hides_community_links_and_community_button() {
     let h = harness(|app| {
         app.embedded = true;
     });
-    assert!(h.query_by_label("Join the ArtCraft community").is_none());
-    assert!(h.query_by_label("Join our Discord").is_none());
-    assert!(h.query_by_label("PdfCraft web page").is_none());
-    assert!(h.query_by_label("PdfCraft on GitHub").is_none());
-    assert!(h.query_by_label("ArtCraft website").is_none());
-    assert!(h.query_by_label("Discord").is_none());
+    assert!(h.query_by_label("Join the MyOrg community").is_none());
+    assert!(h.query_by_label("Join the community").is_none());
+    assert!(h.query_by_label("MyApp web page").is_none());
+    assert!(h.query_by_label("MyApp on GitHub").is_none());
+    assert!(h.query_by_label("MyOrg website").is_none());
+    assert!(h.query_by_label("Community").is_none());
 }
 
 #[test]
@@ -130,14 +130,14 @@ fn about_copy_button_puts_the_version_info_on_the_clipboard() {
     let text = keep.copied().expect("Copy wrote to the clipboard");
     let machine = format!("OS: {} {}", std::env::consts::OS, std::env::consts::ARCH);
     let mut from = 0;
-    for part in ["PdfCraft ", NIGHTLY, "c8cf30aa", "built 2026-12-02", machine.as_str(), "GPU, Test Adapter (Metal, IntegratedGpu)"] {
+    for part in ["MyApp ", NIGHTLY, "c8cf30aa", "built 2026-12-02", machine.as_str(), "GPU, Test Adapter (Metal, IntegratedGpu)"] {
         let at = text[from..].find(part).unwrap_or_else(|| panic!("{part:?} missing or out of order in {text}"));
         from += at + part.len();
     }
     assert!(text.contains(&format!("\n{machine}\n")), "{text}");
     assert!(text.ends_with("Renderer: GPU, Test Adapter (Metal, IntegratedGpu)"), "{text}");
     assert!(!text.contains("c8cf30aa1"), "only 8 characters of the commit: {text}");
-    assert!(text.starts_with(&format!("PdfCraft {NIGHTLY} ")), "the app's own version, not the release's: {text}");
+    assert!(text.starts_with(&format!("MyApp {NIGHTLY} ")), "the app's own version, not the release's: {text}");
 }
 
 /// A nightly's version string, which differs from the release version in `Cargo.toml`.

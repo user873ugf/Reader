@@ -1597,13 +1597,13 @@ fn rtf_headings_have_heading_styles() {
     assert_eq!(style, Some(Some(0)), "Annual Report is a level 1 heading: {r}");
 }
 
-/// The document's title goes into the RTF's information group, and PdfCraft is named as the
+/// The document's title goes into the RTF's information group, and MyApp is named as the
 /// application that wrote it.
 #[test]
-fn rtf_names_the_title_and_pdfcraft() {
+fn rtf_names_the_title_and_myapp() {
     let r = crate::rtf_with_title(&[page()], "Annual Report");
     assert_eq!(craft_rtf::doc::import(r.as_bytes()).unwrap().core.title, "Annual Report", "{r}");
-    assert!(r.contains(r"{\*\generator PdfCraft;}") && !r.contains("WordCraft"), "{r}");
+    assert!(r.contains(r"{\*\generator MyApp;}") && !r.contains("WordCraft"), "{r}");
 }
 
 /// Two tables one under the other stay two tables: in RTF, rows that follow each other are one
@@ -1627,7 +1627,7 @@ fn rtf_keeps_tables_that_touch_apart() {
 }
 
 /// A hard line ending in the text (LF, CR or CRLF) is a line break inside its paragraph or table
-/// cell, which RTF readers keep (storytold/pdfcraft#4723, by KyleKassen): they ignore a bare line
+/// cell, which RTF readers keep (user873ugf/Reader#4723, by KyleKassen): they ignore a bare line
 /// ending as whitespace.
 #[test]
 fn rtf_keeps_hard_line_breaks_in_paragraphs_and_cells() {
@@ -1655,12 +1655,12 @@ fn rtf_keeps_hard_line_breaks_in_paragraphs_and_cells() {
     assert!(cells.contains(&"Meter\nnumber".to_string()) && cells.contains(&"kWh\nunit".to_string()), "{cells:?}");
 }
 
-/// The Word export names PdfCraft as its application, its body font (Arial) in a font table that
+/// The Word export names MyApp as its application, its body font (Arial) in a font table that
 /// says it is a sans-serif, so a reader without it draws a like face.
 #[test]
-fn word_names_pdfcraft_and_its_fonts() {
+fn word_names_myapp_and_its_fonts() {
     let zip = docx(&[page()], "Report");
-    assert!(part(&zip, "docProps/app.xml").contains("<Application>PdfCraft</Application>"));
+    assert!(part(&zip, "docProps/app.xml").contains("<Application>MyApp</Application>"));
     let fonts = part(&zip, "word/fontTable.xml");
     assert!(fonts.contains(r#"<w:font w:name="Arial"><w:family w:val="swiss"/>"#), "{fonts}");
     assert_eq!(craft_docx::read(&zip).unwrap().styles.default_chr.font.as_deref(), Some("Arial"));
@@ -1704,7 +1704,7 @@ fn word_rotated_text_is_a_turned_line() {
 }
 
 /// A line break or a tab inside a block's text stays one in its Word paragraph, in a table cell
-/// too (storytold/pdfcraft#5112 by KyleKassen made Word export write them).
+/// too (user873ugf/Reader#5112 by KyleKassen made Word export write them).
 #[test]
 fn word_keeps_line_breaks_and_tabs_inside_paragraphs_and_cells() {
     let mut p = page();

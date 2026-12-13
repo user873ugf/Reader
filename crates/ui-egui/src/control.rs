@@ -1,7 +1,7 @@
 //! The UI control channel: lets an agent see and drive the running app.
 //!
 //! **Opt-in only.** Nothing here runs unless the app is started with `--control <file>`, the
-//! ArtCraft Launcher's AI agents switch lets agents into the window ([`crate::agents`], whose
+//! MyOrg Launcher's AI agents switch lets agents into the window ([`crate::agents`], whose
 //! requests run held to the agent folders), or a test attaches a [`ControlChannel`]. The transport
 //! is the framework's `server::listen`: loopback only, and every connection must first prove it
 //! holds the token.
@@ -59,7 +59,7 @@ use craft::ui::runtime::windows::WindowHost;
 use egui::ViewportId;
 use serde_json::Value;
 
-use crate::PdfCraftApp;
+use crate::MyAppApp;
 
 mod host;
 mod requests;
@@ -67,7 +67,7 @@ mod requests;
 /// The token the next `ui.screenshot` is admitted under; each differs from every pending one.
 static NEXT_CAPTURE: AtomicU64 = AtomicU64::new(1);
 
-impl PdfCraftApp {
+impl MyAppApp {
     /// The document and dialog identity a screenshot is attributed to.
     fn capture_document(&self) -> DocumentId {
         DocumentId::new(self.capture_epoch(), 0)

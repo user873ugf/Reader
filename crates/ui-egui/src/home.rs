@@ -20,9 +20,9 @@ use craft::ui::sections::{HeaderStrength, Section};
 use craft::ui::shell::{RecentFile, StartAction, StartPlace, StartScreen};
 use craft::ui::style::{DataColor, SurfaceKind};
 use craft::ui::tile_grid::{CaptionPlace, GridZoom, Tile, TileGrid, TilePartEvent};
-use pdfcraft_engine::catalog::{self, ToolGroup};
+use myapp_engine::catalog::{self, ToolGroup};
 
-use crate::{PdfCraftApp, brand, panels::human_size};
+use crate::{MyAppApp, brand, panels::human_size};
 
 pub mod folders_ui;
 
@@ -124,7 +124,7 @@ fn tool_grid(ui: &mut egui::Ui, name: &str, groups: &[&'static ToolGroup], unpin
 }
 
 /// Draw the Home page: the welcome text, community card, tools, recent files and pinned folders.
-pub fn show(app: &mut PdfCraftApp, ui: &mut egui::Ui) {
+pub fn show(app: &mut MyAppApp, ui: &mut egui::Ui) {
     #[cfg(not(target_arch = "wasm32"))]
     app.refresh_pinned(ui.input(|i| i.time));
 
@@ -145,7 +145,7 @@ pub fn show(app: &mut PdfCraftApp, ui: &mut egui::Ui) {
     let community_card = !app.community_card_closed && !app.embedded;
     let asked = RefCell::new(Vec::new());
 
-    // PLAN: assumed fields `recent_view: RecentView` and `recent_sort: RecentSort` on PdfCraftApp (pdf-hub-w1).
+    // PLAN: assumed fields `recent_view: RecentView` and `recent_sort: RecentSort` on MyAppApp (pdf-hub-w1).
     let (mut view, mut sort) = (app.recent_view, app.recent_sort);
     let mut screen = StartScreen::new(craft::ui::contract::Bind::bound(&mut view), craft::ui::contract::Bind::bound(&mut sort), &files)
         .max_recent(app.recent_limit)
@@ -157,35 +157,32 @@ pub fn show(app: &mut PdfCraftApp, ui: &mut egui::Ui) {
         // Open is in the title bar, as in production.
         .offers_open(false)
         .pinned_title(tl!("Folders").to_string())
-        .drop_hint(tl!("Files you open in PdfCraft appear here. Drop a PDF anywhere to open it.").to_string())
+        .drop_hint(tl!("Files you open in MyApp appear here. Drop a PDF anywhere to open it.").to_string())
         .section(StartPlace::BeforeRecent, |ui, _| {
-            let _ = Text::new(tl!("Welcome to PdfCraft").to_string()).role(TypeRole::Display).show(ui);
+            let _ = Text::new(tl!("Welcome to MyApp").to_string()).role(TypeRole::Display).show(ui);
             let _ = Text::new(tl!("An open-source PDF workbench — local, private, and scriptable.").to_string()).show(ui);
             if community_card {
-                Stack::new().label(tl!("Join the ArtCraft community")).fill_width().surface(SurfaceKind::Raised).pad(Pad::Regular).show(
-                    ui,
-                    |ui, _| {
-                        Row::new().fill_width().align(RowAlign::SpaceBetween).show(ui, |ui, _| {
-                            Row::new().show(ui, |ui, _| {
-                                brand::mark(ui, PictureSize::Thumb(ThumbSize::Medium));
-                                let _ = Text::new(tl!("Join the ArtCraft community").to_string()).role(TypeRole::Heading).show(ui);
-                            });
-                            if clicked(&IconButton::new(IconId::new("close")).id_salt("community-close").label(tl!("Close")).show(ui)) {
-                                asked.borrow_mut().push(Asked::CloseCommunityCard);
-                            }
+                Stack::new().label(tl!("Join the MyOrg community")).fill_width().surface(SurfaceKind::Raised).pad(Pad::Regular).show(ui, |ui, _| {
+                    Row::new().fill_width().align(RowAlign::SpaceBetween).show(ui, |ui, _| {
+                        Row::new().show(ui, |ui, _| {
+                            brand::mark(ui, PictureSize::Thumb(ThumbSize::Medium));
+                            let _ = Text::new(tl!("Join the MyOrg community").to_string()).role(TypeRole::Heading).show(ui);
                         });
-                        let _ = Text::new(tl!("Get help, share feedback and follow development on Discord.").to_string()).show(ui);
-                        Row::new().wrap(true).show(ui, |ui, _| {
-                            for (i, link) in pdfcraft_engine::links::LINKS.iter().enumerate() {
-                                let label = if i == 0 { tl!("Join our Discord") } else { tl!(link.label) };
-                                let variant = if i == 0 { craft::theme::Variant::PRIMARY } else { craft::theme::Variant::SECONDARY };
-                                if clicked(&Button::new(label.to_string()).variant(variant).icon(IconId::new(link.icon)).show(ui)) {
-                                    asked.borrow_mut().push(Asked::Link(link.command));
-                                }
+                        if clicked(&IconButton::new(IconId::new("close")).id_salt("community-close").label(tl!("Close")).show(ui)) {
+                            asked.borrow_mut().push(Asked::CloseCommunityCard);
+                        }
+                    });
+                    let _ = Text::new(tl!("Get help, share feedback and follow development on Community.").to_string()).show(ui);
+                    Row::new().wrap(true).show(ui, |ui, _| {
+                        for (i, link) in myapp_engine::links::LINKS.iter().enumerate() {
+                            let label = if i == 0 { tl!("Join the community") } else { tl!(link.label) };
+                            let variant = if i == 0 { craft::theme::Variant::PRIMARY } else { craft::theme::Variant::SECONDARY };
+                            if clicked(&Button::new(label.to_string()).variant(variant).icon(IconId::new(link.icon)).show(ui)) {
+                                asked.borrow_mut().push(Asked::Link(link.command));
                             }
-                        });
-                    },
-                );
+                        }
+                    });
+                });
             }
             Stack::new().label(tl!("Recommended tools")).fill_width().surface(SurfaceKind::Raised).pad(Pad::Regular).show(ui, |ui, _| {
                 let _ = Text::new(tl!("Recommended tools").to_string()).role(TypeRole::Heading).show(ui);
@@ -218,9 +215,8 @@ pub fn show(app: &mut PdfCraftApp, ui: &mut egui::Ui) {
         })
         .section(StartPlace::AfterSections, |ui, _| {
             let _ = Text::new(tl!("Privacy").to_uppercase()).role(TypeRole::Label).show(ui);
-            let _ =
-                Text::new(tl!("PdfCraft works offline. No telemetry, no account, and no cloud processing unless you add a provider.").to_string())
-                    .show(ui);
+            let _ = Text::new(tl!("MyApp works offline. No telemetry, no account, and no cloud processing unless you add a provider.").to_string())
+                .show(ui);
         });
     #[cfg(not(target_arch = "wasm32"))]
     {
@@ -255,7 +251,7 @@ pub fn show(app: &mut PdfCraftApp, ui: &mut egui::Ui) {
             Asked::Select(id) => app.select_tool(ui.ctx(), id),
             Asked::Open => app.open_dialog(),
             Asked::Unpin(id) => app.unpin_tool(id),
-            // PLAN: assumed `PdfCraftApp::open_pin_tools(&mut self)` (pdf-dialogs-w9).
+            // PLAN: assumed `MyAppApp::open_pin_tools(&mut self)` (pdf-dialogs-w9).
             Asked::PinTools => app.open_pin_tools(),
             Asked::CloseCommunityCard => app.community_card_closed = true,
             Asked::Link(id) => {
@@ -274,12 +270,12 @@ mod tests {
         use egui_kittest::kittest::Queryable;
         let label = catalog::group("edit").map_or("", |g| g.label);
         let mut h = egui_kittest::Harness::builder().with_size(egui::vec2(1500.0, 1200.0)).build_eframe(|cc| {
-            crate::PdfCraftApp::install_runtime(&cc.egui_ctx);
+            crate::MyAppApp::install_runtime(&cc.egui_ctx);
             {
-                let info = craft::host::AppInfo { id: "pdfcraft", name: "PdfCraft", version: "0" };
+                let info = craft::host::AppInfo { id: "myapp", name: "MyApp", version: "0" };
                 let jobs = std::sync::Arc::new(craft::host::ManualJobs::new());
                 let host = craft::host::Host::builder(info).jobs(jobs).build();
-                let mut app = PdfCraftApp::for_unit_tests_on(std::sync::Arc::new(host));
+                let mut app = MyAppApp::for_unit_tests_on(std::sync::Arc::new(host));
                 app.set_option(&egui::Context::default(), "language", "en").ok();
                 app.pinned_tools = vec!["edit".into()];
                 app

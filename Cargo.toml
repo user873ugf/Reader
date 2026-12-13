@@ -2,14 +2,14 @@
 resolver = "3"
 members = ["crates/*", "apps/*", "xtask"]
 exclude = ["vendor"]
-default-members = ["crates/*", "apps/pdfcraft", "apps/pdfcraft-cli", "xtask"]
+default-members = ["crates/*", "apps/myapp", "apps/myapp-cli", "xtask"]
 
 [workspace.package]
 version = "0.23.1"
 edition = "2024"
 license = "MIT OR Apache-2.0"
 rust-version = "1.95"
-repository = "https://github.com/storytold/pdfcraft"
+repository = "https://github.com/user873ugf/Reader"
 
 [workspace.dependencies]
 # The framework facade: every framework crate is reached through it (contract head); its features pick the crates.
@@ -28,7 +28,7 @@ craft-keymap = { git = "https://github.com/storytold/craft-libs", version = "0.1
 # catalogs that `crates/ui-egui/build.rs` embeds from `CRAFT_I18N_DIR` (storytold/craft-i18n, at
 # the commit in `craft-i18n.rev`). Already in the tree through craft-ui.
 craft-i18n = { git = "https://github.com/storytold/craft-libs", version = "0.1.0", rev = "9888a585552d872ec94734daf064f96a0a25c41e" }
-# Shared system spooler; document composition remains in pdfcraft-print.
+# Shared system spooler; document composition remains in myapp-print.
 craft-print = { git = "https://github.com/storytold/craft-libs", version = "0.1.0", rev = "9888a585552d872ec94734daf064f96a0a25c41e" }
 # ICC transforms for app-managed print colour; at craft-print's commit, so one craft-libs checkout.
 craft-cms = { git = "https://github.com/storytold/craft-libs", version = "0.1.0", rev = "9888a585552d872ec94734daf064f96a0a25c41e" }
@@ -44,7 +44,7 @@ craft-fonts-build = { version = "0.1.0", git = "https://github.com/storytold/cra
 craft-update = { git = "https://github.com/storytold/craft-libs", version = "=0.1.0", rev = "9888a585552d872ec94734daf064f96a0a25c41e", features = ["ui"] }
 craft-pdf = { git = "https://github.com/storytold/craft-libs", version = "0.1.0", rev = "9888a585552d872ec94734daf064f96a0a25c41e", features = ["cos", "crypt", "filters", "fonts"] }
 # The writers the Word and RTF exports map onto (storytold/craft-libs#793), at storytold/craft-libs#1467:
-# its font and colour lookups take constant time, as PdfCraft's own writer did. craft-rtf, craft-wordmodel and
+# its font and colour lookups take constant time, as MyApp's own writer did. craft-rtf, craft-wordmodel and
 # craft-docx move together: craft_rtf::doc::export takes its own revision's Document.
 craft-rtf = { git = "https://github.com/storytold/craft-libs", version = "0.1.0", rev = "9888a585552d872ec94734daf064f96a0a25c41e" }
 # Shared Base64 encoder; use the existing RTF revision to reuse its codepage dependency.
@@ -65,54 +65,54 @@ craft-jsonrpc = { git = "https://github.com/storytold/craft-libs", version = "0.
 # Nightly profile isolation, launch protocol, and security fence.
 craft-nightly = { git = "https://github.com/storytold/craft-libs", version = "0.1.0", rev = "8945bdb09b36245a1d442438ce8876377ef430d0" }
 # internal
-pdfcraft-geom = { path = "crates/geom", version = "0.23.1" }
-pdfcraft-filters = { path = "crates/filters", version = "0.23.1" }
-pdfcraft-cos = { path = "crates/cos", version = "0.23.1" }
-pdfcraft-crypt = { path = "crates/crypt", version = "0.23.1" }
-pdfcraft-organize = { path = "crates/organize", version = "0.23.1" }
-pdfcraft-measure = { path = "crates/measure", version = "0.23.1" }
-pdfcraft-annot = { path = "crates/annot", version = "0.23.1" }
-pdfcraft-audit = { path = "crates/audit", version = "0.23.1" }
-pdfcraft-fonts = { path = "crates/fonts", version = "0.23.1" }
-pdfcraft-model = { path = "crates/model", version = "0.23.1" }
-pdfcraft-content = { path = "crates/content", version = "0.23.1" }
-pdfcraft-redact = { path = "crates/redact", version = "0.23.1" }
-pdfcraft-print = { path = "crates/print", version = "0.23.1" }
-pdfcraft-xfdf = { path = "crates/xfdf", version = "0.23.1" }
-pdfcraft-sign = { path = "crates/sign", version = "0.23.1" }
-pdfcraft-optimize = { path = "crates/optimize", version = "0.23.1" }
-pdfcraft-a11y = { path = "crates/a11y", version = "0.23.1" }
-pdfcraft-oracle = { path = "crates/oracle", version = "0.23.1" }
-pdfcraft-testkit = { path = "crates/testkit", version = "0.23.1" }
-pdfcraft-ocr = { path = "crates/ocr", version = "0.23.1" }
-pdfcraft-js = { path = "crates/js", version = "0.23.1" }
-pdfcraft-compare = { path = "crates/compare", version = "0.23.1" }
-pdfcraft-preflight = { path = "crates/preflight", version = "0.23.1" }
-pdfcraft-export = { path = "crates/export", version = "0.23.1" }
-pdfcraft-edit = { path = "crates/edit", version = "0.23.1" }
-pdfcraft-create = { path = "crates/create", version = "0.23.1" }
-pdfcraft-forms = { path = "crates/forms", version = "0.23.1" }
-pdfcraft-xfa = { path = "crates/xfa", version = "0.23.1" }
-pdfcraft-render = { path = "crates/render", version = "0.23.1" }
-pdfcraft-engine = { path = "crates/engine", version = "0.23.1" }
-pdfcraft-platform = { path = "crates/platform", version = "0.23.1" }
-pdfcraft-ui-egui = { path = "crates/ui-egui", version = "0.23.1" }
-pdfcraft-automation = { path = "crates/automation", version = "0.23.1", default-features = false }
-pdfcraft-prc = { package = "craft-prc", git = "https://github.com/storytold/craft-libs", version = "0.1.0", rev = "9888a585552d872ec94734daf064f96a0a25c41e" }
+myapp-geom = { path = "crates/geom", version = "0.23.1" }
+myapp-filters = { path = "crates/filters", version = "0.23.1" }
+myapp-cos = { path = "crates/cos", version = "0.23.1" }
+myapp-crypt = { path = "crates/crypt", version = "0.23.1" }
+myapp-organize = { path = "crates/organize", version = "0.23.1" }
+myapp-measure = { path = "crates/measure", version = "0.23.1" }
+myapp-annot = { path = "crates/annot", version = "0.23.1" }
+myapp-audit = { path = "crates/audit", version = "0.23.1" }
+myapp-fonts = { path = "crates/fonts", version = "0.23.1" }
+myapp-model = { path = "crates/model", version = "0.23.1" }
+myapp-content = { path = "crates/content", version = "0.23.1" }
+myapp-redact = { path = "crates/redact", version = "0.23.1" }
+myapp-print = { path = "crates/print", version = "0.23.1" }
+myapp-xfdf = { path = "crates/xfdf", version = "0.23.1" }
+myapp-sign = { path = "crates/sign", version = "0.23.1" }
+myapp-optimize = { path = "crates/optimize", version = "0.23.1" }
+myapp-a11y = { path = "crates/a11y", version = "0.23.1" }
+myapp-oracle = { path = "crates/oracle", version = "0.23.1" }
+myapp-testkit = { path = "crates/testkit", version = "0.23.1" }
+myapp-ocr = { path = "crates/ocr", version = "0.23.1" }
+myapp-js = { path = "crates/js", version = "0.23.1" }
+myapp-compare = { path = "crates/compare", version = "0.23.1" }
+myapp-preflight = { path = "crates/preflight", version = "0.23.1" }
+myapp-export = { path = "crates/export", version = "0.23.1" }
+myapp-edit = { path = "crates/edit", version = "0.23.1" }
+myapp-create = { path = "crates/create", version = "0.23.1" }
+myapp-forms = { path = "crates/forms", version = "0.23.1" }
+myapp-xfa = { path = "crates/xfa", version = "0.23.1" }
+myapp-render = { path = "crates/render", version = "0.23.1" }
+myapp-engine = { path = "crates/engine", version = "0.23.1" }
+myapp-platform = { path = "crates/platform", version = "0.23.1" }
+myapp-ui-egui = { path = "crates/ui-egui", version = "0.23.1" }
+myapp-automation = { path = "crates/automation", version = "0.23.1", default-features = false }
+myapp-prc = { package = "craft-prc", git = "https://github.com/storytold/craft-libs", version = "0.1.0", rev = "9888a585552d872ec94734daf064f96a0a25c41e" }
 craft-prc = { git = "https://github.com/storytold/craft-libs", version = "0.1.0", rev = "9888a585552d872ec94734daf064f96a0a25c41e" }
-pdfcraft-prc-render = { path = "crates/prc-render", version = "0.23.1" }
+myapp-prc-render = { path = "crates/prc-render", version = "0.23.1" }
 
 # pdf
 hayro = "0.7.1"
 hayro-syntax = "0.7.2"
 lopdf = "0.45"
 # zlib-rs: miniz_oxide took about 1.7 µs for every fixed-Huffman block, empty or not
-# (`pdfcraft_filters::FLATE_READ_WORK`). Other dependencies still build flate2's default
+# (`myapp_filters::FLATE_READ_WORK`). Other dependencies still build flate2's default
 # miniz_oxide backend; flate2 prefers zlib-rs when both are built, as the Windows build already did
 # through craft-update. `flate::tests::a_copy_from_before_the_start_is_damage` shows which runs.
 flate2 = { version = "1.1", default-features = false, features = ["zlib-rs"] }
 weezl = "0.2"
-# CCITT Group 4 encoding (pdfcraft-filters); already in the tree through tiff.
+# CCITT Group 4 encoding (myapp-filters); already in the tree through tiff.
 fax = "0.2.7"
 # Independent CCITT and JBIG2 codecs, already in the tree through hayro.
 hayro-ccitt = "0.3"
@@ -176,9 +176,9 @@ codegen-units = 1
 
 # Vendored, patched third-party crates (see vendor/README.md). Each patch is meant to go upstream.
 [workspace.metadata.cl]
-selection = ["pdfcraft", "pdfcraft-ui-egui", "pdfcraft-web"]
+selection = ["myapp", "myapp-ui-egui", "myapp-web"]
 tracked = ["egui", "eframe"]
-unset_env = ["CRAFT_FONTS_DIR", "CRAFT_FONTS_REQUIRED", "CRAFT_I18N_DIR", "CRAFT_I18N_REQUIRED", "PDFCRAFT_REQUIRE_WINRES"]
+unset_env = ["CRAFT_FONTS_DIR", "CRAFT_FONTS_REQUIRED", "CRAFT_I18N_DIR", "CRAFT_I18N_REQUIRED", "MYAPP_REQUIRE_WINRES"]
 
 # BEGIN port-kit framework patch
 [patch.crates-io]
