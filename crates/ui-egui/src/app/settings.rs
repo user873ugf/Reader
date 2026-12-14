@@ -31,6 +31,10 @@ pub struct Layout {
     pub pinned_folders_collapsed: Option<String>,
     pub pinned_tools: Option<Vec<String>>,
     pub theme: Option<ModeChoice>,
+    /// The light theme's id (`crate::themes`).
+    pub light_theme: Option<String>,
+    /// The dark theme's id (`crate::themes`).
+    pub dark_theme: Option<String>,
     pub scroll_speed: Option<crate::scroll_speed::ScrollSpeed>,
     pub invert_middle_drag: Option<bool>,
     pub animation_effects: Option<MotionChoice>,
@@ -622,6 +626,8 @@ pub fn import_json(text: &str) -> (MyAppSettings, Vec<SectionError>) {
             pinned_folders_collapsed: r.text("pinned_folders_collapsed"),
             pinned_tools: r.list("pinned_tools"),
             theme,
+            light_theme: r.string("light_theme"),
+            dark_theme: r.string("dark_theme"),
             scroll_speed: r.typed("scroll_speed"),
             invert_middle_drag: r.bool("invert_middle_drag"),
             animation_effects,

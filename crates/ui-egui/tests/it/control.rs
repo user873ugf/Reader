@@ -1086,7 +1086,8 @@ fn preferences_menu_and_shortcut_allow_switching_interface_languages() {
     };
     h.get_by(menu_row(menu)).click();
     h.run_steps(2);
-    h.get_by(menu_row(preferences)).click();
+    // The row, not the menu's title: both start with the same word in Japanese (設定(T) and 設定(S)…).
+    h.get_by(|n| menu_row(preferences)(n) && n.label().is_some_and(|l| l.ends_with('…'))).click();
     h.run_steps(2);
     let chinese: Vec<_> = myapp_fonts::ui_chinese_fonts().iter().map(|face| face.name()).collect();
     let mut switches = vec![("日本語", "English", "en"), ("English", "Українська", "uk")];
@@ -1124,7 +1125,8 @@ fn preferences_menu_and_shortcut_allow_switching_interface_languages() {
         let found = ok(h, &c, "ui.inspect", json!({ "query": label }));
         assert!(found["count"].as_u64().unwrap() > 0, "{label}: {found}");
     };
-    for label in ["キーボードショートカット", "開く", "環境設定"] {
+    // Settings… is the command Preferences was before it moved to the Settings menu.
+    for label in ["キーボードショートカット", "開く", preferences] {
         expect_shown(&mut h, label);
     }
     // The keys the document view handles itself are listed under Show ▸ Fixed Keys.
