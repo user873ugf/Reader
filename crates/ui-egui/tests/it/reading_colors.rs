@@ -72,6 +72,9 @@ fn pending_pages_use_document_reading_background() {
 
 /// Picks `option` in the Appearance page's Reading colours row, a select whose options show once it is opened.
 fn pick_reading_colours(h: &mut Harness<'static, MyAppApp>, option: &str) {
+    if h.query_by_role_and_label(egui::accesskit::Role::ComboBox, "Reading colours").is_none() {
+        crate::support::settings_tab(h, "Appearance");
+    }
     h.get_by_role_and_label(egui::accesskit::Role::ComboBox, "Reading colours").scroll_to_me();
     h.run_steps(3);
     h.get_by_role_and_label(egui::accesskit::Role::ComboBox, "Reading colours").click();
@@ -150,6 +153,7 @@ fn reading_presets_follow_appearance_and_do_not_change_the_interface_theme() {
         }
     });
     h.run_steps(6);
+    crate::support::settings_tab(&mut h, "Appearance");
     // The document's own colours: the row starts on Off.
     let row = h.get_by_role_and_label(egui::accesskit::Role::ComboBox, "Reading colours");
     assert_eq!(row.value().as_deref(), Some("Off"));

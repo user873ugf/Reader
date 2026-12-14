@@ -45,7 +45,7 @@ fn preferences_shown(h: &H) -> bool {
 }
 
 fn click(h: &mut H, label: &str) {
-    // Preferences is one scrolling page: bring the row into view first.
+    // A tab's cards scroll: bring the row into view first.
     h.get_by(|node| !node.is_hidden() && node.role() != egui::accesskit::Role::Label && node.label().as_deref() == Some(label)).scroll_to_me();
     h.run_steps(3);
     h.get_by(|node| !node.is_hidden() && node.role() != egui::accesskit::Role::Label && node.label().as_deref() == Some(label)).click();
@@ -159,6 +159,12 @@ fn edited(case: &Case) -> H {
     let mut h = harness();
     h.state_mut().open_preferences();
     h.run_steps(4);
+    let tab = match case.page {
+        "General & Interface" => "General",
+        "Documents and view" => "Documents",
+        _ => "Advanced",
+    };
+    crate::support::settings_tab(&mut h, tab);
     (case.edit)(&mut h);
     h
 }
@@ -179,4 +185,33 @@ fn preference_rows_apply_live_and_survive_closing() {
         assert!(!preferences_shown(&h), "{}: Escape closes the window", case.name);
         assert!((case.applied)(h.state()), "{}: Escape keeps the change", case.name);
     }
+}
+
+/// Whether a control named `label` (not a plain text label) is on screen.
+fn has_row(h: &H, label: &str) -> bool {
+    h.query_all_by(|node| !node.is_hidden() && node.role() != egui::accesskit::Role::Label && node.label().as_deref() == Some(label)).next().is_some()
+}
+
+#[test]
+fn tabs_show_their_own_settings_and_the_search_looks_through_every_tab() {
+    let mut h = harness();
+    h.state_mut().open_preferences();
+    h.run_steps(4);
+    assert!(has_row(&h, "Interface language"), "General opens first");
+    assert!(!has_row(&h, "Units"), "another tab's rows stay out of General");
+
+    crate::support::settings_tab(&mut h, "Documents");
+    assert!(has_row(&h, "Units"), "Documents shows its rows");
+    assert!(!has_row(&h, "Interface language"), "General's rows leave with its tab");
+
+    h.get_by_role_and_label(egui::accesskit::Role::TextInput, "Search settings").type_text("JavaScript");
+    h.run_steps(4);
+    assert!(has_row(&h, "Enable Acrobat JavaScript"), "the search finds a setting on another tab");
+
+    crate::support::settings_tab(&mut h, "About");
+    assert!(!has_row(&h, "Enable Acrobat JavaScript"), "picking a tab ends the search");
+    click(&mut h, "About MyApp");
+    h.run_steps(4);
+    assert!(!preferences_shown(&h), "About MyApp closes the settings window");
+    assert!(h.query_by_role_and_label(egui::accesskit::Role::Dialog, "About MyApp").is_some(), "and opens the About window");
 }

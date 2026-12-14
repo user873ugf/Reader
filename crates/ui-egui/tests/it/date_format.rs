@@ -25,11 +25,9 @@ fn pattern(h: &Harness<'static, MyAppApp>) -> Option<String> {
     h.get_by_role_and_label(Role::TextInput, "Pattern").value()
 }
 
-/// Opens the Preferences page `page`: its entry in the dialog's list, the first thing the dialog names so (the
-/// window's own "Fill & Sign" names another thing, and the open page its heading).
-fn preferences_page(h: &mut Harness<'static, MyAppApp>, page: &str) {
-    h.get_by_role(Role::Dialog).query_all_by_label(page).next().expect("the page's entry").click();
-    h.run_steps(3);
+/// Opens the settings tab that holds Fill & Sign.
+fn fill_and_sign_tab(h: &mut Harness<'static, MyAppApp>) {
+    crate::support::settings_tab(h, "Advanced");
 }
 
 fn retype(h: &mut Harness<'static, MyAppApp>, text: &str) {
@@ -62,13 +60,13 @@ fn fill_and_sign_dates_follow_the_date_format_preference_and_it_is_remembered() 
     fn reopen(h: &mut Harness<'static, MyAppApp>) {
         h.state_mut().open_preferences();
         h.run_steps(4);
-        preferences_page(h, "Fill & Sign");
+        fill_and_sign_tab(h);
     }
     fn ok(h: &mut Harness<'static, MyAppApp>) {
         h.get_by_label("OK").click();
         h.run_steps(3);
     }
-    preferences_page(&mut h, "Fill & Sign");
+    fill_and_sign_tab(&mut h);
     // A valid pattern shows a preview of today and applies while it is typed.
     retype(&mut h, "d \\de mmmm yyyy");
     assert_eq!(h.state().session.date_format(), "d \\de mmmm yyyy", "typing applies the pattern");

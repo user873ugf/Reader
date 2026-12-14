@@ -57,6 +57,7 @@ fn rect(h: &Harness<'static, MyAppApp>, page: usize) -> Option<egui::Rect> {
 
 /// Turns on the Preferences row `label` in the Documents and view card and applies it with OK, as a user does.
 fn choose_in_documents_preferences(h: &mut Harness<'static, MyAppApp>, label: &str) {
+    crate::support::settings_tab(h, "Documents");
     h.get_by_label(label).scroll_to_me();
     h.run_steps(4);
     h.get_by_label(label).click();
@@ -68,6 +69,7 @@ fn choose_in_documents_preferences(h: &mut Harness<'static, MyAppApp>, label: &s
 /// Picks `option` in the Preferences choice row `row` on the Documents and view page and applies it with OK, as a
 /// user does: the row is a select, whose options show once it is opened.
 fn pick_in_documents_preferences(h: &mut Harness<'static, MyAppApp>, row: &str, option: &str) {
+    crate::support::settings_tab(h, "Documents");
     let group = egui::accesskit::Role::RadioGroup;
     if h.query_by_role_and_label(group, row).is_some() {
         // A short choice is a row of segments.
