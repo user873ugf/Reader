@@ -2592,7 +2592,8 @@ fn delete_with_a_menu_open_and_escape_closing_a_thumbnail_menu_leave_the_pages_p
     click_with(&mut h, page_2, Modifiers::COMMAND);
     let selected = h.state().views[0].selected.clone();
     assert_eq!(selected.items.to_vec(), [0, 1], "⌘-click picked pages 1 and 2");
-    let thumb = h.get_by_label("Page 2").rect().center();
+    // A corner of the thumbnail, clear of the long View menu, so the pointer is over the panel.
+    let thumb = h.get_by_label("Page 2").rect().left_bottom() + egui::vec2(12.0, -12.0);
     crate::support::open_menu(&mut h, "View");
     h.hover_at(thumb);
     h.run_steps(1);

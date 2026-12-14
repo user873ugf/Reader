@@ -1,0 +1,115 @@
+//! Reading profiles (named reading colours, remembered per file) and the reflow view (the text in one column, in the
+//! reader's font and size).
+
+use egui::accesskit::Role;
+use egui_kittest::Harness;
+use egui_kittest::kittest::Queryable;
+use myapp_render::ReadingColors;
+use myapp_ui_egui::MyAppApp;
+use myapp_ui_egui::reading::ReadingProfile;
+
+fn harness(setup: impl FnOnce(&mut MyAppApp) + 'static) -> Harness<'static, MyAppApp> {
+    let mut h = Harness::builder().with_size(egui::vec2(1400.0, 900.0)).build_eframe(move |cc| {
+        crate::support::install_runtime(&cc.egui_ctx);
+        let mut app = crate::control::new_app();
+        app.set_option(&egui::Context::default(), "language", "en").unwrap();
+        setup(&mut app);
+        app
+    });
+    h.run_steps(4);
+    h
+}
+
+fn open(app: &mut MyAppApp, path: &str) {
+    app.open_bytes(&egui::Context::default(), "book.pdf", Some(path.to_owned()), crate::split_view::fixture(3)).expect("opens");
+}
+
+fn shown_colors(h: &Harness<'static, MyAppApp>) -> Option<ReadingColors> {
+    let (_, id) = h.state().active_ids()?;
+    h.state().session.reading_colors(id)
+}
+
+fn menu_row(h: &mut Harness<'static, MyAppApp>, path: &[&str]) {
+    crate::support::open_menu(h, path[0]);
+    for label in &path[1..] {
+        h.get_by(|n| n.label().as_deref() == Some(*label) && n.role() != Role::Label).click();
+        h.run_steps(3);
+    }
+}
+
+/// View ▸ Reflow text shows the document's text in one column from the page being read, A+ makes it larger, and
+/// Show pages goes back to the pages at the page the text was at.
+#[test]
+fn the_reflow_view_shows_the_text_and_goes_back_to_its_page() {
+    let mut h = harness(|app| open(app, "/books/a.pdf"));
+    let index = h.state().active.unwrap();
+    h.state_mut().views[index].go_to_page(1);
+    h.run_steps(3);
+    menu_row(&mut h, &["View", "Reflow text"]);
+    h.run_steps(4);
+    let (text, top_page) = h.state().reflow_state().expect("the reflow view shows");
+    for page in ["Page 1", "Page 2", "Page 3"] {
+        assert!(text.contains(page), "{page} is in the text: {text}");
+    }
+    assert_eq!(top_page, 1, "the view opens at the page being read");
+    assert!(h.query_all_by_label("Page 2").next().is_some(), "the reflowed text is on screen");
+    let before = h.state().reflow_style.size;
+    h.get_by_label("Larger text").click();
+    h.run_steps(3);
+    assert!(h.state().reflow_style.size > before, "A+ makes the text larger");
+    h.get_by_label("Show pages").click();
+    h.run_steps(3);
+    assert!(h.state().reflow_state().is_none(), "the pages show again");
+    assert_eq!(h.state().views[index].current(), 1, "at the page the text was at");
+}
+
+/// A profile picked for one file is remembered for it: it opens in that profile again, and another file opens in the
+/// default profile.
+#[test]
+fn a_reading_profile_picked_for_a_file_comes_back_with_it() {
+    let mut h = harness(|app| open(app, "/books/a.pdf"));
+    assert_eq!(shown_colors(&h), Some(ReadingColors::default()), "the default profile is Off");
+    menu_row(&mut h, &["View", "Reading profile", "Night"]);
+    let night = shown_colors(&h).expect("a document");
+    assert!(night.params.is_some_and(|p| p.background != [255, 255, 255]), "Night darkens the page");
+    let saved = h.state().settings_snapshot();
+    let mut again = harness(move |app| {
+        app.apply_settings(&saved);
+        open(app, "/books/a.pdf");
+    });
+    again.run_steps(2);
+    assert_eq!(shown_colors(&again), Some(night), "the file opens in its profile again");
+    let ctx = again.ctx.clone();
+    again.state_mut().open_bytes(&ctx, "other.pdf", Some("/books/b.pdf".into()), crate::split_view::fixture(1)).unwrap();
+    again.run_steps(2);
+    assert_eq!(shown_colors(&again), Some(ReadingColors::default()), "another file opens in the default profile");
+}
+
+/// Settings ▸ Reading saves custom colours as a named profile, which the default-profile row and View ▸ Reading
+/// profile then list.
+#[test]
+fn custom_colours_save_as_a_named_profile() {
+    let mut h = harness(|app| {
+        open(app, "/books/a.pdf");
+        app.set_option(&egui::Context::default(), "dialog", "preferences").unwrap();
+    });
+    crate::support::settings_tab(&mut h, "Reading");
+    h.get_by_role_and_label(Role::ComboBox, "Reading colours").click();
+    h.run_steps(3);
+    h.get_all_by_label("Custom").last().expect("the Custom option").click();
+    h.run_steps(3);
+    h.get_by_role_and_label(Role::TextInput, "New profile name").click();
+    h.run_steps(2);
+    h.get_by_role_and_label(Role::TextInput, "New profile name").type_text("Evening");
+    h.run_steps(3);
+    h.get_by_label("Save the custom colours as a profile").click();
+    h.run_steps(3);
+    h.get_by_label("OK").click();
+    h.run_steps(3);
+    let custom = h.state().reading_colors;
+    assert_eq!(h.state().reading_profiles, vec![ReadingProfile { name: "Evening".into(), colors: custom }]);
+    crate::support::open_menu(&mut h, "View");
+    h.get_by(|n| n.label().as_deref() == Some("Reading profile") && n.role() != Role::Label).click();
+    h.run_steps(3);
+    assert!(h.query_by_label("Evening").is_some(), "View ▸ Reading profile lists it");
+}

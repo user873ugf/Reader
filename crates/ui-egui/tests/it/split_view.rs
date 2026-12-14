@@ -28,7 +28,7 @@ fn dont_save() -> String {
 }
 
 /// `pages` portrait pages (300 × 400) with a line of text each.
-fn fixture(pages: usize) -> Vec<u8> {
+pub(crate) fn fixture(pages: usize) -> Vec<u8> {
     let mut objs: Vec<String> = vec!["<< /Type /Catalog /Pages 2 0 R >>".into()];
     let kids: Vec<String> = (0..pages).map(|k| format!("{} 0 R", 4 + 2 * k)).collect();
     objs.push(format!("<< /Type /Pages /Kids [{}] /Count {pages} /MediaBox [0 0 300 400] >>", kids.join(" ")));

@@ -122,6 +122,12 @@ impl Behavior {
 #[serde(default)]
 pub struct View {
     pub reading_colors: Option<myapp_render::ReadingColors>,
+    /// The saved reading profiles.
+    pub reading_profiles: Option<Vec<crate::reading::ReadingProfile>>,
+    /// The profile picked for each file.
+    pub remembered_profiles: Option<crate::reading::RememberedProfiles>,
+    /// How the reflow view sets text.
+    pub reflow_style: Option<crate::reflow::ReflowStyle>,
     /// Absent follows the system: TOML has no null.
     pub ui_scale: Option<f64>,
     pub date_format: Option<String>,
@@ -716,6 +722,9 @@ pub fn import_json(text: &str) -> (MyAppSettings, Vec<SectionError>) {
         let mut r = Reader::new(&root, View::KEY, &mut errors);
         View {
             reading_colors: r.typed("reading_colors"),
+            reading_profiles: r.typed("reading_profiles"),
+            remembered_profiles: r.typed("remembered_profiles"),
+            reflow_style: r.typed("reflow_style"),
             ui_scale: r.f64("ui_scale"),
             date_format: r.string("date_format"),
             date_language: r.string("date_language"),

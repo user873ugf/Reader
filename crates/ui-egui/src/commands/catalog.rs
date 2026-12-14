@@ -45,6 +45,7 @@ pub(crate) const CATALOG_ONLY: &[(&str, &str, &str)] = &[
     ("bookmark.expand_level", "Expand top-level bookmarks", "chevron_down"),
     ("layers.reset_visibility", "Reset to Initial Visibility", "layers"),
     (PANEL, "Side panel", "panel-right"),
+    (menus::READING_PROFILE, "Reading profile", "palette"),
     (DOCUMENT, "Switch to document", "file"),
     ("tool.group", "Tool group", "wrench"),
 ];
@@ -159,6 +160,11 @@ pub(crate) fn command_input(app: &mut MyAppApp, ctx: &egui::Context) -> CommandI
     commands.extend((0..app.recent.len()).map(|index| CommandRef::with_params("file.open_recent", serde_json::json!({ "index": index }))));
     commands.extend((0..app.views.len()).map(|index| CommandRef::with_params(DOCUMENT, serde_json::json!({ "index": index }))));
     commands.extend(PANELS.iter().map(|(_, name, _)| CommandRef::with_params(PANEL, serde_json::json!({ "panel": name }))));
+    commands.extend(
+        crate::reading::all(&app.reading_profiles)
+            .into_iter()
+            .map(|(id, ..)| CommandRef::with_params(menus::READING_PROFILE, serde_json::json!({ "id": id }))),
+    );
     let mut states = CommandStates::new();
     for command in commands {
         let state = state_of(app, ctx, &command, gated);
@@ -245,7 +251,7 @@ fn enabled(app: &MyAppApp, ctx: &egui::Context, command: &CommandRef) -> bool {
         PASTE => has_doc,
         SELECT_ALL | DELETE => has_doc || app.combine_showing() && !app.combine_draft.is_empty(),
         id if id.starts_with("view.zoom.") || id.starts_with("view.rotate.") => has_doc,
-        menus::SIDEBAR => has_doc,
+        menus::SIDEBAR | menus::REFLOW | menus::NEXT_PROFILE | menus::READING_PROFILE => has_doc,
         PANEL => menus::panel(command).is_some(),
         id => enabled_id(id),
     }
@@ -268,6 +274,11 @@ fn checked(app: &MyAppApp, command: &CommandRef) -> Option<bool> {
         "view.tools_pane" => app.left_open(),
         "view.split" => app.panes.split.is_some(),
         menus::SIDEBAR => crate::side_panels::left_sidebar_open(app),
+        menus::REFLOW => app.reflow_on(),
+        menus::READING_PROFILE => {
+            let chosen = menus::reading_profile(command).and_then(|id| crate::reading::colors_of(&app.reading_profiles, id));
+            chosen.is_some() && chosen == app.active_reading_colors()
+        }
         "view.theme.system" => app.theme_preference == ModeChoice::System,
         "view.theme.light" => app.theme_preference == ModeChoice::Light,
         "view.theme.dark" => app.theme_preference == ModeChoice::Dark,

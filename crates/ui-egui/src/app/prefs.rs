@@ -185,6 +185,9 @@ impl MyAppApp {
         };
         let view = settings::View {
             reading_colors: Some(self.reading_colors),
+            reading_profiles: Some(self.reading_profiles.clone()),
+            remembered_profiles: Some(self.remembered_profiles.clone()),
+            reflow_style: Some(self.reflow_style),
             ui_scale: self.ui_scale.map(f64::from),
             date_format: Some(self.session.date_format().to_string()),
             date_language: self.session.date_language().map(str::to_string),
@@ -551,6 +554,24 @@ impl MyAppApp {
     fn apply_view(&mut self, v: &settings::View) {
         if let Some(colors) = v.reading_colors {
             self.reading_colors = colors;
+        }
+        // Settings are untrusted: names are cleaned, and the lists keep to their limits.
+        if let Some(profiles) = &v.reading_profiles {
+            self.reading_profiles.clear();
+            for p in profiles {
+                if crate::reading::name_refused(&self.reading_profiles, &p.name).is_none() {
+                    self.reading_profiles.push(crate::reading::ReadingProfile { name: crate::reading::clean_name(&p.name), colors: p.colors });
+                }
+            }
+        }
+        if let Some(files) = &v.remembered_profiles {
+            self.remembered_profiles = crate::reading::RememberedProfiles::default();
+            for path in files.order.iter().filter_map(|p| Some((p, files.files.get(p)?))) {
+                self.remembered_profiles.remember(path.0, path.1);
+            }
+        }
+        if let Some(style) = v.reflow_style {
+            self.reflow_style = style.clamped();
         }
         // A size out of range follows the system, and so does none: TOML has no null to save it as.
         self.ui_scale = v.ui_scale.and_then(ui_scale::valid);

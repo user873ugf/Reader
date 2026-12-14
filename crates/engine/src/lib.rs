@@ -27,6 +27,7 @@ mod comments;
 pub mod compare;
 mod copy_image;
 pub use copy_image::{PagePicture, picture_at};
+pub use myapp_export::{Flow, FlowRun};
 pub mod dates;
 mod document;
 mod edit;

@@ -52,7 +52,22 @@ pub(crate) const EXTRA: &[(&str, &str, Option<Shortcut>)] = &[
     (FIT_HEIGHT, "Fit to height", None),
     // The left sidebar (page thumbnails and the outline), folded to its icons or open.
     (SIDEBAR, "Left sidebar", None),
+    // The document's text reflowed in the reader's font and size, or its pages again.
+    (REFLOW, "Reflow text", Some(Shortcut::cmd("4"))),
+    (NEXT_PROFILE, "Next reading profile", Some(Shortcut::cmd_shift("Y"))),
 ];
+
+/// View ▸ Reflow text: the active tab's text in one flowing column, or its pages again (`crate::reflow`).
+pub(crate) const REFLOW: &str = "view.reflow";
+/// View ▸ Reading profile ▸ Next reading profile: the active document in the next profile.
+pub(crate) const NEXT_PROFILE: &str = "view.reading_profile.next";
+/// View ▸ Reading profile ▸ a profile, `{"id": id}` (`crate::reading`).
+pub(crate) const READING_PROFILE: &str = "view.reading_profile";
+
+/// The reading profile a [`READING_PROFILE`] command names.
+pub(crate) fn reading_profile(command: &CommandRef) -> Option<&str> {
+    command.params.get("id").and_then(serde_json::Value::as_str)
+}
 
 /// View ▸ Left sidebar: opens the page thumbnails and outline sidebar, or folds it to its icons.
 pub(crate) const SIDEBAR: &str = "view.sidebar";
@@ -421,6 +436,15 @@ impl MyAppApp {
         view.extend(list(PANE_COMMANDS, &mut used));
         view.push(Node::Separator);
         view.extend(list(MODES, &mut used));
+        // Reflow text and the reading profiles, built-in ones first, then the next one in the list.
+        view.extend(list(&[REFLOW], &mut used));
+        let mut profiles: Vec<Node> = crate::reading::all(&self.reading_profiles)
+            .into_iter()
+            .map(|(id, label, _)| Item::new(CommandRef::with_params(READING_PROFILE, serde_json::json!({ "id": id })), label).radio(false).into())
+            .collect();
+        profiles.push(Node::Separator);
+        profiles.extend(list(&[NEXT_PROFILE], &mut used));
+        view.push(Node::submenu(tl!("Reading profile"), profiles));
         view.push(Node::submenu(tl!("Display theme"), list(THEMES, &mut used)));
         view.push(Node::Separator);
         view.push(Node::submenu(tl!("Tools"), self.tools_menu(&used, mac)));
@@ -673,7 +697,10 @@ mod tests {
         for it in items {
             let id = it.command.id.as_str();
             assert!(
-                commands::command(id).is_some() || extra(id).is_some() || [PANEL, DOCUMENT].contains(&id) || Builtin::of(&it.command).is_some(),
+                commands::command(id).is_some()
+                    || extra(id).is_some()
+                    || [PANEL, DOCUMENT, READING_PROFILE].contains(&id)
+                    || Builtin::of(&it.command).is_some(),
                 "{id} runs something"
             );
         }

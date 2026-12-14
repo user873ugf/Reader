@@ -1836,6 +1836,30 @@ evidence = ["crates/ui-egui/tests/it/ui.rs::the_left_sidebar_shows_page_thumbnai
 notes = "Page thumbnails (with page numbers) and the outline (bookmarks) are tabs of a sidebar at the window's start edge, folded to its icons until an icon, View › Left sidebar or ui.panel {panel: pages|bookmarks, open} opens it. One side panel shows at a time, so opening a panel on the right folds the sidebar; the floating quick toolbar follows the page area's edge; a narrow window hides the folded sidebar. A layout from before moves Pages and Bookmarks out of the rail into the sidebar once."
 
 [[feature]]
+id = "view.reflow-text"
+title = "Reflow text into one adjustable column for reading"
+area = "B"
+tier = "P2"
+milestone = "M4"
+status = "shipped"
+commands = []
+tools = []
+evidence = ["crates/ui-egui/tests/it/reading.rs::the_reflow_view_shows_the_text_and_goes_back_to_its_page"]
+notes = "View › Reflow text (Ctrl/Cmd+4) shows the tab's text in one column, like an e-book, from the page being read, with page marks, headings, tables as rows and pictures with their own colours. The bar over it changes the size (A−/A+) and typeface (sans, serif from the system when present, monospace); Settings › Reading sets size, line spacing and column width. Show pages goes back to the page at the top. Automation: ui.set reflow, reflow_font, reflow_size; ui.state reflow. Not yet: text is extracted when the view opens, so a very large book pauses briefly; scanned pages need Scan & OCR first; no reading-order fixes for complex layouts."
+
+[[feature]]
+id = "view.reading-profiles"
+title = "Named reading profiles for page and text colours"
+area = "B"
+tier = "P2"
+milestone = "M4"
+status = "shipped"
+commands = []
+tools = []
+evidence = ["crates/ui-egui/tests/it/reading.rs::a_reading_profile_picked_for_a_file_comes_back_with_it", "crates/ui-egui/tests/it/reading.rs::custom_colours_save_as_a_named_profile"]
+notes = "View › Reading profile picks built-in profiles (high-contrast sets, sepia, night, cool paper) or saved ones; Ctrl/Cmd+Shift+Y goes to the next. The default from Settings › Reading applies to every file; a profile picked for one file comes back when it opens again. Custom colours save as a named profile under Settings › Reading › Saved profiles. Pictures keep their colours. Automation: ui.set reading_profile, save_reading_profile; ui.state reading_profile(s). Not yet: a toolbar button, or dimming pictures."
+
+[[feature]]
 id = "view.menus-from-registry"
 title = "Menus generated from the command registry"
 area = "B"

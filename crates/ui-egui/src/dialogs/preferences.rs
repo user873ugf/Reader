@@ -263,6 +263,10 @@ struct PrefsDraft {
     reading_colors: myapp_render::ReadingColors,
     // The picker stays editable even when the custom palette currently equals a preset.
     custom_reading_colors: bool,
+    reading_profiles: Vec<crate::reading::ReadingProfile>,
+    /// The name typed for a new profile; not a setting.
+    new_profile_name: String,
+    reflow: crate::reflow::ReflowStyle,
     default_mode: Mode,
     view_defaults: ViewDefaults,
     full_screen_fill: bool,
@@ -305,7 +309,10 @@ impl PrefsDraft {
             dark_theme: app.dark_theme.clone(),
             show_page_edge_shadows: app.show_page_edge_shadows,
             reading_colors: app.reading_colors,
-            custom_reading_colors: app.reading_colors.mode_name() == "custom",
+            custom_reading_colors: crate::reading::id_of(&app.reading_profiles, app.reading_colors).is_none(),
+            reading_profiles: app.reading_profiles.clone(),
+            new_profile_name: String::new(),
+            reflow: app.reflow_style,
             default_mode: app.default_mode,
             view_defaults: app.view_defaults,
             full_screen_fill: app.full_screen_fill,
@@ -354,6 +361,9 @@ impl PrefsDraft {
             show_page_edge_shadows: true,
             reading_colors: Default::default(),
             custom_reading_colors: false,
+            reading_profiles: Vec::new(),
+            new_profile_name: String::new(),
+            reflow: crate::reflow::ReflowStyle::default(),
             default_mode: Mode::AllTools,
             view_defaults: ViewDefaults::default(),
             full_screen_fill: true,
@@ -479,6 +489,7 @@ const WINDOW_MIN_SIZE: egui::Vec2 = egui::vec2(480.0, 360.0);
 pub(crate) enum SettingsTab {
     General,
     Appearance,
+    Reading,
     Documents,
     Advanced,
     About,
@@ -486,12 +497,13 @@ pub(crate) enum SettingsTab {
 }
 
 impl SettingsTab {
-    const ALL: [SettingsTab; 6] = [Self::General, Self::Appearance, Self::Documents, Self::Advanced, Self::About, Self::Shortcuts];
+    const ALL: [SettingsTab; 7] = [Self::General, Self::Appearance, Self::Reading, Self::Documents, Self::Advanced, Self::About, Self::Shortcuts];
 
     fn label(self) -> &'static str {
         match self {
             Self::General => tl!("General"),
             Self::Appearance => tl_ctx!("theme", "Appearance"),
+            Self::Reading => tl!("Reading"),
             Self::Documents => tl!("Documents"),
             Self::Advanced => tl!("Advanced"),
             Self::About => tl!("About"),
@@ -503,6 +515,7 @@ impl SettingsTab {
     pub(crate) fn holding(page: &str) -> Self {
         match page {
             "appearance" => Self::Appearance,
+            READING_PAGE | PROFILES_PAGE | REFLOW_PAGE => Self::Reading,
             "documents" => Self::Documents,
             "comment" | "fill" | "javascript" => Self::Advanced,
             ABOUT_PAGE => Self::About,
@@ -516,6 +529,10 @@ impl SettingsTab {
 
 /// The id of the About tab's page.
 const ABOUT_PAGE: &str = "about";
+/// The Reading tab's pages: the reading colours, the saved profiles and the reflow view's text.
+const READING_PAGE: &str = "reading";
+const PROFILES_PAGE: &str = "reading_profiles";
+const REFLOW_PAGE: &str = "reflow";
 
 /// What one pass of the settings window did.
 struct WindowOutput {
@@ -596,6 +613,11 @@ struct Texts {
     unwritable: String,
     date_help: String,
     date_custom_id: &'static str,
+    /// The reading profiles' ids and labels, built-in ones first.
+    profile_ids: Vec<(String, String)>,
+    /// The reflow view's line spacings and column widths: id and label.
+    spacing_ids: Vec<(String, String)>,
+    width_ids: Vec<(String, String)>,
 }
 
 impl Texts {
@@ -631,6 +653,9 @@ impl Texts {
                 &[("escape", "\\")],
             ),
             date_custom_id: "custom",
+            profile_ids: crate::reading::all(&draft.reading_profiles).into_iter().map(|(id, label, _)| (id, label)).collect(),
+            spacing_ids: crate::reflow::SPACINGS.iter().map(|(v, label)| (v.to_string(), (*label).to_string())).collect(),
+            width_ids: crate::reflow::widths().iter().map(|(v, label)| (v.to_string(), (*label).to_string())).collect(),
         }
     }
 }
@@ -763,17 +788,6 @@ fn speed_table<'a>() -> Table<'a, ScrollSpeed> {
     ]
 }
 
-/// The reading-colour presets by the id `ReadingColors::mode_name` gives them.
-fn reading_presets() -> [(&'static str, &'static str, myapp_render::ReadingColors); 5] {
-    [
-        ("off", tl!("Off"), myapp_render::ReadingColors::default()),
-        ("black-on-white", tl!("Black on white"), myapp_render::ReadingColors::BLACK_ON_WHITE),
-        ("white-on-black", tl!("White on black"), myapp_render::ReadingColors::WHITE_ON_BLACK),
-        ("yellow-on-black", tl!("Yellow on black"), myapp_render::ReadingColors::YELLOW_ON_BLACK),
-        ("green-on-black", tl!("Green on black"), myapp_render::ReadingColors::GREEN_ON_BLACK),
-    ]
-}
-
 fn rgb(c: [u8; 3]) -> Rgba {
     Rgba([c[0], c[1], c[2], 255])
 }
@@ -801,15 +815,10 @@ fn date_language_picker_name(ctx: &egui::Context, l: &myapp_engine::dates::DateL
 
 impl PreferencesModel for Prefs<'_> {
     fn pages(&self) -> Vec<PageSpec<'_>> {
-        #[cfg_attr(target_arch = "wasm32", allow(unused_mut))]
-        let mut pages = vec![
-            self.general_page(),
-            self.appearance_page(),
-            self.documents_page(),
-            self.comment_page(),
-            self.fill_sign_page(),
-            self.javascript_page(),
-        ];
+        let mut pages = vec![self.general_page(), self.appearance_page(), self.reading_page()];
+        pages.push(PageSpec::custom(PROFILES_PAGE, tl!("Saved reading profiles")).keywords("reading profiles colours colors save delete"));
+        pages.push(self.reflow_page());
+        pages.extend([self.documents_page(), self.comment_page(), self.fill_sign_page(), self.javascript_page()]);
         #[cfg(not(target_arch = "wasm32"))]
         if self.agents.is_some() {
             let keywords = "agents AI MCP MyOrg Launcher control port folders";
@@ -854,7 +863,7 @@ impl PreferencesModel for Prefs<'_> {
                     if d.reading_colors.params.is_none() {
                         d.reading_colors = myapp_render::ReadingColors::BLACK_ON_WHITE;
                     }
-                } else if let Some((.., colors)) = reading_presets().into_iter().find(|(name, ..)| *name == id) {
+                } else if let Some(colors) = crate::reading::colors_of(&d.reading_profiles, &id) {
                     d.custom_reading_colors = false;
                     d.reading_colors = colors;
                 }
@@ -879,6 +888,10 @@ impl PreferencesModel for Prefs<'_> {
                     p.line_art = v;
                 }
             }
+            ("reflow.font", PrefValue::Choice(id)) => d.reflow.font = crate::reflow::ReflowFont::parse(&id).unwrap_or(d.reflow.font),
+            ("reflow.size", PrefValue::Int(v)) => d.reflow.size = u8::try_from(v).unwrap_or(d.reflow.size),
+            ("reflow.spacing", PrefValue::Choice(id)) => d.reflow.spacing = id.parse().unwrap_or(d.reflow.spacing),
+            ("reflow.width", PrefValue::Choice(id)) => d.reflow.width = id.parse().unwrap_or(d.reflow.width),
             ("view.mode", PrefValue::Choice(id)) => d.default_mode = lookup(&mode_table(), &id).unwrap_or(d.default_mode),
             ("view.layout", PrefValue::Choice(id)) => d.view_defaults.display = lookup(&layout_table(), &id).unwrap_or(d.view_defaults.display),
             ("view.continuous", PrefValue::Bool(v)) => d.view_defaults.continuous = v,
@@ -939,6 +952,9 @@ impl PreferencesModel for Prefs<'_> {
             self.about_page(ui);
             return false;
         }
+        if page == PROFILES_PAGE {
+            return self.profiles_page(ui);
+        }
         if page == crate::dialogs::shortcuts::PAGE {
             let id = egui::Id::unique("myapp.settings.shortcuts.filter");
             let mut filter = ui.data(|data| data.get_temp::<String>(id)).unwrap_or_default();
@@ -987,10 +1003,13 @@ impl PreferencesModel for Prefs<'_> {
                 d.light_theme = fresh.light_theme;
                 d.dark_theme = fresh.dark_theme;
                 d.show_page_edge_shadows = fresh.show_page_edge_shadows;
-                d.reading_colors = fresh.reading_colors;
-                d.custom_reading_colors = fresh.custom_reading_colors;
                 d.highlight_fields = fresh.highlight_fields;
             }
+            READING_PAGE => {
+                d.reading_colors = fresh.reading_colors;
+                d.custom_reading_colors = fresh.custom_reading_colors;
+            }
+            REFLOW_PAGE => d.reflow = fresh.reflow,
             "documents" => {
                 d.default_mode = fresh.default_mode;
                 d.view_defaults = fresh.view_defaults;
@@ -1039,6 +1058,7 @@ impl PreferencesDraft for Prefs<'_> {
         let mut saved = PrefsDraft::from_app(self.app);
         // Opening the custom colour controls is a UI choice, even if no colour has changed.
         saved.custom_reading_colors = self.draft.custom_reading_colors;
+        saved.new_profile_name.clone_from(&self.draft.new_profile_name);
         #[cfg(not(target_arch = "wasm32"))]
         if self.agents.as_deref().is_some_and(|agents| agents.edited() != agents.saved) {
             return true;
@@ -1099,6 +1119,8 @@ impl PreferencesDraft for Prefs<'_> {
         self.app.light_theme = d.light_theme;
         self.app.dark_theme = d.dark_theme;
         self.app.show_page_edge_shadows = d.show_page_edge_shadows;
+        self.app.reading_profiles = d.reading_profiles;
+        self.app.reflow_style = d.reflow.clamped();
         self.app.set_reading_colors(d.reading_colors);
         self.app.default_mode = d.default_mode;
         self.app.view_defaults = d.view_defaults;
@@ -1217,17 +1239,20 @@ impl Prefs<'_> {
         PageSpec::new("general", tl!("General & Interface"), rows)
     }
 
-    fn appearance_page(&self) -> PageSpec<'_> {
+    /// Settings ▸ Reading: the reading profile every document opens with, and its colours when they are custom.
+    fn reading_page(&self) -> PageSpec<'_> {
         let d = &*self.draft;
-        let mode = if d.custom_reading_colors { "custom" } else { d.reading_colors.mode_name() };
-        let presets = reading_presets();
-        let mut modes: Vec<_> = presets.iter().map(|(id, label, _)| Entry::new(*id, *label)).collect();
+        let mode = if d.custom_reading_colors { None } else { crate::reading::id_of(&d.reading_profiles, d.reading_colors) };
+        let ids: &[(String, String)] = &self.texts.profile_ids;
+        let mut modes: Vec<_> = ids.iter().map(|(id, label)| Entry::new(id.as_str(), label.clone())).collect();
         modes.push(Entry::new("custom", tl!("Custom")));
+        let mode: &str = mode.and_then(|m| ids.iter().find(|(id, _)| *id == m)).map_or("custom", |(id, _)| id.as_str());
         let custom = mode == "custom";
         let (text, background, only_black, line_art) =
             d.reading_colors.params.map_or(([0, 0, 0], [255, 255, 255], false, true), |p| (p.text, p.background, p.only_black, p.line_art));
         let reading = vec![
-            RowSpec::new("appearance.reading.mode", tl!("Reading colours"), RowKind::choice(mode, modes)),
+            RowSpec::new("appearance.reading.mode", tl!("Reading colours"), RowKind::choice(mode, modes))
+                .help(tl!("The profile every document opens with. View › Reading profile picks another for one document, and the app remembers it for that file.")),
             RowSpec::new("appearance.reading.text", tl!("Text"), RowKind::Color(rgb(text))).enabled(custom),
             RowSpec::new("appearance.reading.background", tl!("Page background"), RowKind::Color(rgb(background))).enabled(custom),
             RowSpec::new("appearance.reading.only_black", tl!("Only change the colour of black text or line art"), RowKind::Bool(only_black))
@@ -1235,6 +1260,102 @@ impl Prefs<'_> {
             RowSpec::new("appearance.reading.line_art", tl!("Change the colour of line art as well as text"), RowKind::Bool(line_art))
                 .enabled(custom),
         ];
+        PageSpec::new(READING_PAGE, tl!("Reading profiles"), reading)
+            .footnote(tl!("Colours are remapped while rendering; the document itself never changes. Pictures keep their colours."))
+    }
+
+    /// Settings ▸ Reading ▸ Reflow view: how View › Reflow text sets the document's text.
+    fn reflow_page(&self) -> PageSpec<'_> {
+        let r = self.draft.reflow;
+        let fonts = crate::reflow::ReflowFont::ALL.iter().map(|f| Entry::new(f.id(), f.label().to_string())).collect();
+        let spacings = self.texts.spacing_ids.iter().map(|(id, label)| Entry::new(id.as_str(), label.clone())).collect();
+        let widths = self.texts.width_ids.iter().map(|(id, label)| Entry::new(id.as_str(), label.clone())).collect();
+        let spacing = self.texts.spacing_ids.iter().find(|(id, _)| *id == r.spacing.to_string()).map_or("150", |(id, _)| id.as_str());
+        let width = self.texts.width_ids.iter().find(|(id, _)| *id == r.width.to_string()).map_or("720", |(id, _)| id.as_str());
+        let rows = vec![
+            RowSpec::new("reflow.font", tl!("Typeface"), RowKind::choice(r.font.id(), fonts)).help(if crate::reflow::serif_available() {
+                tl!("Serif uses a serif font installed on this computer.")
+            } else {
+                tl!("No serif font was found on this computer; Serif uses the sans-serif one.")
+            }),
+            RowSpec::new(
+                "reflow.size",
+                tl!("Text size (pt)"),
+                RowKind::int(i64::from(r.size), i64::from(crate::reflow::MIN_SIZE)..=i64::from(crate::reflow::MAX_SIZE)),
+            ),
+            RowSpec::new("reflow.spacing", tl!("Line spacing"), RowKind::choice(spacing, spacings)),
+            RowSpec::new("reflow.width", tl!("Column width"), RowKind::choice(width, widths)),
+        ];
+        PageSpec::new(REFLOW_PAGE, tl!("Reflow view"), rows).footnote(tl!(
+            "View › Reflow text (Ctrl+4) shows the document's text in one flowing column, in these settings and the document's reading colours. It works best on books and articles; pages without text, such as scans, need text recognition first."
+        ))
+    }
+
+    /// Settings ▸ Reading ▸ Saved reading profiles: the profiles the person saved, each with its colours and a Delete
+    /// button, and a name field that saves the custom colours above as a new profile. Returns whether it changed.
+    fn profiles_page(&mut self, ui: &mut Ui) -> bool {
+        let mut changed = false;
+        let d = &mut *self.draft;
+        if d.reading_profiles.is_empty() {
+            Text::new(tl!("No saved profiles yet. Pick Custom above, choose the colours, then name and save them here.")).show(ui);
+        }
+        let mut delete = None;
+        for (i, profile) in d.reading_profiles.iter().enumerate() {
+            ui.horizontal(|ui| {
+                let (text, paper) = profile.colors.params.map_or(([0, 0, 0], [255, 255, 255]), |p| (p.text, p.background));
+                let (rect, _) = ui.allocate_exact_size(egui::vec2(36.0, 22.0), egui::Sense::hover());
+                ui.painter().rect_filled(rect, 3.0, egui::Color32::from_rgb(paper[0], paper[1], paper[2]));
+                ui.painter().rect_stroke(rect, 3.0, ui.visuals().widgets.noninteractive.bg_stroke, egui::StrokeKind::Inside);
+                ui.painter().text(
+                    rect.center(),
+                    egui::Align2::CENTER_CENTER,
+                    "Aa",
+                    egui::FontId::proportional(13.0),
+                    egui::Color32::from_rgb(text[0], text[1], text[2]),
+                );
+                Text::new(profile.name.clone()).show(ui);
+                let name = i18n::fmt(tl!("Delete the profile {name}"), &[("name", &profile.name)]);
+                if Button::new(name).painted(tl!("Delete")).show(ui).clicks > 0 {
+                    delete = Some(i);
+                }
+            });
+        }
+        if let Some(i) = delete {
+            let removed = d.reading_profiles.remove(i);
+            // Documents in the deleted profile keep their colours; new ones open in Custom with the same colours.
+            if d.reading_colors == removed.colors {
+                d.custom_reading_colors = true;
+            }
+            changed = true;
+        }
+        let custom = d.custom_reading_colors && d.reading_colors.params.is_some();
+        ui.add_space(6.0);
+        ui.horizontal(|ui| {
+            let mut name = d.new_profile_name.clone();
+            TextField::new(tl!("New profile name"), Bind::bound(&mut name)).limit(crate::reading::MAX_NAME_CHARS).show(ui);
+            d.new_profile_name = name;
+            let refused = if custom {
+                crate::reading::name_refused(&d.reading_profiles, &d.new_profile_name)
+            } else {
+                Some(tl!("Pick Custom above and choose the colours first."))
+            };
+            let mut save = Button::new(tl!("Save the custom colours as a profile")).enabled(refused.is_none());
+            if let Some(reason) = refused {
+                save = save.description(reason.to_owned());
+            }
+            if save.show(ui).clicks > 0 {
+                d.reading_profiles
+                    .push(crate::reading::ReadingProfile { name: crate::reading::clean_name(&d.new_profile_name), colors: d.reading_colors });
+                d.new_profile_name.clear();
+                d.custom_reading_colors = false;
+                changed = true;
+            }
+        });
+        changed
+    }
+
+    fn appearance_page(&self) -> PageSpec<'_> {
+        let d = &*self.draft;
         let theme = vec![
             choice_row("appearance.mode", tl!("Appearance mode"), d.theme_mode, &theme_mode_table()),
             RowSpec::new("appearance.light_theme", tl!("Light theme"), RowKind::choice(d.light_theme.as_str(), theme_entries(false))),
@@ -1244,10 +1365,7 @@ impl Prefs<'_> {
             RowSpec::new("appearance.edge_shadows", tl!("Show Page Edge Shadows"), RowKind::Bool(d.show_page_edge_shadows)),
             RowSpec::new("appearance.highlight_fields", tl!("Highlight fields"), RowKind::Bool(d.highlight_fields)),
         ];
-        PageSpec::new("appearance", tl_ctx!("theme", "Appearance"), theme)
-            .group(GroupSpec::new(None, display))
-            .group(GroupSpec::new(Some(tl!("Reading colours")), reading))
-            .footnote(tl!("Colours are remapped while rendering; the document itself never changes."))
+        PageSpec::new("appearance", tl_ctx!("theme", "Appearance"), theme).group(GroupSpec::new(None, display))
     }
 
     fn documents_page(&self) -> PageSpec<'_> {

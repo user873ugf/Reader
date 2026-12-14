@@ -89,6 +89,28 @@ impl MyAppApp {
                 };
                 self.set_theme_preference(preference);
             }
+            // The active document's reading profile (an id or a saved profile's name), remembered for its file.
+            ("reading_profile", _) => self.use_reading_profile(value)?,
+            // Saves the active document's colours as a profile named `value`.
+            ("save_reading_profile", _) => {
+                let colors = self.active_reading_colors().ok_or("open a document first")?;
+                self.save_reading_profile(value, colors)?;
+            }
+            ("reflow", _) => match value {
+                "on" => self.set_reflow(true)?,
+                "off" => self.set_reflow(false)?,
+                _ => return Err("reflow must be on or off".into()),
+            },
+            ("reflow_font", _) => {
+                self.reflow_style.font = crate::reflow::ReflowFont::parse(value).ok_or("reflow_font must be sans, serif or mono")?;
+            }
+            ("reflow_size", _) => {
+                let size: u8 = value.parse().map_err(|_| "reflow_size must be a whole number of points")?;
+                if !(crate::reflow::MIN_SIZE..=crate::reflow::MAX_SIZE).contains(&size) {
+                    return Err(format!("reflow_size must be {} to {}", crate::reflow::MIN_SIZE, crate::reflow::MAX_SIZE));
+                }
+                self.reflow_style.size = size;
+            }
             ("shortcut", _) => {
                 let (command, keys) = value.split_once('=').ok_or("shortcut must be <command>=<keys>, <command>= or <command>=default")?;
                 self.set_shortcut(ctx, command.trim(), keys)?;
