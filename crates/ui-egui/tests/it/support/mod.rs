@@ -250,6 +250,14 @@ pub fn step_collecting_urls(h: &mut Harness<'static, MyAppApp>, frames: usize) -
     urls
 }
 
+/// Picks the settings window's tab `tab` (General, Appearance, Documents, Advanced, About): a segment of the row of
+/// tabs at the window's top.
+pub fn settings_tab(h: &mut Harness<'static, MyAppApp>, tab: &str) {
+    use egui_kittest::kittest::Queryable;
+    h.get_by_role_and_label(egui::accesskit::Role::RadioGroup, "Settings sections").get_by_label(tab).click();
+    h.run_steps(3);
+}
+
 /// Open the in-window menu bar's `title` menu (File, Edit, View…).
 pub fn open_menu(h: &mut Harness<'static, MyAppApp>, title: &str) {
     use egui_kittest::kittest::Queryable;

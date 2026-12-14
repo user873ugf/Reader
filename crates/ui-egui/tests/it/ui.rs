@@ -110,10 +110,11 @@ fn floating_quick_toolbar_refits_when_its_orientation_changes() {
 }
 
 #[test]
-fn home_shows_welcome_and_tools() {
+fn home_shows_pinned_tools_folders_and_recent_files_only() {
     let h = harness(|_| {});
-    h.get_by_label_contains("Welcome to MyApp");
-    assert!(h.query_all_by_label("Organize pages").count() >= 2, "tool list + home card");
+    assert!(h.query_all_by_label("Pinned Tools").next().is_some(), "the pinned tools section");
+    assert!(h.query_by_label_contains("Welcome to MyApp").is_none(), "no welcome heading");
+    assert!(h.query_by_label("Recommended tools").is_none(), "no recommended tools");
     // Home has no Open button of its own (the title bar's stays), as production's.
     assert!(h.query_all_by_role_and_label(egui::accesskit::Role::Button, "Open…").count() >= 1, "Open stays reachable");
 }
@@ -214,8 +215,10 @@ fn posted_notices(h: &Harness<'static, MyAppApp>) -> Vec<String> {
 /// list's.
 fn pick_preference(h: &mut Harness<'static, MyAppApp>, page: Option<&str>, row: &str, option: &str) {
     use egui::accesskit::Role;
-    // Preferences is one scrolling page: `page` needs no opening.
-    let _ = page;
+    // A row on another page than General needs its tab first.
+    if let Some(page) = page {
+        crate::support::settings_tab(h, if page == "Documents and view" { "Documents" } else { "Advanced" });
+    }
     if h.query_by_role_and_label(Role::RadioGroup, row).is_some() {
         h.get_by_role_and_label(Role::RadioGroup, row).scroll_to_me();
         h.run_steps(4);
@@ -606,7 +609,7 @@ fn another_tab_coming_forward_puts_the_expanded_all_tools_away() {
     h.set_option("home", "").unwrap();
     h.run_steps(3);
     assert!(!h.state().all_tools_full);
-    h.get_by_label_contains("Welcome to MyApp");
+    assert!(h.query_all_by_label("Pinned Tools").next().is_some(), "Home shows");
     // Another document's tab.
     let mut h = harness(|app| {
         app.open_bytes(&egui::Context::default(), "one.pdf", None, FIXTURE.to_vec()).expect("fixture opens");
@@ -626,7 +629,7 @@ fn going_home_with_no_document_puts_the_expanded_all_tools_away() {
     h.set_option("home", "").unwrap();
     h.run_steps(3);
     assert!(!h.state().all_tools_full);
-    h.get_by_label_contains("Welcome to MyApp");
+    assert!(h.query_all_by_label("Pinned Tools").next().is_some(), "Home shows");
 }
 
 #[test]
@@ -1048,8 +1051,8 @@ fn tabs_shrink_to_fit_then_arrows_step_through_them_and_open_stays_in_sight() {
         }
     });
     let open = h.get_by_label("Open…").rect();
-    let community = h.get_by_label("Community").rect();
-    assert!(open.right() <= community.left(), "Open {open:?} must not run under Community {community:?}");
+    let shortcuts = h.get_by_label("Keyboard shortcuts").rect();
+    assert!(open.right() <= shortcuts.left(), "Open {open:?} must not run under the title bar's buttons {shortcuts:?}");
     let mut previous_right = f32::MIN;
     for i in 0..5 {
         let tab = h.get_by_role_and_label(egui::accesskit::Role::Tab, &name(i)).rect();
@@ -1057,22 +1060,22 @@ fn tabs_shrink_to_fit_then_arrows_step_through_them_and_open_stays_in_sight() {
         assert!(tab.right() <= open.left() + 0.5, "every tab fits before Open: {i} at {tab:?}, Open at {open:?}");
         previous_right = tab.right();
     }
-    // Seven and twenty tabs: Open stays in sight left of Community.
+    // Seven and twenty tabs: Open stays in sight left of the title bar's buttons.
     for i in 5..7 {
         let ctx_h = h.ctx.clone();
         h.state_mut().open_bytes(&ctx_h, &name(i), None, FIXTURE.to_vec()).unwrap();
     }
     h.run_steps(6);
-    let (open, community) = (h.get_by_label("Open…").rect(), h.get_by_label("Community").rect());
-    assert!(open.right() <= community.left(), "Open {open:?} stays left of Community {community:?} with seven tabs");
+    let (open, community) = (h.get_by_label("Open…").rect(), h.get_by_label("Keyboard shortcuts").rect());
+    assert!(open.right() <= community.left(), "Open {open:?} stays left of the title bar's buttons {community:?} with seven tabs");
     for i in 0..13 {
         let ctx_h = h.ctx.clone();
         h.state_mut().open_bytes(&ctx_h, &format!("more-{i:02}.pdf"), None, FIXTURE.to_vec()).unwrap();
     }
     h.run_steps(4);
     let open = h.get_by_label("Open…").rect();
-    let community = h.get_by_label("Community").rect();
-    assert!(open.left() > 0.0 && open.right() <= community.left(), "Open {open:?} stays in sight left of Community {community:?}");
+    let community = h.get_by_label("Keyboard shortcuts").rect();
+    assert!(open.left() > 0.0 && open.right() <= community.left(), "Open {open:?} stays in sight left of the title bar's buttons {community:?}");
 }
 
 #[test]
@@ -1964,7 +1967,7 @@ fn closing_the_last_active_tab_selects_the_previous_one_then_home() {
         assert!(app.session.get(ids[removed]).is_none());
     }
     assert_eq!(h.state().active, None);
-    h.get_by_label_contains("Welcome to MyApp");
+    assert!(h.query_all_by_label("Pinned Tools").next().is_some(), "Home shows");
 }
 
 #[test]

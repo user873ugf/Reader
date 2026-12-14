@@ -1,21 +1,31 @@
-//! Preferences: the draft the window edits and the model that applies each change to the app.
+//! Preferences: the draft the window edits and the model that applies each change to the app, in a window with a
+//! row of tabs at the top (General, Appearance, Documents, Advanced, About). A search lists the matching settings of
+//! every tab.
 
+use std::cell::RefCell;
 use std::sync::{Arc, Mutex};
 
 use craft::behavior::DockSide;
+use craft::theme::TypeRole;
 use craft::theme::color::{Rgba, Srgba};
 use craft::theme::selection::MotionChoice;
 use craft::theme::variant::Tone;
 use craft::theme_store::SelectionChange;
 use craft::theme_store::ui::AppearancePage;
-use craft::ui::contract::{Bind, Entry, SaveKey, Show as _};
-use craft::ui::dialog::DialogHost;
+use craft::ui::buttons::Button;
+use craft::ui::choice::Segmented;
+use craft::ui::contract::{Bind, Entry, Props as _, SaveKey, Show as _, ShowContainer as _};
+use craft::ui::dialog::{Dialog, DialogHost, DialogOutput};
+use craft::ui::display::Text;
+use craft::ui::layout_components::Row;
 use craft::ui::notices::{Notice, NoticeLayout};
 use craft::ui::patterns::preferences::{
-    GroupSpec, PageSpec, PrefValue, PreferencesDraft, PreferencesLayout, PreferencesMode, PreferencesModel, PreferencesState, PreferencesWindow,
+    GroupSpec, PageSpec, PrefValue, PreferencesDraft, PreferencesLayout, PreferencesModel, PreferencesPage, PreferencesState, PreferencesWords,
     RowKind, RowSpec,
 };
-use craft::ui::runtime::env::Label;
+use craft::ui::runtime::env::{Env, Label};
+use craft::ui::runtime::words::CommonWords;
+use craft::ui::sections::{DialogRole, FooterButton};
 use craft::ui::text::TextField;
 use craft::window::policy::TitleBarPref;
 use egui::Ui;
@@ -33,6 +43,10 @@ use crate::units::Unit;
 /// the window is open.
 pub struct PreferencesSession {
     state: PreferencesState,
+    /// The tab shown while the search is empty.
+    tab: SettingsTab,
+    /// A command the About tab asked for; it runs once the window has closed.
+    asked: Option<&'static str>,
     draft: PrefsDraft,
     selection: SelectionChange,
     /// The dialogs opened from inside the window (the colour picker), run in its own viewport.
@@ -213,6 +227,8 @@ impl PreferencesSession {
     fn new(app: &MyAppApp) -> Self {
         Self {
             state: PreferencesState::default(),
+            tab: SettingsTab::General,
+            asked: None,
             draft: PrefsDraft::from_app(app),
             selection: SelectionChange::default(),
             host: DialogHost::new(),
@@ -364,6 +380,7 @@ impl MyAppApp {
     pub(crate) fn open_preferences_at(&mut self, page: &str) {
         self.open_preferences();
         if let Some(session) = self.preferences.as_mut() {
+            session.tab = SettingsTab::holding(page);
             session.state.selected = page.to_string();
         }
     }
@@ -407,9 +424,9 @@ impl MyAppApp {
             agents.refresh(self);
         }
         #[cfg(not(target_arch = "wasm32"))]
-        let PreferencesSession { state, draft, selection, host, answers, agents } = &mut session;
+        let PreferencesSession { state, tab, asked, draft, selection, host, answers, agents } = &mut session;
         #[cfg(target_arch = "wasm32")]
-        let PreferencesSession { state, draft, selection, host, answers } = &mut session;
+        let PreferencesSession { state, tab, asked, draft, selection, host, answers } = &mut session;
         let ctx = ui.ctx().clone();
         let output = {
             #[cfg_attr(target_arch = "wasm32", allow(unused_mut))]
@@ -418,13 +435,11 @@ impl MyAppApp {
             {
                 prefs.agents = agents.as_mut();
             }
-            PreferencesWindow::new(Bind::bound(state))
-                .mode(PreferencesMode::Live)
-                .layout(PreferencesLayout::Cards)
-                // Production applies each row as it changes, and Escape closes the window with the typing kept.
-                .escape_keeps_typing()
-                .remember(SaveKey::new("myapp.preferences"))
-                .show(ui, &mut prefs)
+            prefs.tab = *tab;
+            prefs.searching = !state.search.trim().is_empty();
+            let output = settings_window(ui, state, tab, &mut prefs);
+            *asked = prefs.asked.take();
+            output
         };
         if let Some(request) = output.pick_color {
             let answers = Arc::clone(answers);
@@ -435,10 +450,127 @@ impl MyAppApp {
                 }
             });
         }
-        if output.closed.is_none() {
+        if let Some(command) = session.asked.take() {
+            // About MyApp and Check for updates open their own windows, which the settings window would hold off.
+            self.execute(&ctx, command);
+        } else if !output.closed {
             self.preferences = Some(session);
         }
     }
+}
+
+/// The size the settings window opens at until the user resizes it: room for the row of tabs and one column of cards.
+const WINDOW_SIZE: egui::Vec2 = egui::vec2(760.0, 720.0);
+/// The least size the settings window may be resized to.
+const WINDOW_MIN_SIZE: egui::Vec2 = egui::vec2(480.0, 360.0);
+
+/// The tabs of the settings window, left to right.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub(crate) enum SettingsTab {
+    General,
+    Appearance,
+    Documents,
+    Advanced,
+    About,
+}
+
+impl SettingsTab {
+    const ALL: [SettingsTab; 5] = [Self::General, Self::Appearance, Self::Documents, Self::Advanced, Self::About];
+
+    fn label(self) -> &'static str {
+        match self {
+            Self::General => tl!("General"),
+            Self::Appearance => tl_ctx!("theme", "Appearance"),
+            Self::Documents => tl!("Documents"),
+            Self::Advanced => tl!("Advanced"),
+            Self::About => tl!("About"),
+        }
+    }
+
+    /// The tab that shows page `page` (the id its `PageSpec` has); General for a page no tab names.
+    pub(crate) fn holding(page: &str) -> Self {
+        match page {
+            "appearance" => Self::Appearance,
+            "documents" => Self::Documents,
+            "comment" | "fill" | "javascript" => Self::Advanced,
+            ABOUT_PAGE => Self::About,
+            #[cfg(not(target_arch = "wasm32"))]
+            crate::agents::PAGE => Self::Advanced,
+            _ => Self::General,
+        }
+    }
+}
+
+/// The id of the About tab's page.
+const ABOUT_PAGE: &str = "about";
+
+/// What one pass of the settings window did.
+struct WindowOutput {
+    closed: bool,
+    pick_color: Option<craft::ui::runtime::requests::ColorRequest>,
+}
+
+/// The settings window for one pass: the row of tabs, then the search and the cards of the tab's pages (of every
+/// page while the search has text), with OK under them. Each change applies as it is made; Escape and OK close the
+/// window with the changes kept, and Escape keeps the typing in the focused field.
+fn settings_window(ui: &mut Ui, state: &mut PreferencesState, tab: &mut SettingsTab, prefs: &mut Prefs<'_>) -> WindowOutput {
+    let env = Env::of(ui);
+    let words = env.words::<PreferencesWords>();
+    let common = env.words::<CommonWords>();
+    let nested = prefs.nested_open();
+    let can_ok = prefs.can_ok() && !nested;
+    let mut ok = FooterButton::new(common.ok.clone(), DialogRole::Accept).enabled(can_ok);
+    if !can_ok {
+        ok = ok.disabled_reason(words.cannot_ok.clone());
+    }
+    let entries: Vec<Entry<SettingsTab>> = SettingsTab::ALL.iter().map(|t| Entry::new(*t, t.label())).collect();
+    let error = state.error.clone();
+    let mut open = true;
+    let mut pick_color = None;
+    let body = RefCell::new((state, tab, prefs));
+    let shown = Dialog::new(words.title.clone())
+        .collection_body()
+        .resizable(true)
+        .overlay(|overlay| overlay.size(WINDOW_SIZE).min_size(WINDOW_MIN_SIZE))
+        .close_on_enter(can_ok)
+        .escape_keeps_typing(true)
+        .viewport()
+        .remember(SaveKey::new("myapp.preferences"))
+        .footer(|ui, _| {
+            if let Some(message) = error.clone() {
+                Notice::new(Tone::Bad, Label::from(message)).layout(NoticeLayout::Inline).show(ui);
+            }
+        })
+        .opened(Bind::bound(&mut open))
+        .enabled(!nested)
+        .buttons(vec![ok])
+        .show(ui, |ui, _| {
+            let mut guard = body.borrow_mut();
+            let (state, tab, prefs) = &mut *guard;
+            let before = **tab;
+            Segmented::new(tl!("Settings sections"), Bind::bound(&mut **tab), &entries).show(ui);
+            if **tab != before {
+                // A tab picked while searching shows its own pages.
+                state.search.clear();
+                state.selected.clear();
+                state.scrolled_to.clear();
+            }
+            prefs.tab = **tab;
+            prefs.searching = !state.search.trim().is_empty();
+            let shown = PreferencesPage::new(Bind::bound(&mut **state)).layout(PreferencesLayout::Cards).show(ui, &mut **prefs);
+            if shown.pick_color.is_some() {
+                pick_color = shown.pick_color;
+            }
+            prefs.nested(ui);
+            if state.error.is_none()
+                && prefs.differs()
+                && let Err(message) = prefs.apply()
+            {
+                state.error = Some(message);
+            }
+        });
+    let DialogOutput { closed, .. } = shown.output;
+    WindowOutput { closed: closed.is_some() && !nested, pick_color }
 }
 
 /// Strings the pages borrow, built once per pass from the app and the draft.
@@ -504,6 +636,12 @@ struct Prefs<'a> {
     answers: &'a Answers,
     ctx: &'a egui::Context,
     texts: Texts,
+    /// The tab whose pages show while the search is empty.
+    tab: SettingsTab,
+    /// The search has text: every tab's pages are listed, each with the settings that match.
+    searching: bool,
+    /// A command a button of the About tab asked for.
+    asked: Option<&'static str>,
     /// The AI Integrations page, when the window lets agents in.
     #[cfg(not(target_arch = "wasm32"))]
     agents: Option<&'a mut AgentsPart>,
@@ -527,6 +665,9 @@ impl<'a> Prefs<'a> {
             answers,
             ctx,
             texts,
+            tab: SettingsTab::General,
+            searching: false,
+            asked: None,
             #[cfg(not(target_arch = "wasm32"))]
             agents: None,
         }
@@ -651,6 +792,9 @@ impl PreferencesModel for Prefs<'_> {
             let keywords = "agents AI MCP MyOrg Launcher control port folders";
             pages.push(PageSpec::custom(crate::agents::PAGE, tl!(crate::agents::PAGE_TITLE)).keywords(keywords));
         }
+        pages.push(PageSpec::custom(ABOUT_PAGE, tl!("About")).keywords("about version updates credits licences"));
+        // The tab's own pages, or every page while the search looks through them all.
+        pages.retain(|page| self.searching || SettingsTab::holding(page.id) == self.tab);
         pages
     }
 
@@ -764,6 +908,10 @@ impl PreferencesModel for Prefs<'_> {
     }
 
     fn custom_page(&mut self, ui: &mut Ui, page: &str) -> bool {
+        if page == ABOUT_PAGE {
+            self.about_page(ui);
+            return false;
+        }
         #[cfg(not(target_arch = "wasm32"))]
         if page == crate::agents::PAGE
             && let Some(agents) = self.agents.as_deref_mut()
@@ -973,6 +1121,23 @@ impl PreferencesDraft for Prefs<'_> {
 }
 
 impl Prefs<'_> {
+    /// The About tab: the version, and buttons to the update check and the About window, which run once the settings
+    /// window has closed.
+    fn about_page(&mut self, ui: &mut Ui) {
+        let version = self.app.build_version.clone().unwrap_or_else(|| env!("CARGO_PKG_VERSION").to_owned());
+        Text::new(i18n::fmt(tl!("MyApp {version}"), &[("version", &version)])).role(TypeRole::Heading).show(ui);
+        Text::new(tl!("An open-source PDF workbench — local, private, and scriptable.")).show(ui);
+        Row::new().wrap(true).show(ui, |ui, _| {
+            #[cfg(not(target_arch = "wasm32"))]
+            if Button::new(tl!("Check for updates…")).show(ui).clicks > 0 {
+                self.asked = Some("help.check_updates");
+            }
+            if Button::new(tl!("About MyApp")).show(ui).clicks > 0 {
+                self.asked = Some("help.about");
+            }
+        });
+    }
+
     fn general_page(&self) -> PageSpec<'_> {
         let d = &*self.draft;
         let t = &self.texts;
