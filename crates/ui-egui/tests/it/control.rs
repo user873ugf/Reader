@@ -1125,7 +1125,8 @@ fn preferences_menu_and_shortcut_allow_switching_interface_languages() {
         let found = ok(h, &c, "ui.inspect", json!({ "query": label }));
         assert!(found["count"].as_u64().unwrap() > 0, "{label}: {found}");
     };
-    for label in ["キーボードショートカット", "開く", "環境設定"] {
+    // Settings… is the command Preferences was before it moved to the Settings menu.
+    for label in ["キーボードショートカット", "開く", preferences] {
         expect_shown(&mut h, label);
     }
     // The keys the document view handles itself are listed under Show ▸ Fixed Keys.
