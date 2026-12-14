@@ -254,7 +254,10 @@ pub fn step_collecting_urls(h: &mut Harness<'static, MyAppApp>, frames: usize) -
 /// tabs at the window's top.
 pub fn settings_tab(h: &mut Harness<'static, MyAppApp>, tab: &str) {
     use egui_kittest::kittest::Queryable;
-    h.get_by_role_and_label(egui::accesskit::Role::RadioGroup, "Settings sections").get_by_label(tab).click();
+    use myapp_ui_egui::i18n::{current, tr};
+    // In the interface language: `tab` is the English name.
+    let (group, tab) = (tr(current(), "Settings sections"), tr(current(), tab));
+    h.get_by_role_and_label(egui::accesskit::Role::RadioGroup, group).get_by_label(tab).click();
     h.run_steps(3);
 }
 
