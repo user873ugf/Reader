@@ -1217,6 +1217,9 @@ fn a_snapshot_area_prints_alone_or_saves_as_an_image() {
     // The first pick is Save as image…'s, the second Print's Save as PDF.
     let files = Arc::new(ScriptedFiles::answering([Picked::Paths(vec![dir.join("area.png")]), Picked::Paths(vec![dir.join("area.pdf")])]));
     let mut h = harness_on(Arc::clone(&files), &Written::default());
+    // At a zoom that leaves room under the text line for the area's menu, above the notices.
+    h.set_option("zoom", "150").unwrap();
+    h.run_steps(3);
     let i = h.state().active.unwrap();
     let r = h.state().views[i].page_screen_rect(0).expect("on screen");
     let at = |x: f32, y: f32| egui::pos2(r.left() + x / 200.0 * r.width(), r.top() + (300.0 - y) / 300.0 * r.height());

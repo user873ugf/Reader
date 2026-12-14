@@ -827,6 +827,102 @@ fn a_layout_from_before_gets_the_page_navigation_where_it_was() {
     }
 }
 
+/// View ▸ Left sidebar, a check row in the open View menu.
+fn toggle_left_sidebar(h: &mut Harness<'static, MyAppApp>) {
+    support::open_menu(h, "View");
+    h.get_by_label("Left sidebar").click();
+    h.run_steps(4);
+}
+
+/// The page thumbnail of page 1 left of the pages, while the Pages panel shows in the left sidebar.
+fn sidebar_thumbnail(h: &Harness<'static, MyAppApp>) -> Option<egui::Rect> {
+    let viewport = h.state().views[0].viewport_rect();
+    h.query_all_by_label("Page 1").map(|n| n.rect()).find(|r| r.right() < viewport.left())
+}
+
+/// The left sidebar holds the page thumbnails and the outline at the window's start edge, folded to its icons until
+/// View ▸ Left sidebar or an icon opens it; the quick toolbar stays in the page area's margin, and opening a side panel
+/// on the right folds the sidebar again (one side panel shows at a time).
+#[test]
+fn the_left_sidebar_shows_page_thumbnails_and_the_outline() {
+    let mut h = harness(|app| app.open_bytes(&egui::Context::default(), "fixture.pdf", None, FIXTURE.to_vec()).expect("fixture opens"));
+    h.run_steps(4);
+    let viewport = h.state().views[0].viewport_rect();
+    let (pages, comments) = (
+        h.get_by_role_and_label(egui::accesskit::Role::Button, "Page thumbnails").rect(),
+        h.get_by_role_and_label(egui::accesskit::Role::Button, "Comments").rect(),
+    );
+    assert!(pages.right() < viewport.left() && comments.left() > viewport.right(), "thumbnails left, comments right: {pages:?} {comments:?}");
+    assert!(sidebar_thumbnail(&h).is_none(), "the sidebar starts folded to its icons");
+    toggle_left_sidebar(&mut h);
+    assert_eq!(right(h.state()), Some(RightPanel::Pages));
+    let thumbnail = sidebar_thumbnail(&h).expect("the page thumbnails show beside the pages");
+    let toolbar = h.get_by_label("Edit toolbar").rect();
+    assert!(toolbar.left() > thumbnail.right(), "the toolbar moved clear of the opened sidebar: {toolbar:?} {thumbnail:?}");
+    assert!(h.state().views[0].viewport_rect().left() > viewport.left(), "the pages make room for the sidebar");
+    // The outline is the sidebar's other tab.
+    h.get_by_role_and_label(egui::accesskit::Role::Button, "Bookmarks").click();
+    h.run_steps(4);
+    assert_eq!(right(h.state()), Some(RightPanel::Bookmarks));
+    assert!(sidebar_thumbnail(&h).is_none(), "the outline took the thumbnails' place");
+    // Comments on the right folds the sidebar; the sidebar back folds Comments.
+    h.set_option("panel", "comments").unwrap();
+    h.run_steps(4);
+    assert_eq!(right(h.state()), Some(RightPanel::Comments));
+    let folded = h.state().views[0].viewport_rect().left();
+    assert!((folded - viewport.left()).abs() < 1.0, "the sidebar folded and the pages took its place: {folded} {viewport:?}");
+    toggle_left_sidebar(&mut h);
+    assert_eq!(right(h.state()), Some(RightPanel::Pages));
+    assert!(sidebar_thumbnail(&h).is_some());
+    toggle_left_sidebar(&mut h);
+    assert_eq!(right(h.state()), None, "the menu row folds the sidebar again");
+    assert!(sidebar_thumbnail(&h).is_none());
+}
+
+/// A layout saved before the left sidebar, with Pages and Bookmarks among the rail's panels, gets them in the sidebar.
+#[test]
+fn a_layout_from_before_gets_the_left_sidebar() {
+    let h = harness(|app| app.open_bytes(&egui::Context::default(), "fixture.pdf", None, FIXTURE.to_vec()).expect("fixture opens"));
+    let mut saved = h.state().settings_snapshot();
+    let mut workspace: serde_json::Value = serde_json::from_str(saved.dock.dock.as_deref().expect("a saved layout")).unwrap();
+    /// Moves Pages and Bookmarks from their own column into the rail's group, as layouts before the sidebar had them.
+    fn into_the_rail(node: &mut serde_json::Value) {
+        match node {
+            serde_json::Value::Object(map) => map.values_mut().for_each(into_the_rail),
+            serde_json::Value::Array(items) => {
+                items.retain(|item| {
+                    !item.to_string().starts_with(r#"{"groups":[{"active":0,"height":null,"minimized":false,"panels":["pages","bookmarks"]"#)
+                });
+                for item in items.iter_mut() {
+                    if let Some(panels) = item.get_mut("panels").and_then(|p| p.as_array_mut())
+                        && panels.first().is_some_and(|p| p == "comments")
+                    {
+                        panels.splice(1..1, [serde_json::json!("bookmarks"), serde_json::json!("pages")]);
+                    }
+                }
+                items.iter_mut().for_each(into_the_rail);
+            }
+            _ => {}
+        }
+    }
+    into_the_rail(&mut workspace);
+    assert_eq!(workspace.to_string().matches("\"pages\"").count(), 1, "pages is in the layout once: {workspace}");
+    assert!(workspace.to_string().contains(r#"["comments","bookmarks","pages""#), "the old layout has them in the rail: {workspace}");
+    saved.dock.dock = Some(workspace.to_string());
+    saved.dock.left_sidebar = None;
+    let mut h2 = harness(move |app| {
+        app.apply_settings(&saved);
+        app.open_bytes(&egui::Context::default(), "fixture.pdf", None, FIXTURE.to_vec()).expect("fixture opens");
+    });
+    h2.run_steps(4);
+    let viewport = h2.state().views[0].viewport_rect();
+    let (pages, comments) = (
+        h2.get_by_role_and_label(egui::accesskit::Role::Button, "Page thumbnails").rect(),
+        h2.get_by_role_and_label(egui::accesskit::Role::Button, "Comments").rect(),
+    );
+    assert!(pages.right() < viewport.left() && comments.left() > viewport.right(), "the sidebar moved left: {pages:?} {comments:?}");
+}
+
 #[test]
 fn external_rail_placement_survives_an_open_preferences_draft() {
     let mut h = harness(|app| app.open_bytes(&egui::Context::default(), "fixture.pdf", None, FIXTURE.to_vec()).expect("fixture opens"));

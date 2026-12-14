@@ -200,6 +200,8 @@ pub struct Dock {
     /// Whether the rail's view controls (page number, page stepping, zoom, page display) sit in a bar above the
     /// document instead of in the rail.
     pub rail_controls_top: Option<bool>,
+    /// The workspace has the left sidebar (page thumbnails and outline); a layout from before it has not.
+    pub left_sidebar: Option<bool>,
 }
 
 impl Dock {
@@ -759,16 +761,18 @@ pub fn import_json(text: &str) -> (MyAppSettings, Vec<SectionError>) {
         let mut r = Reader::new(&root, Dock::KEY, &mut errors);
         let saved_side = r.text("rail_side").and_then(|t| serde_json::from_str::<String>(&t).ok());
         let controls_top = r.bool("rail_controls_top");
+        let left_sidebar = r.bool("left_sidebar");
         match r.text("dock") {
-            Some(workspace) => Dock { dock: Some(workspace), rail_side: saved_side, rail_controls_top: controls_top },
+            Some(workspace) => Dock { dock: Some(workspace), rail_side: saved_side, rail_controls_top: controls_top, left_sidebar },
             // Settings from before the dock keep their panels in `side_panels` or `docking`.
             None => match crate::side_panels::migrate(&Value::Object(root.clone())) {
                 Some(m) => Dock {
                     dock: serde_json::to_string(&m.workspace).ok(),
                     rail_side: serde_json::to_value(m.rail_side).ok().and_then(|v| v.as_str().map(str::to_string)),
                     rail_controls_top: controls_top,
+                    left_sidebar,
                 },
-                None => Dock { dock: None, rail_side: saved_side, rail_controls_top: controls_top },
+                None => Dock { dock: None, rail_side: saved_side, rail_controls_top: controls_top, left_sidebar },
             },
         }
     };

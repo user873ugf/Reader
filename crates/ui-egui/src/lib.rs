@@ -274,6 +274,10 @@ pub struct MyAppApp {
     pub(crate) navigation_rect: Option<egui::Rect>,
     /// The page navigation bar was just put across the page: a floating toolbar behind it moves clear once it shows.
     pub(crate) toolbar_clears_navigation: bool,
+    /// The left edge of the page area when last drawn, which the floating toolbar follows while it sits in its margin.
+    pub(crate) page_area_left: Option<f32>,
+    /// The left edge of the page area drawn this pass.
+    pub(crate) page_area_shown: Option<f32>,
     pub session: Session,
     /// The interface language signature status captions were last drawn in.
     pub(crate) status_captions_lang: Option<i18n::Lang>,

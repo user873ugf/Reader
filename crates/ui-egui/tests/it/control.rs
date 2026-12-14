@@ -1067,17 +1067,17 @@ fn preferences_menu_and_shortcut_allow_switching_interface_languages() {
     }
     let (mut h, c) = harness();
     ok(&mut h, &c, "ui.set", json!({ "key": "language", "value": "ja" }));
-    // The menu bar's Settings menu holds Settings… on Windows and Linux. On macOS the in-window bar
-    // takes the shell layout (`Target::of_shell`), which moves it to the app menu.
+    // The menu bar's Settings menu opens the settings window from its General row on Windows and Linux. On macOS the
+    // in-window bar takes the shell layout (`Target::of_shell`), which moves that row to the app menu.
     // Titles and rows carry their mnemonic ("設定(S)"), so match by the start of
     // the label.
-    let (menu, preferences) = if h.ctx.os() == egui::os::OperatingSystem::Mac {
-        let ja = myapp_ui_egui::i18n::Lang::from_code("ja").unwrap();
-        ("MyApp", myapp_ui_egui::i18n::tr(ja, "Settings…").trim_end_matches('…'))
+    let ja = myapp_ui_egui::i18n::Lang::from_code("ja").unwrap();
+    // The Settings… command's name, as the shortcut list shows it.
+    let preferences = myapp_ui_egui::i18n::tr(ja, "Settings…").trim_end_matches('…');
+    let (menu, row) = if h.ctx.os() == egui::os::OperatingSystem::Mac {
+        ("MyApp", preferences)
     } else {
-        // Settings ▸ Settings…, where Help was.
-        let ja = myapp_ui_egui::i18n::Lang::from_code("ja").unwrap();
-        (myapp_ui_egui::i18n::tr(ja, "Settings"), myapp_ui_egui::i18n::tr(ja, "Settings…").trim_end_matches('…'))
+        (myapp_ui_egui::i18n::tr(ja, "Settings"), myapp_ui_egui::i18n::tr(ja, "General"))
     };
     let menu_row = |text: &'static str| {
         move |n: &egui_kittest::kittest::AccessKitNode<'_>| {
@@ -1086,8 +1086,8 @@ fn preferences_menu_and_shortcut_allow_switching_interface_languages() {
     };
     h.get_by(menu_row(menu)).click();
     h.run_steps(2);
-    // The row, not the menu's title: both start with the same word in Japanese (設定(T) and 設定(S)…).
-    h.get_by(|n| menu_row(preferences)(n) && n.label().is_some_and(|l| l.ends_with('…'))).click();
+    // The row, not the menu's title (in Japanese 設定(T) and 設定(S)… start with the same word on macOS).
+    h.get_by(|n| menu_row(row)(n) && n.label().is_some_and(|l| l != menu && !l.starts_with(&format!("{menu}(")))).click();
     h.run_steps(2);
     let chinese: Vec<_> = myapp_fonts::ui_chinese_fonts().iter().map(|face| face.name()).collect();
     let mut switches = vec![("日本語", "English", "en"), ("English", "Українська", "uk")];
@@ -1119,7 +1119,15 @@ fn preferences_menu_and_shortcut_allow_switching_interface_languages() {
     assert!(prefs["count"].as_u64().unwrap() > 0, "{prefs}");
     ok(&mut h, &c, "ui.click", json!({ "label": "OK" }));
 
+    // Settings ▸ Shortcuts lists the commands in the interface language; the shortcut editor lists them too, and the
+    // keys the document view handles itself.
     ok(&mut h, &c, "ui.command", json!({ "id": "help.shortcuts" }));
+    for label in ["キーボードショートカット", "開く", preferences] {
+        let found = ok(&mut h, &c, "ui.inspect", json!({ "query": label }));
+        assert!(found["count"].as_u64().unwrap() > 0, "Settings ▸ Shortcuts lists {label}: {found}");
+    }
+    ok(&mut h, &c, "ui.click", json!({ "label": "OK" }));
+    ok(&mut h, &c, "ui.set", json!({ "key": "dialog", "value": "shortcuts" }));
     let expect_shown = |h: &mut Harness<'static, MyAppApp>, label: &str| {
         scroll_table_to(h, &c, label);
         let found = ok(h, &c, "ui.inspect", json!({ "query": label }));
@@ -1347,10 +1355,10 @@ fn the_navigation_rail_and_modes_align_with_neighboring_controls() {
     let menu = midpoint(Role::MenuItem, "File");
     let mode = midpoint(Role::Tab, "All tools");
     assert!((menu.y - mode.y).abs() <= 2.0, "the modes and menus share a line: {menu:?}, {mode:?}");
-    let pages = midpoint(Role::Button, "Page thumbnails");
+    let comments = midpoint(Role::Button, "Comments");
     let zoom = midpoint(Role::Button, "Zoom in");
     // The page navigation is a column of its own at the window edge, right beside the panel icons.
-    assert!(zoom.x > pages.x && zoom.x - pages.x < 80.0, "the view controls stand beside the panel icons: {pages:?}, {zoom:?}");
+    assert!(zoom.x > comments.x && zoom.x - comments.x < 80.0, "the view controls stand beside the panel icons: {comments:?}, {zoom:?}");
 }
 
 #[test]
