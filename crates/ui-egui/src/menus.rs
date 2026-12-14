@@ -386,7 +386,8 @@ impl MyAppApp {
         )];
         sign.extend(list(SIGN, &mut used));
         let window = list(WINDOW, &mut used);
-        let mut settings = vec![self.menu_item("app.preferences", Some(tl!("General")), mac)];
+        // On macOS the settings window's row moves to the app menu, where it keeps its own name (Settings…).
+        let mut settings = vec![self.menu_item("app.preferences", (!mac).then(|| tl!("General")), mac)];
         settings.extend(SETTINGS_TABS.iter().map(|&(tab, label)| {
             let label = if tab == "appearance" { tl_ctx!("theme", "Appearance") } else { tl!(label) };
             Node::from(Item::new(CommandRef::with_params("app.preferences", serde_json::json!({ "tab": tab })), label))
