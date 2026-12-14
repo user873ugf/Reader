@@ -1067,15 +1067,17 @@ fn preferences_menu_and_shortcut_allow_switching_interface_languages() {
     }
     let (mut h, c) = harness();
     ok(&mut h, &c, "ui.set", json!({ "key": "language", "value": "ja" }));
-    // The menu bar's Edit menu holds Preferences on Windows and Linux. On macOS the in-window bar
-    // takes the shell layout (`Target::of_shell`), which moves it to the app menu as Settings….
-    // Titles and rows carry their mnemonic ("編集(E)", "環境設定(P)…"), so match by the start of
+    // The menu bar's Settings menu holds Settings… on Windows and Linux. On macOS the in-window bar
+    // takes the shell layout (`Target::of_shell`), which moves it to the app menu.
+    // Titles and rows carry their mnemonic ("設定(S)"), so match by the start of
     // the label.
     let (menu, preferences) = if h.ctx.os() == egui::os::OperatingSystem::Mac {
         let ja = myapp_ui_egui::i18n::Lang::from_code("ja").unwrap();
         ("MyApp", myapp_ui_egui::i18n::tr(ja, "Settings…").trim_end_matches('…'))
     } else {
-        ("編集", "環境設定")
+        // Settings ▸ Settings…, where Help was.
+        let ja = myapp_ui_egui::i18n::Lang::from_code("ja").unwrap();
+        (myapp_ui_egui::i18n::tr(ja, "Settings"), myapp_ui_egui::i18n::tr(ja, "Settings…").trim_end_matches('…'))
     };
     let menu_row = |text: &'static str| {
         move |n: &egui_kittest::kittest::AccessKitNode<'_>| {
