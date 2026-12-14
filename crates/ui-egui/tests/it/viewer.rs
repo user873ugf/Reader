@@ -167,11 +167,15 @@ fn alt_arrows_go_back_and_forward_through_the_view_history() {
     h.ctx.set_os(egui::os::OperatingSystem::Nix);
     assert!(h.execute("help.shortcuts"));
     h.run_steps(3);
-    // The keys are the history commands' own bindings, listed with the catalog's rows; the search
-    // brings the row into the list.
-    h.get_by_label("Search:").type_text("Previous view");
+    // Settings ▸ Shortcuts lists the history commands with their own bindings; the search keeps the row and drops
+    // the others.
+    h.get_by_label("Find a command").click();
+    h.run_steps(2);
+    h.get_by_label("Find a command").type_text("Previous view");
     h.run_steps(3);
-    assert!(h.query_all_by_label_contains("Previous view: Alt+").next().is_some(), "Previous view is listed with its Alt chord");
+    assert!(h.query_by_label("Change the keys of Previous view").is_some(), "Previous view is listed");
+    assert!(h.query_by_label("Change the keys of Next page").is_none(), "other commands are filtered out");
+    assert!(h.query_all_by_label_contains("Alt+").next().is_some(), "with its Alt chord");
 }
 
 #[test]

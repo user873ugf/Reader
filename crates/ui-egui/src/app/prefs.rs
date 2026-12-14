@@ -231,8 +231,11 @@ impl MyAppApp {
             javascript: Some(self.session.javascript()),
         };
         // PLAN: assumed app fields `dock`, `rail_side`, `recent_view`, `recent_sort` (chrome-w13, chrome-w16)
-        let dock =
-            settings::Dock { dock: json_text(&*self.dock), rail_side: name_of(&self.rail_side), rail_controls_top: Some(self.rail_controls_top) };
+        let dock = settings::Dock {
+            dock: json_text(&*self.dock),
+            rail_side: name_of(&self.rail_side),
+            rail_controls_top: Some(crate::side_panels::navigation_place(&self.dock) == crate::side_panels::NavPlace::Top),
+        };
         let recent = settings::Recent {
             recent: json_text(&self.recent.iter().take(self.recent_limit).collect::<Vec<_>>()),
             recent_limit: u32::try_from(self.recent_limit).ok(),
@@ -282,9 +285,8 @@ impl MyAppApp {
         if let Some(side) = s.rail_side.as_deref().and_then(from_name) {
             self.rail_side = side;
         }
-        if let Some(top) = s.rail_controls_top {
-            self.rail_controls_top = top;
-        }
+        // A workspace from before the page navigation was a panel gets it where its controls were.
+        crate::side_panels::add_navigation(self, s.rail_controls_top.unwrap_or(false));
     }
 
     /// The recent files, how Home lists them and how many are kept.

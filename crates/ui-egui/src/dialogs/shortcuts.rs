@@ -142,3 +142,89 @@ impl MyAppApp {
         }
     }
 }
+
+/// The id of the Settings window's Shortcuts page.
+pub(crate) const PAGE: &str = "shortcuts";
+
+/// The columns of the Shortcuts page's list: the command, its keys and its Change button.
+const COLUMNS: &[craft::behavior::ColumnWidth] =
+    &[craft::behavior::ColumnWidth::fill(1.0), craft::behavior::ColumnWidth::Content, craft::behavior::ColumnWidth::Content];
+
+impl MyAppApp {
+    /// Opens the shortcut editor over the Settings window, on `command`'s row when one is given.
+    pub(crate) fn edit_shortcuts(&mut self, ctx: &egui::Context, command: Option<&craft::keymap::CommandRef>) {
+        self.open_shortcuts(ctx);
+        if let (Some(session), Some(command)) = (self.shortcuts.as_mut(), command) {
+            session.state.select(command);
+        }
+    }
+
+    /// Puts every command's keys back as they come.
+    pub(crate) fn reset_shortcuts(&mut self) {
+        if self.shortcut_overrides.is_empty() {
+            return;
+        }
+        self.shortcut_overrides = std::sync::Arc::new(Overrides::default());
+        self.save_settings();
+    }
+
+    /// Settings ▸ Shortcuts: every command with its keys, filtered by `filter`, each with a Change button that opens
+    /// the shortcut editor (where keys are recorded and clashes are asked about) on its row. Changed keys are marked.
+    pub(crate) fn shortcuts_page(&mut self, ui: &mut egui::Ui, filter: &mut String) {
+        use craft::ui::buttons::Button;
+        use craft::ui::contract::{Bind, Props as _, Show as _, ShowContainer as _};
+        use craft::ui::display::{Shade, Text};
+        use craft::ui::layout::GridFit;
+        use craft::ui::layout_components::{Grid, Row};
+        use craft::ui::text::TextField;
+
+        Text::new(tl!(
+            "Every command and its keys. Change opens the shortcut editor on that command: press the new keys there. Changes apply at once and are saved."
+        ))
+        .show(ui);
+        let listed = keymap(ui.ctx(), &self.shortcut_overrides);
+        let platform = Platform::of_egui(ui.ctx().os());
+        let mut edit: Option<Option<craft::keymap::CommandRef>> = None;
+        let mut reset = false;
+        Row::new().wrap(true).show(ui, |ui, _| {
+            if Button::new(tl!("Open the shortcut editor…")).show(ui).clicks > 0 {
+                edit = Some(None);
+            }
+            if Button::new(tl!("Reset all shortcuts")).enabled(!self.shortcut_overrides.is_empty()).show(ui).clicks > 0 {
+                reset = true;
+            }
+        });
+        TextField::search(tl!("Find a command"), Bind::bound(filter)).placeholder(tl!("Find a command")).show(ui);
+        let wanted = filter.trim().to_lowercase();
+        let changed = tl!("changed");
+        Grid::new(COLUMNS).fit(GridFit::Fixed).fill_width().show(ui, |ui, _| {
+            for def in listed.catalog() {
+                if !wanted.is_empty()
+                    && !def.label.to_lowercase().contains(&wanted)
+                    && !def.aliases.iter().any(|alias| alias.to_lowercase().contains(&wanted))
+                {
+                    continue;
+                }
+                let keys = listed.bindings(&def.command).iter().map(|binding| binding.trigger.display(platform)).collect::<Vec<_>>().join(", ");
+                let mine = self.shortcut_overrides.get(&def.command.key()).is_some();
+                let shown = match (keys.is_empty(), mine) {
+                    (true, _) => tl!("None").to_string(),
+                    (false, true) => format!("{keys} ({changed})"),
+                    (false, false) => keys,
+                };
+                Text::new(def.label.clone()).show(ui);
+                Text::new(shown).shade(if mine { Shade::Normal } else { Shade::Muted }).show(ui);
+                let name = crate::i18n::fmt(tl!("Change the keys of {command}"), &[("command", &def.label)]);
+                if Button::new(name).painted(tl!("Change…")).show(ui).clicks > 0 {
+                    edit = Some(Some(def.command.clone()));
+                }
+            }
+        });
+        if reset {
+            self.reset_shortcuts();
+        }
+        if let Some(command) = edit {
+            self.edit_shortcuts(ui.ctx(), command.as_ref());
+        }
+    }
+}

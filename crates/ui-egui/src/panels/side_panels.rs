@@ -38,6 +38,9 @@ pub enum PanelId {
     Tools,
     /// The rail of panel buttons and page navigation.
     Toolbar,
+    /// The page navigation controls (page number, page stepping, zoom, fit, rotation, page display): a column when
+    /// docked at a side, a bar when docked above or below the page or floating wide.
+    Navigation,
     /// The page area: the document canvas, which no action closes or moves.
     Document,
     /// [`RightPanel::Comments`].
@@ -85,6 +88,7 @@ impl PanelId {
         match self {
             Self::Tools => "tools",
             Self::Toolbar => "toolbar",
+            Self::Navigation => "navigation",
             Self::Document => "document",
             Self::Comments => "comments",
             Self::Bookmarks => "bookmarks",
@@ -102,7 +106,7 @@ impl PanelId {
 
     /// The panel `name` names.
     pub fn parse(name: &str) -> Option<Self> {
-        [Self::Tools, Self::Toolbar].into_iter().chain(SIDE).find(|panel| panel.name() == name)
+        [Self::Tools, Self::Toolbar, Self::Navigation].into_iter().chain(SIDE).find(|panel| panel.name() == name)
     }
 
     /// The side panel this is, `None` for Tools and the toolbar.
@@ -119,7 +123,7 @@ impl PanelId {
             Self::Tags => RightPanel::Tags,
             Self::Search => RightPanel::Search,
             Self::Compare => RightPanel::Compare,
-            Self::Tools | Self::Toolbar | Self::Document => return None,
+            Self::Tools | Self::Toolbar | Self::Navigation | Self::Document => return None,
         })
     }
 }
@@ -155,7 +159,7 @@ impl From<LeftPanel> for PanelId {
 fn permissions(panel: &PanelId) -> Permissions {
     match panel {
         PanelId::Document => Permissions::PROTECTED,
-        PanelId::Tools | PanelId::Toolbar => Permissions::ALL.collapses(false).shares_column(false),
+        PanelId::Tools | PanelId::Toolbar | PanelId::Navigation => Permissions::ALL.collapses(false).shares_column(false),
         _ => Permissions::ALL,
     }
 }
@@ -179,18 +183,24 @@ pub(crate) const TOOLS_WIDTH: f32 = 272.0;
 /// and leave the page's margin beyond it to the page.
 const TOOLBAR_INSET: f32 = 10.0;
 
-/// The arrangement of a new install: Tools at the start edge, the side-panel rail at the window edge,
-/// and the toolbar floating at the start of the page area. The side panels form one collapsed group.
+/// How far below the top of the page area the floating toolbar starts, and how far it keeps from a page navigation bar.
+const TOOLBAR_TOP: f32 = 14.0;
+
+/// The arrangement of a new install: Tools at the start edge, the side-panel rail and the page navigation column at the
+/// window edge, and the toolbar floating at the start of the page area. The side panels form one collapsed group.
 pub fn default_workspace(rail_side: DockSide) -> Workspace<PanelId> {
     let single = |panel| Column::new(vec![Group::new(vec![panel], 0)]);
     // The rail is one tool column wide: its column keeps the toolbar's grid, never the theme's column width.
     // The Tools pane opens at production's width (272 points, the old `TOOLS_WIDTH`), not the theme's column width.
     let (tools, toolbar) = (single(PanelId::Tools).with_width(TOOLS_WIDTH), single(PanelId::Toolbar).with_steps(1));
     let side = Column::new(vec![Group::new(SIDE.to_vec(), 0)]).with_iconic(true);
-    let (start, end) = if rail_edge(rail_side) == DockEdge::Start { (vec![side, tools], Vec::new()) } else { (vec![tools], vec![side]) };
+    // The page navigation column stands at the window edge beyond the rail; it moves like any panel.
+    let navigation = single(PanelId::Navigation).with_steps(1);
+    let (start, end) =
+        if rail_edge(rail_side) == DockEdge::Start { (vec![navigation, side, tools], Vec::new()) } else { (vec![tools], vec![navigation, side]) };
     let page = Node::split(Axis::X, SplitSize::Ratio(PAGE_SHARE), Node::tabs(vec![PanelId::Document], 0), Node::dock(DockEdge::End, end));
     let root = Node::split(Axis::X, SplitSize::Ratio(START_SHARE), Node::dock(DockEdge::Start, start), page);
-    let rect = egui::Rect::from_min_size(egui::pos2(TOOLS_WIDTH + TOOLBAR_INSET, 14.0), egui::vec2(48.0, 400.0));
+    let rect = egui::Rect::from_min_size(egui::pos2(TOOLS_WIDTH + TOOLBAR_INSET, TOOLBAR_TOP), egui::vec2(48.0, 400.0));
     let floating = Floating::new(1, toolbar, rect);
     Workspace::new(Layout::new(Some(root), vec![floating]))
 }
@@ -387,6 +397,10 @@ pub(crate) struct DockSpecs {
     toolbar_cells: usize,
     /// Maximum body height for a toolbar docked across the page. The dock adds its strip allowance.
     toolbar_body_height: Option<f32>,
+    /// The page navigation panel's title.
+    navigation_title: String,
+    /// Maximum body height for the page navigation bar docked across the page: one row of its controls.
+    navigation_body_height: Option<f32>,
     /// The page area's title.
     document_title: String,
 }
@@ -415,6 +429,8 @@ impl DockSpecs {
             toolbar_title: tl!("Toolbar").to_string(),
             toolbar_cells: crate::hotbar::rail_cells(app),
             toolbar_body_height: None,
+            navigation_title: tl!("Page navigation").to_string(),
+            navigation_body_height: None,
             document_title: crate::i18n::t("Document").to_owned(),
         }
     }
@@ -427,6 +443,14 @@ impl PanelSpecs<PanelId> for DockSpecs {
             PanelId::Toolbar => {
                 let spec = crate::hotbar::panel_spec(&self.toolbar_title, self.toolbar_cells);
                 match self.toolbar_body_height {
+                    Some(height) => spec.limits(SizeLimits::at_most(egui::vec2(SizeLimits::BOUND, height))),
+                    None => spec,
+                }
+            }
+            PanelId::Navigation => {
+                // One rail cell wide in a side column; one row high across the page.
+                let spec = PanelSpec::new(self.navigation_title.clone()).icon(IconSpec::svg(IconId::new("navigation"))).grid(DockGrid::rail(1));
+                match self.navigation_body_height {
                     Some(height) => spec.limits(SizeLimits::at_most(egui::vec2(SizeLimits::BOUND, height))),
                     None => spec,
                 }
@@ -473,9 +497,19 @@ fn refresh_specs(app: &mut MyAppApp, ui: &Ui) {
         let measured = crate::hotbar::measure_rail(app, ui, width);
         specs.toolbar_body_height = Some((measured + sizes.grip - sizes.strip).max(0.0));
     }
+    if across_the_page(&app.dock, PanelId::Navigation) {
+        specs.navigation_body_height = Some(crate::chrome::view_rail::bar_height(ui));
+    }
     if *app.dock_specs != specs {
         *app.dock_specs = specs;
     }
+}
+
+/// Whether `panel` is docked in a frame above or below the page (a split of rows), not in a side column.
+fn across_the_page(workspace: &Workspace<PanelId>, panel: PanelId) -> bool {
+    let layout = workspace.layout();
+    matches!(layout.place(&panel), Some(PanelPlace::Node(path))
+        if path.split_last().is_some_and(|(_, parent)| matches!(layout.root.as_ref().and_then(|root| node_at(root, parent)), Some(Node::Split { axis: Axis::Y, .. }))))
 }
 
 /// The dock's panels over the app in one pass.
@@ -490,15 +524,16 @@ impl DockPanels<PanelId> for Panels<'_> {
         }
     }
 
+    /// The page navigation folded into the rail of a narrow window ([`folded_navigation`]).
     fn rail_footer(&mut self, _: &PanelId, ui: &mut Ui, _: &mut BodyCx<'_>) {
-        crate::chrome::view_rail::show(self.app, ui);
+        crate::chrome::view_rail::show_column(self.app, ui);
     }
 
     fn body(&mut self, panel: &PanelId, ui: &mut Ui, cx: &mut BodyCx<'_>) {
         match panel {
             PanelId::Tools => crate::panels::left_panel(self.app, ui),
-            // The rail and the page area are their groups' `group_view`.
-            PanelId::Toolbar | PanelId::Document => {}
+            // The rail, the page navigation and the page area are their groups' `group_view`.
+            PanelId::Toolbar | PanelId::Navigation | PanelId::Document => {}
             side => {
                 if let Some(side) = side.side() {
                     super::right::panel_body(self.app, ui, cx, side);
@@ -516,6 +551,12 @@ impl DockPanels<PanelId> for Panels<'_> {
                     ui.ctx().request_repaint();
                 }
                 crate::hotbar::show_rail(self.app, ui);
+                Some(rect.height())
+            }
+            GroupAt::Measure(width) if panels.contains(&PanelId::Navigation) => Some(crate::chrome::view_rail::column_height(ui, width)),
+            GroupAt::Show(rect) if panels.contains(&PanelId::Navigation) => {
+                self.app.navigation_rect = Some(rect);
+                crate::chrome::view_rail::show_in(self.app, ui, rect);
                 Some(rect.height())
             }
             GroupAt::Show(rect) if panels.contains(&PanelId::Document) => {
@@ -603,15 +644,24 @@ fn document_view(app: &mut MyAppApp, ui: &mut Ui, rect: egui::Rect) {
     }
 }
 
-/// A visible panel in the navigation rail anchors the fixed view controls. If all panels have
-/// moved away or are hidden, the shell keeps the controls available on its own rail.
-pub(crate) fn rail_anchor(app: &MyAppApp) -> Option<PanelId> {
-    if app.active.is_none() || app.full_screen_document() || app.hidden_interface().window_ui || (app.mode == Mode::AllTools && app.all_tools_full) {
+/// Below this window width a page navigation column at the rail's side folds into the rail, under the panel icons, so
+/// the page keeps the room of one more column.
+const NARROW_WINDOW: f32 = 720.0;
+
+/// The side panel whose rail column the page navigation folds into in a narrow window: the first panel the rail lists
+/// at its edge, when the page navigation is a column at that same edge. `None` keeps the page navigation a panel.
+fn folded_navigation(app: &MyAppApp, width: f32) -> Option<PanelId> {
+    if width >= NARROW_WINDOW || app.active.is_none() {
+        return None;
+    }
+    let edge = rail_edge(app.rail_side);
+    let at_edge = matches!((navigation_place(&app.dock), edge), (NavPlace::Left, DockEdge::Start) | (NavPlace::Right, DockEdge::End));
+    if !at_edge || edge_of(&app.dock, PanelId::Navigation) != Some(edge) {
         return None;
     }
     let open = open_side(&app.dock);
     let checked = app.active_ids().is_some_and(|(_, id)| app.a11y.report.as_ref().is_some_and(|(d, _)| *d == id));
-    dock_columns(&app.dock, rail_edge(app.rail_side)).iter().flat_map(|column| column.panels()).copied().find(|panel| {
+    dock_columns(&app.dock, edge).iter().flat_map(|column| column.panels()).copied().find(|panel| {
         SIDE.contains(panel)
             && match panel {
                 PanelId::Accessibility => checked || open == Some(*panel),
@@ -635,7 +685,7 @@ pub fn dock(app: &mut MyAppApp, ui: &mut Ui) {
     let bare = app.full_screen_document() || app.hidden_interface().window_ui;
     let organizing = app.active_ids().and_then(|(index, _)| app.views.get(index)).is_some_and(|view| view.organize);
     let toolbar = active && !app.hotbar_hidden() && !organizing && !expanded;
-    let anchor = rail_anchor(app);
+    let folded = if bare || expanded { None } else { folded_navigation(app, ui.available_width()) };
     keep_toolbar_in_the_margin(app);
     fit_tools_to_window(app, ui);
     if toolbar {
@@ -661,17 +711,23 @@ pub fn dock(app: &mut MyAppApp, ui: &mut Ui) {
         PanelId::Document => true,
         PanelId::Toolbar => toolbar,
         _ if bare => false,
+        PanelId::Navigation => active && !expanded && folded.is_none(),
         PanelId::Tools => !read && !expanded,
         _ => active && !expanded && listed(panel),
     };
     // The panels shown, as the set the dock keeps; its revision moves only when the set changes.
-    let keep: BTreeSet<PanelKey> =
-        [PanelId::Tools, PanelId::Toolbar, PanelId::Document].iter().chain(SIDE.iter()).filter(|panel| shown(panel)).map(PanelKey::of).collect();
+    let keep: BTreeSet<PanelKey> = [PanelId::Tools, PanelId::Toolbar, PanelId::Navigation, PanelId::Document]
+        .iter()
+        .chain(SIDE.iter())
+        .filter(|panel| shown(panel))
+        .map(PanelKey::of)
+        .collect();
     if *app.dock_shown != keep {
         *app.dock_shown = keep;
     }
     let shown = std::mem::take(&mut app.dock_shown);
     let specs = std::mem::take(&mut app.dock_specs);
+    app.navigation_rect = None;
     let mut panels = Panels { app: &mut *app };
     // The side panels' icons are production's rail: they stay beside the expanded column, a click on one opens its
     // panel docked, and a click on the open panel's icon closes it.
@@ -683,7 +739,7 @@ pub fn dock(app: &mut MyAppApp, ui: &mut Ui) {
         .floating_grip(true)
         .floating_rounded_body(true);
     let area = DockArea::new("Dock", Bind::given(workspace), &specs, &mut panels, config).hide(HidePanels::Except(&shown)).top_inset(inset);
-    let output = match anchor {
+    let output = match folded {
         Some(panel) => area.rail_footer(panel).show(ui),
         None => area.show(ui),
     };
@@ -698,6 +754,7 @@ pub fn dock(app: &mut MyAppApp, ui: &mut Ui) {
             drop(dock.apply(action, false, permissions));
         }
     }
+    toolbar_clear_of_navigation(app);
     let after = right_of(&app.dock);
     if after != before {
         app.right_panel_chosen(before, after);
@@ -705,6 +762,23 @@ pub fn dock(app: &mut MyAppApp, ui: &mut Ui) {
     if let Some(panel) = open_side(&app.dock).and_then(PanelId::side) {
         app.last_right = panel;
     }
+}
+
+/// Moves a floating toolbar the page navigation bar was just put under or over (both are on screen) out from behind
+/// the bar: under a bar above the page, over a bar below it. Once: a toolbar the person drags onto the bar stays.
+fn toolbar_clear_of_navigation(app: &mut MyAppApp) {
+    if !app.toolbar_clears_navigation {
+        return;
+    }
+    let Some(bar) = app.navigation_rect else { return };
+    app.toolbar_clears_navigation = false;
+    let Some(rect) = toolbar_rect(&app.dock).filter(|rect| rect.intersects(bar)) else { return };
+    let dy = if navigation_place(&app.dock) == NavPlace::Bottom {
+        bar.top() - TOOLBAR_TOP - rect.bottom()
+    } else {
+        bar.bottom() + TOOLBAR_TOP - rect.top()
+    };
+    move_toolbar(app, rect.translate(egui::vec2(0.0, dy)));
 }
 
 /// A side panel's close collapses the rail to its icons instead of taking panels out of the layout, which would drop
@@ -724,7 +798,8 @@ pub fn state(app: &MyAppApp) -> Value {
         "tools_side": edge_name(edge_of(&app.dock, PanelId::Tools)),
         "tools_open": app.dock.layout().contains(&PanelId::Tools),
         "rail_side": edge_name(Some(rail_edge(app.rail_side))),
-        "rail_controls": if app.rail_controls_top { "top" } else { "rail" },
+        "rail_controls": if navigation_place(&app.dock).across() { "top" } else { "rail" },
+        "navigation": navigation_place(&app.dock).name(),
         "side_open": side.is_some(),
         "side_panel": side.and_then(PanelId::side).map(|r| format!("{r:?}")),
     })
@@ -791,6 +866,144 @@ fn move_to_edge(app: &mut MyAppApp, panel: PanelId, edge: DockEdge) -> Result<()
     Arc::make_mut(&mut app.dock).apply(Action::move_column(panel, to), false, permissions).map(drop).map_err(|_| refused())
 }
 
+/// Where the page navigation panel is.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum NavPlace {
+    /// A column at the start (left) side of the window or the page.
+    Left,
+    /// A column at the end (right) side of the window or the page.
+    Right,
+    /// A bar above the page.
+    Top,
+    /// A bar below the page.
+    Bottom,
+    /// A floating window.
+    Floating,
+    /// Not in the layout.
+    Closed,
+}
+
+impl NavPlace {
+    /// The name `ui.panel {navigation}` and `ui.state` use.
+    pub(crate) fn name(self) -> &'static str {
+        match self {
+            Self::Left => "left",
+            Self::Right => "right",
+            Self::Top => "top",
+            Self::Bottom => "bottom",
+            Self::Floating => "floating",
+            Self::Closed => "closed",
+        }
+    }
+
+    /// The place `name` names, of the four a person can choose.
+    pub(crate) fn parse(name: &str) -> Option<Self> {
+        [Self::Left, Self::Right, Self::Top, Self::Bottom].into_iter().find(|place| place.name() == name)
+    }
+
+    /// Whether the panel shows as a bar across the page rather than a column.
+    pub(crate) fn across(self) -> bool {
+        matches!(self, Self::Top | Self::Bottom)
+    }
+}
+
+/// Where `workspace` has the page navigation panel.
+pub(crate) fn navigation_place(workspace: &Workspace<PanelId>) -> NavPlace {
+    let layout = workspace.layout();
+    match layout.place(&PanelId::Navigation) {
+        None => NavPlace::Closed,
+        Some(PanelPlace::Floating { .. }) => NavPlace::Floating,
+        Some(PanelPlace::Node(path)) => {
+            let Some((second, parent)) = path.split_last() else { return NavPlace::Top };
+            match layout.root.as_ref().and_then(|root| node_at(root, parent)) {
+                Some(Node::Split { axis: Axis::X, .. }) => {
+                    if *second {
+                        NavPlace::Right
+                    } else {
+                        NavPlace::Left
+                    }
+                }
+                _ => {
+                    if *second {
+                        NavPlace::Bottom
+                    } else {
+                        NavPlace::Top
+                    }
+                }
+            }
+        }
+        Some(_) => {
+            if edge_of(workspace, PanelId::Navigation) == Some(DockEdge::Start) {
+                NavPlace::Left
+            } else {
+                NavPlace::Right
+            }
+        }
+    }
+}
+
+/// Puts the page navigation panel at `place`: a bar above or below the page, or a column at the window's left or right
+/// edge (outside the other columns there). Floating and Closed are not places to put it; they are refused.
+pub(crate) fn place_navigation(app: &mut MyAppApp, place: NavPlace) -> Result<(), String> {
+    if navigation_place(&app.dock) == place {
+        return Ok(());
+    }
+    let workspace = Arc::make_mut(&mut app.dock);
+    let shown = workspace.layout().contains(&PanelId::Navigation);
+    let action = match place {
+        NavPlace::Top | NavPlace::Bottom => {
+            let side = if place == NavPlace::Top { DockSide::Top } else { DockSide::Bottom };
+            let placement = DockPlacement::Edge(side);
+            if shown {
+                Action::move_beside(PanelId::Navigation, PanelId::Document, placement)
+            } else {
+                Action::open_at(PanelId::Navigation, PanelId::Document, placement)
+            }
+        }
+        NavPlace::Left | NavPlace::Right => {
+            let edge = if place == NavPlace::Left { DockEdge::Start } else { DockEdge::End };
+            if !shown {
+                workspace
+                    .apply(Action::open_at(PanelId::Navigation, PanelId::Document, DockPlacement::Edge(DockSide::Top)), false, permissions)
+                    .map_err(|_| refused())?;
+            }
+            let outer = dock_columns(workspace, edge).first().and_then(|column| column.panels().next()).copied();
+            let to = match outer {
+                Some(outer) => Target::at(outer, DockPlacement::column(false)),
+                None => Target::new_dock(edge),
+            };
+            Action::move_panel(PanelId::Navigation, to)
+        }
+        NavPlace::Floating | NavPlace::Closed => return Err("the page navigation panel goes left, right, top or bottom".into()),
+    };
+    workspace.apply(action, false, permissions).map_err(|_| refused())?;
+    // A floating toolbar the bar comes under moves clear of it once the bar has its place on screen.
+    app.toolbar_clears_navigation = place.across();
+    let workspace = Arc::make_mut(&mut app.dock);
+    if !place.across() {
+        // A column of the controls is one rail cell wide, as the toolbar's is.
+        drop(workspace.apply(Action::set_column_steps(PanelId::Navigation, 1), false, permissions));
+    }
+    Ok(())
+}
+
+/// Puts the page navigation panel in a workspace saved before it was a panel where its controls were: in a bar above
+/// the page (`controls_top`), else in a column at the rail's side. A panel the person closed stays closed.
+pub(crate) fn add_navigation(app: &mut MyAppApp, controls_top: bool) {
+    let hidden = app.dock.hidden().iter().any(|(panel, _)| *panel == PanelId::Navigation);
+    if app.dock.layout().contains(&PanelId::Navigation) || hidden {
+        return;
+    }
+    let place = if controls_top {
+        NavPlace::Top
+    } else if app.rail_side == DockSide::Start {
+        NavPlace::Left
+    } else {
+        NavPlace::Right
+    };
+    drop(place_navigation(app, place));
+}
+
 /// Puts the rail, and the side panels that share its edge, on `side`.
 pub(crate) fn set_rail_side(app: &mut MyAppApp, side: DockSide) -> Result<(), String> {
     let edge = rail_edge(side);
@@ -824,7 +1037,8 @@ fn edge_param(value: &str, key: &str) -> Result<DockEdge, String> {
     }
 }
 
-/// `ui.panel {panel, open?, edge?}`, `ui.panel {rail_side}`, `ui.panel {rail_controls: "rail" | "top"}` (the view
+/// `ui.panel {panel, open?, edge?}`, `ui.panel {panel: "navigation", place: "left" | "right" | "top" | "bottom"}` (the
+/// page navigation panel as a column at a side or a bar across the page), `ui.panel {rail_side}`, `ui.panel {rail_controls: "rail" | "top"}` (the view
 /// controls in the rail or in a bar above the document) and `ui.dock.reset` (`reset`).
 ///
 /// A request is checked whole before anything changes. Panel sizes are not parameters: they are the dock's, set by
@@ -855,11 +1069,12 @@ pub fn command(app: &mut MyAppApp, reset: bool, params: &Value) -> Result<Value,
     let panel = match params.get("panel") {
         None | Some(Value::Null) if rail.is_some() || controls.is_some() => None,
         value => {
-            let name = value.and_then(Value::as_str).ok_or("panel must be \"tools\", \"toolbar\", \"side\" or a side panel's name")?;
+            let name =
+                value.and_then(Value::as_str).ok_or("panel must be \"tools\", \"toolbar\", \"navigation\", \"side\" or a side panel's name")?;
             Some(if name == "side" {
                 PanelId::from(app.last_right)
             } else {
-                PanelId::parse(name).ok_or("panel must be \"tools\", \"toolbar\", \"side\" or a side panel's name")?
+                PanelId::parse(name).ok_or("panel must be \"tools\", \"toolbar\", \"navigation\", \"side\" or a side panel's name")?
             })
         }
     };
@@ -867,6 +1082,13 @@ pub fn command(app: &mut MyAppApp, reset: bool, params: &Value) -> Result<Value,
         None | Some(Value::Null) => None,
         Some(value) => Some(value.as_bool().ok_or("open must be a boolean")?),
     };
+    let place = match params.get("place") {
+        None | Some(Value::Null) => None,
+        Some(value) => Some(value.as_str().and_then(NavPlace::parse).ok_or("place must be \"left\", \"right\", \"top\" or \"bottom\"")?),
+    };
+    if place.is_some() && panel != Some(PanelId::Navigation) {
+        return Err("place is for the navigation panel; other panels take edge".into());
+    }
     let edge = match params.get("edge") {
         None | Some(Value::Null) => None,
         Some(value) => Some(edge_param(value.as_str().unwrap_or_default(), "edge")?),
@@ -878,12 +1100,24 @@ pub fn command(app: &mut MyAppApp, reset: bool, params: &Value) -> Result<Value,
         if let Some(edge) = edge {
             move_to_edge(app, panel, edge)?;
         }
+        if let Some(place) = place {
+            place_navigation(app, place)?;
+            app.sync_open_navigation();
+        }
     }
     if let Some(side) = rail {
         set_rail_side(app, side)?;
     }
     if let Some(top) = controls {
-        app.set_live_rail_controls_top(top);
+        let place = if top {
+            NavPlace::Top
+        } else if app.rail_side == DockSide::Start {
+            NavPlace::Left
+        } else {
+            NavPlace::Right
+        };
+        place_navigation(app, place)?;
+        app.sync_open_navigation();
     }
     Ok(json!({ "side_panels": state(app) }))
 }

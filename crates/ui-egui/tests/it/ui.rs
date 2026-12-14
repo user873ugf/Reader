@@ -724,7 +724,7 @@ fn closed_right_panel_stays_closed_for_a_document_asking_for_its_outline() {
 fn navigation_rail_toggles_between_right_and_left_and_persists() {
     let mut h = harness(|app| app.open_bytes(&egui::Context::default(), "fixture.pdf", None, FIXTURE.to_vec()).expect("fixture opens"));
     assert_eq!(side(&mut h, "rail_side"), "right");
-    h.get_by_label("Dock navigation rail on Left").click();
+    myapp_ui_egui::side_panels::command(h.state_mut(), false, &serde_json::json!({"rail_side": "left"})).unwrap();
     h.run_steps(3);
     assert_eq!(side(&mut h, "rail_side"), "left");
     let saved = h.state().settings_snapshot();
@@ -744,38 +744,87 @@ fn navigation_rail_toggles_between_right_and_left_and_persists() {
     assert_eq!(side(&mut h2, "rail_side"), "left");
 }
 
-/// The view controls (page number, page stepping, zoom) can sit in a bar above the document instead of the rail
-/// (#5240): the rail's button and Preferences move them, the choice persists, and the controls stay reachable in
-/// either place.
+/// The page navigation panel (page number, page stepping, zoom) is a panel of the dock: a column at the window edge at
+/// first, and its buttons, Preferences and automation put it in a bar above or below the page or in a column at either
+/// side. It lays its controls out along the room it has, and the place persists.
 #[test]
-fn view_controls_move_to_a_bar_at_the_top_and_persist() {
+fn page_navigation_moves_to_each_side_and_persists() {
     let mut h = harness(|app| app.open_bytes(&egui::Context::default(), "fixture.pdf", None, FIXTURE.to_vec()).expect("fixture opens"));
-    assert_eq!(side(&mut h, "rail_controls"), "rail");
-    // In the rail the dock-side buttons are there; the way back is not.
-    assert!(h.query_by_label("Dock navigation rail on Left").is_some());
-    assert!(h.query_by_label("Show navigation controls in the Rail").is_none());
-    h.get_by_label("Show navigation controls at the Top").click();
-    h.run_steps(3);
-    assert_eq!(side(&mut h, "rail_controls"), "top");
-    // In the bar the way back is there, the rail's side buttons are not, and the page controls are still on screen.
-    assert!(h.query_by_label("Show navigation controls in the Rail").is_some());
-    assert!(h.query_by_label("Dock navigation rail on Left").is_none());
-    assert!(h.query_by_label("Current page").is_some(), "the page box is reachable in the top bar");
+    assert_eq!(side(&mut h, "navigation"), "right", "a new layout has the column at the window edge");
+    let page_box = |h: &Harness<'static, MyAppApp>| h.get_by_label("Current page").rect();
+    let zoom_in = |h: &Harness<'static, MyAppApp>| h.get_by_label("Zoom in").rect();
+    let (column_box, column_zoom) = (page_box(&h), zoom_in(&h));
+    assert!(column_zoom.top() > column_box.bottom(), "a column lays the controls one under another");
+    h.get_by_label("Page navigation at the Top").click();
+    h.run_steps(4);
+    assert_eq!(side(&mut h, "navigation"), "top");
+    let (bar_box, bar_zoom) = (page_box(&h), zoom_in(&h));
+    assert!(bar_zoom.left() > bar_box.right() && (bar_zoom.center().y - bar_box.center().y).abs() < bar_box.height(), "a bar lays them side by side");
+    assert!(bar_box.left() < column_box.left(), "above the page, not at its edge");
+    h.get_by_label("Show navigation controls in the Rail").click();
+    h.run_steps(4);
+    assert_eq!(side(&mut h, "navigation"), "right", "the bar's button puts the column back at the rail's side");
+    h.get_by_label("Page navigation on the Left").click();
+    h.run_steps(4);
+    assert_eq!(side(&mut h, "navigation"), "left");
+    assert!(page_box(&h).right() < bar_box.left(), "the column moved to the left");
+    myapp_ui_egui::side_panels::command(h.state_mut(), false, &serde_json::json!({"panel": "navigation", "place": "bottom"})).unwrap();
+    h.run_steps(4);
+    assert_eq!(side(&mut h, "navigation"), "bottom");
+    assert!(page_box(&h).top() > column_zoom.bottom(), "the bar moved under the page");
     let saved = h.state().settings_snapshot();
     let mut h2 = harness(move |app| {
         app.apply_settings(&saved);
         app.open_bytes(&egui::Context::default(), "fixture.pdf", None, FIXTURE.to_vec()).expect("fixture opens");
     });
-    assert_eq!(side(&mut h2, "rail_controls"), "top", "the placement came back after a restart");
-    h2.get_by_label("Show navigation controls in the Rail").click();
-    h2.run_steps(3);
-    assert_eq!(side(&mut h2, "rail_controls"), "rail");
+    assert_eq!(side(&mut h2, "navigation"), "bottom", "the place came back after a restart");
     h2.set_option("dialog", "preferences").unwrap();
     h2.run_steps(3);
-    pick_preference(&mut h2, None, "Page navigation controls", "In a bar at the top");
+    pick_preference(&mut h2, None, "Page navigation", "Top");
     h2.get_by_label("OK").click();
     h2.run_steps(3);
-    assert_eq!(side(&mut h2, "rail_controls"), "top");
+    assert_eq!(side(&mut h2, "navigation"), "top");
+}
+
+/// A layout saved before the page navigation was a panel gets it where its controls were: in the rail's column, or in
+/// the bar above the page.
+#[test]
+fn a_layout_from_before_gets_the_page_navigation_where_it_was() {
+    /// `node` without the page navigation panel: its split replaced by the other half, its column dropped.
+    fn without_navigation(node: &mut serde_json::Value) {
+        if let Some((_, split)) = node.as_object().and_then(|o| o.iter().next())
+            && let (Some(first), Some(second)) = (split.get("first"), split.get("second"))
+            && first.to_string().contains("navigation")
+            && !first.to_string().contains("document")
+        {
+            *node = second.clone();
+            return;
+        }
+        match node {
+            serde_json::Value::Object(map) => map.values_mut().for_each(without_navigation),
+            serde_json::Value::Array(items) => {
+                items.retain(|item| !(item.is_object() && item.to_string().contains("navigation") && !item.to_string().contains("comments")));
+                items.iter_mut().for_each(without_navigation);
+            }
+            _ => {}
+        }
+    }
+    for (top, place) in [(false, "right"), (true, "top")] {
+        let h = harness(|app| app.open_bytes(&egui::Context::default(), "fixture.pdf", None, FIXTURE.to_vec()).expect("fixture opens"));
+        let mut saved = h.state().settings_snapshot();
+        let mut workspace: serde_json::Value = serde_json::from_str(saved.dock.dock.as_deref().expect("a saved layout")).unwrap();
+        without_navigation(&mut workspace);
+        assert!(!workspace.to_string().contains("navigation"), "the old layout has no page navigation panel");
+        saved.dock.dock = Some(workspace.to_string());
+        saved.dock.rail_controls_top = Some(top);
+        let mut h2 = harness(move |app| {
+            app.apply_settings(&saved);
+            app.open_bytes(&egui::Context::default(), "fixture.pdf", None, FIXTURE.to_vec()).expect("fixture opens");
+        });
+        h2.run_steps(2);
+        assert_eq!(side(&mut h2, "navigation"), place);
+        assert!(h2.query_by_label("Current page").is_some(), "the page box is on screen");
+    }
 }
 
 #[test]
@@ -783,10 +832,10 @@ fn external_rail_placement_survives_an_open_preferences_draft() {
     let mut h = harness(|app| app.open_bytes(&egui::Context::default(), "fixture.pdf", None, FIXTURE.to_vec()).expect("fixture opens"));
     h.set_option("dialog", "preferences").unwrap();
     h.run_steps(3);
-    for place in ["top", "rail"] {
-        myapp_ui_egui::side_panels::command(h.state_mut(), false, &serde_json::json!({"rail_controls": place})).unwrap();
+    for place in ["left", "bottom", "top"] {
+        myapp_ui_egui::side_panels::command(h.state_mut(), false, &serde_json::json!({"panel": "navigation", "place": place})).unwrap();
         h.run_steps(3);
-        assert_eq!(side(&mut h, "rail_controls"), place, "open Preferences must not undo the external placement");
+        assert_eq!(side(&mut h, "navigation"), place, "open Preferences must not undo the external placement");
     }
 }
 
@@ -2364,11 +2413,11 @@ fn page_rail_value_is_centred_and_page_size_hint_fits() {
     assert!(!text.1 && area.contains_rect(text.2), "whole size {text:?} inside {area:?}");
 }
 
-/// #3282: in a short window the rail's panel buttons scroll above the page navigation instead of
-/// being drawn under the page number field.
+/// #3282: in a short window the rail's panel buttons are never drawn under the page navigation: the page navigation is
+/// a column of its own beside them, and each column scrolls its own controls into view.
 #[test]
 fn short_window_rail_buttons_scroll_clear_of_page_navigation() {
-    // The rail starts on the right; the dock button moves it to the left.
+    // The page navigation starts on the right; automation moves it to the left (its own button is below the fold).
     for on_left in [false, true] {
         let (width, height) = (1000.0, 560.0);
         let mut h = Harness::builder().with_size(egui::vec2(width, height)).build_eframe(move |cc| {
@@ -2382,25 +2431,21 @@ fn short_window_rail_buttons_scroll_clear_of_page_navigation() {
         });
         crate::support::settle(&mut h);
         if on_left {
-            h.get_by_label("Dock navigation rail on Left").click();
+            myapp_ui_egui::side_panels::command(h.state_mut(), false, &serde_json::json!({"panel": "navigation", "place": "left"})).unwrap();
             crate::support::settle(&mut h);
         }
-        // The comfortable-density rail is 50 points wide.
-        let rail_width = 50.0;
-        let in_rail = |r: egui::Rect| if on_left { r.right() <= rail_width } else { r.left() >= width - rail_width };
-        let rail = |h: &Harness<'static, MyAppApp>, label: &str| {
-            h.query_all_by_label(label).map(|n| n.rect()).find(|r| in_rail(*r)).unwrap_or_else(|| panic!("{label} in the rail"))
-        };
         let page = h.get(By::new().role(egui::accesskit::Role::TextInput).label("Current page")).rect();
-        assert!(in_rail(page) && page.bottom() <= height, "page field {page:?} in the rail");
-        let dock_label = if on_left { "Dock navigation rail on Right" } else { "Dock navigation rail on Left" };
-        let dock = rail(&h, dock_label);
-        assert!(dock.top() >= page.bottom() && dock.bottom() <= height, "dock button {dock:?} stays below navigation and inside the window");
-        assert!(rail(&h, "Comments").bottom() <= page.top(), "the first button sits above the page field");
-        assert!(rail(&h, "Tags").top() >= page.top(), "the window is short enough that the buttons must scroll");
-        let first = rail(&h, "Comments");
-        let over = first.center();
-        h.event(egui::Event::PointerMoved(over));
+        let at_edge = if on_left { page.left() < 60.0 } else { page.right() > width - 60.0 };
+        assert!(at_edge && page.bottom() <= height, "page field {page:?} in the column at the window edge");
+        let icon =
+            |h: &Harness<'static, MyAppApp>, label: &str| h.query_all_by_label(label).map(|n| n.rect()).next().unwrap_or_else(|| panic!("{label}"));
+        for label in ["Comments", "Tags"] {
+            assert!(!icon(&h, label).intersects(page), "{label} is not drawn over the page field");
+        }
+        // The column's last control is below the fold of a short window: scrolling the column brings it into view.
+        let last = if on_left { "Page navigation on the Right" } else { "Page navigation on the Left" };
+        assert!(icon(&h, last).bottom() > height, "the window is short enough that the column must scroll");
+        h.event(egui::Event::PointerMoved(page.center()));
         for _ in 0..8 {
             h.event(egui::Event::MouseWheel {
                 unit: egui::MouseWheelUnit::Point,
@@ -2411,10 +2456,10 @@ fn short_window_rail_buttons_scroll_clear_of_page_navigation() {
             });
             h.run_steps(4);
         }
-        let tags = rail(&h, "Tags");
-        assert!(tags.top() >= first.top(), "Tags {tags:?} is fully visible in the scrolling area");
-        assert!(tags.bottom() <= page.top(), "Tags {tags:?} scrolls into view above the page field {page:?}");
-        assert_eq!(h.get(By::new().role(egui::accesskit::Role::TextInput).label("Current page")).rect(), page, "navigation stays put");
+        let button = icon(&h, last);
+        assert!(button.top() >= 0.0 && button.bottom() <= height, "{last} {button:?} scrolls into the window");
+        let tags = icon(&h, "Tags");
+        assert!(tags.bottom() <= height, "Tags {tags:?} stays reachable");
     }
 }
 

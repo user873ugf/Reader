@@ -324,12 +324,14 @@ pub fn skip_without_catalogs(name: &str) -> bool {
     skip
 }
 
-/// Open Settings ▸ Keyboard shortcuts with a click, as a user would, so whatever had the keyboard loses
-/// it as it does then.
+/// Open the shortcut editor with clicks, as a user would (Settings ▸ Shortcuts, then the page's button), so whatever
+/// had the keyboard loses it as it does then.
 pub fn open_shortcuts_from_the_settings_menu(h: &mut Harness<'static, MyAppApp>) {
     use egui_kittest::kittest::Queryable;
     open_menu(h, "Settings");
-    h.get_by(|n| n.role() == egui::accesskit::Role::MenuItem && n.label().is_some_and(|l| l.starts_with("Keyboard shortcuts"))).click();
+    h.get_by(|n| n.role() == egui::accesskit::Role::MenuItem && n.label().is_some_and(|l| l.starts_with("Shortcuts"))).click();
+    h.run_steps(4);
+    h.get_by(|n| n.role() == egui::accesskit::Role::Button && n.label().as_deref() == Some("Open the shortcut editor…")).click();
     h.run_steps(4);
     assert!(shortcuts_open(h), "Keyboard shortcuts is open");
 }
