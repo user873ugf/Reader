@@ -4,7 +4,7 @@
 
 use craft::theme::ModeChoice;
 use egui_kittest::Harness;
-use egui_kittest::kittest::Queryable;
+use egui_kittest::kittest::{NodeT, Queryable};
 use myapp_ui_egui::MyAppApp;
 use myapp_ui_egui::settings::import_json;
 use serde_json::json;
@@ -212,21 +212,24 @@ fn restored_system_tracks_native_input_without_rewriting_saved_preference() {
     assert!(call(&mut h, &c, "ui.set", json!({"key": "theme", "value": "purple"})).is_err());
 }
 
-/// Preferences ▸ Appearance: manual Light/Dark mode choices stay fixed across OS changes,
-/// Sync with system follows the OS both ways, and the Active badge tracks the active mode row.
+/// Settings ▸ Appearance: manual Light/Dark mode choices stay fixed across OS changes, Use system setting follows the OS
+/// both ways, and the Light theme and Dark theme rows list only MyApp's own themes, each changing its own mode.
 #[test]
-fn preferences_theme_cards_and_use_system_setting_stay_in_sync() {
+fn preferences_theme_rows_and_use_system_setting_stay_in_sync() {
     use egui::accesskit::Role;
-    fn mode_shown(h: &Harness<'static, MyAppApp>) -> String {
-        h.get_by_role_and_label(Role::ComboBox, "Appearance Mode").value().unwrap_or_default()
+    /// Whether `choice` is the one picked in its row; each row's choices show side by side.
+    fn chosen(h: &Harness<'static, MyAppApp>, choice: &str) -> bool {
+        h.get_by_role_and_label(Role::RadioButton, choice).accesskit_node().toggled() == Some(egui::accesskit::Toggled::True)
     }
-    fn pick_mode(h: &mut Harness<'static, MyAppApp>, choice: &str) {
-        h.get_by_role_and_label(Role::ComboBox, "Appearance Mode").scroll_to_me();
+    fn pick(h: &mut Harness<'static, MyAppApp>, choice: &str) {
+        h.get_by_role_and_label(Role::RadioButton, choice).scroll_to_me();
         h.run_steps(2);
-        h.get_by_role_and_label(Role::ComboBox, "Appearance Mode").click();
+        h.get_by_role_and_label(Role::RadioButton, choice).click();
         h.run_steps(3);
-        h.get_all_by_label(choice).last().expect("mode option").click();
-        h.run_steps(3);
+    }
+    /// The theme the window wears, as `ui.state` reports it.
+    fn worn(h: &mut Harness<'static, MyAppApp>, c: &ControlClient) -> String {
+        ok(h, c, "ui.state", json!({}))["theme_id"].as_str().unwrap_or_default().to_string()
     }
     let (mut h, c) = harness();
     h.get_by_label("Display theme: Use system setting").click_secondary();
@@ -235,35 +238,50 @@ fn preferences_theme_cards_and_use_system_setting_stay_in_sync() {
     h.run_steps(10);
     // A fresh install follows the OS (#1248), which is dark here.
     assert_theme(&mut h, &c, "System", "Dark");
-    assert_eq!(mode_shown(&h), "Sync with system");
-    assert_eq!(h.query_all_by_label("Active").count(), 1);
+    assert!(chosen(&h, "Use system setting") && chosen(&h, "Ice") && chosen(&h, "Midnight"));
+    // Only MyApp's own themes are offered, not the framework's.
+    assert!(h.query_by_label("Solarized Dark").is_none() && h.query_by_label("Adwaita").is_none());
 
     // Choosing Dark locks Dark even though the OS is already dark.
-    pick_mode(&mut h, "Dark");
+    pick(&mut h, "Dark");
     assert_theme(&mut h, &c, "Dark", "Dark");
-    assert_eq!(mode_shown(&h), "Dark");
 
-    // Choosing Light locks Light, and OS changes leave it alone.
-    pick_mode(&mut h, "Light");
+    // Another dark theme changes the window while it is dark, and the app would save it.
+    assert_eq!(worn(&mut h, &c), "myapp.gelo.meia-noite");
+    pick(&mut h, "Ocean");
+    assert_eq!(worn(&mut h, &c), "myapp.gelo.oceano", "the dark theme changed the window");
+    assert_eq!(h.state().settings_snapshot().layout.dark_theme.as_deref(), Some("oceano"));
+
+    // Choosing Light locks Light, and OS changes leave it alone; the light theme shows now.
+    pick(&mut h, "Light");
     os_theme(&mut h, Some(egui::Theme::Light));
     h.run_steps(2);
     os_theme(&mut h, Some(egui::Theme::Dark));
     h.run_steps(2);
     assert_theme(&mut h, &c, "Light", "Light");
-    assert_eq!(mode_shown(&h), "Light");
+    pick(&mut h, "Mist");
+    assert_eq!(worn(&mut h, &c), "myapp.nevoa.oceano", "the light theme changed the window");
 
-    // Sync with system follows the OS both ways after a manual choice.
-    pick_mode(&mut h, "Sync with system");
+    // Use system setting follows the OS both ways after a manual choice.
+    pick(&mut h, "Use system setting");
     assert_theme(&mut h, &c, "System", "Dark");
-    assert_eq!(mode_shown(&h), "Sync with system");
     os_theme(&mut h, Some(egui::Theme::Light));
     h.run_steps(3);
     assert_theme(&mut h, &c, "System", "Light");
-    // Only the Light row is marked Active while the OS is light.
-    assert_eq!(h.query_all_by_label("Active").count(), 1);
+}
 
-    // Choosing Dark leaves system mode again.
-    pick_mode(&mut h, "Dark");
-    assert_theme(&mut h, &c, "Dark", "Dark");
-    assert_eq!(mode_shown(&h), "Dark");
+/// The chosen themes are saved, read back, and a name this release has no theme for keeps the default; the control
+/// channel sets them as the window does.
+#[test]
+fn chosen_themes_restore_and_unknown_ones_keep_the_default() {
+    let (mut h, c) = harness_with(Some(r#"{"light_theme":"papel-frio","dark_theme":"indigo"}"#), None, true);
+    let state = ok(&mut h, &c, "ui.state", json!({}));
+    assert_eq!((state["light_theme"].as_str(), state["dark_theme"].as_str()), (Some("papel-frio"), Some("indigo")));
+    let (mut odd, oc) = harness_with(Some(r#"{"light_theme":"purple","dark_theme":"gelo"}"#), None, true);
+    let state = ok(&mut odd, &oc, "ui.state", json!({}));
+    assert_eq!((state["light_theme"].as_str(), state["dark_theme"].as_str()), (Some("gelo"), Some("meia-noite")));
+    ok(&mut odd, &oc, "ui.set", json!({"key": "dark_theme", "value": "grafite"}));
+    assert!(call(&mut odd, &oc, "ui.set", json!({"key": "dark_theme", "value": "gelo"})).is_err(), "a light theme is not a dark one");
+    let snapshot = odd.state().settings_snapshot();
+    assert_eq!(snapshot.layout.dark_theme.as_deref(), Some("grafite"));
 }

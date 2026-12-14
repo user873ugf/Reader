@@ -89,6 +89,14 @@ impl MyAppApp {
                 };
                 self.set_theme_preference(preference);
             }
+            ("light_theme" | "dark_theme", _) => {
+                let dark = key == "dark_theme";
+                let known: Vec<&str> = crate::themes::ids(dark).collect();
+                if !known.contains(&value) {
+                    return Err(format!("{key} must be one of {}", known.join(", ")));
+                }
+                *(if dark { &mut self.dark_theme } else { &mut self.light_theme }) = value.to_string();
+            }
             ("show_page_edge_shadows", _) => {
                 self.show_page_edge_shadows = value.parse::<bool>().map_err(|_| "show_page_edge_shadows must be true or false")?;
             }
