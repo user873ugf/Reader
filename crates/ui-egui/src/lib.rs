@@ -112,6 +112,7 @@ mod platform;
 #[cfg(not(target_arch = "wasm32"))]
 mod script_dialog;
 mod state;
+pub mod themes;
 mod tools;
 mod workflows;
 
@@ -360,9 +361,10 @@ pub struct MyAppApp {
     pub(crate) shortcut_overrides: std::sync::Arc<craft::keymap::Overrides>,
     /// Preferences ▸ Appearance: light, dark, or as the system says.
     pub theme_preference: craft::theme::ModeChoice,
-    /// The suite the Appearance page reads its themes from: an in-memory one, as MyApp keeps
-    /// its own appearance in its settings rather than in the suite's shared selection.
-    pub(crate) suite: craft::theme_store::SuiteClient,
+    /// Settings ▸ Appearance ▸ Light theme: the id of one of [`themes`]' light themes.
+    pub light_theme: String,
+    /// Settings ▸ Appearance ▸ Dark theme: the id of one of [`themes`]' dark themes.
+    pub dark_theme: String,
     /// The reading-colours preference (Preferences ▸ Reading colours): applied to every open
     /// document, and documents open with it (Acrobat's Replace Document Colors).
     pub reading_colors: myapp_render::ReadingColors,

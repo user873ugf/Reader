@@ -335,7 +335,8 @@ impl MyAppApp {
             shortcut_overrides: Default::default(),
             // A fresh install follows the desktop's appearance (#1248); saved settings override.
             theme_preference: craft::theme::ModeChoice::System,
-            suite: craft::theme_store::SuiteClient::memory(),
+            light_theme: crate::themes::DEFAULT_LIGHT.to_string(),
+            dark_theme: crate::themes::DEFAULT_DARK.to_string(),
             reading_colors: Default::default(),
             show_page_edge_shadows: true,
             show_rulers: false,
@@ -623,8 +624,14 @@ impl MyAppApp {
             .scale(Scale::new(crate::ui_scale::zoom(self.ui_scale, system, native)))
             // Wheel notches scale through the canvas's wheel line; touchpad points through this gain (#1904).
             .wheel_speed(WheelSpeed::new(1.0, self.scroll_speed.touchpad_gain()));
-        if let Ok(theme) = craft::theme::ThemeId::parse("craft.graphite") {
-            root.set_theme(theme);
+        // The person's light and dark themes, one for each mode; the framework's Graphite only if they could not be built.
+        match crate::themes::theme(&self.light_theme, &self.dark_theme) {
+            Some(theme) => root = root.library_theme(theme),
+            None => {
+                if let Ok(theme) = craft::theme::ThemeId::parse("craft.graphite") {
+                    root.set_theme(theme);
+                }
+            }
         }
         root.sizes = Arc::clone(sizes);
         // Windows caption buttons and the free title band keep the normal arrow while remaining draggable.

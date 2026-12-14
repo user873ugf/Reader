@@ -6,12 +6,11 @@ use std::cell::RefCell;
 use std::sync::{Arc, Mutex};
 
 use craft::behavior::DockSide;
+use craft::theme::ModeChoice;
 use craft::theme::TypeRole;
 use craft::theme::color::{Rgba, Srgba};
 use craft::theme::selection::MotionChoice;
 use craft::theme::variant::Tone;
-use craft::theme_store::SelectionChange;
-use craft::theme_store::ui::AppearancePage;
 use craft::ui::buttons::Button;
 use craft::ui::choice::Segmented;
 use craft::ui::contract::{Bind, Entry, Props as _, SaveKey, Show as _, ShowContainer as _};
@@ -48,7 +47,6 @@ pub struct PreferencesSession {
     /// A command the About tab asked for; it runs once the window has closed.
     asked: Option<&'static str>,
     draft: PrefsDraft,
-    selection: SelectionChange,
     /// The dialogs opened from inside the window (the colour picker), run in its own viewport.
     host: DialogHost,
     /// The colours the picker answered, waiting for `Prefs::nested` to write them into the draft.
@@ -230,7 +228,6 @@ impl PreferencesSession {
             tab: SettingsTab::General,
             asked: None,
             draft: PrefsDraft::from_app(app),
-            selection: SelectionChange::default(),
             host: DialogHost::new(),
             answers: Answers::default(),
             #[cfg(not(target_arch = "wasm32"))]
@@ -256,6 +253,11 @@ struct PrefsDraft {
     show_secured_notice: bool,
     recent_limit: usize,
     system_title_bar: bool,
+    /// Light, dark, or as the system says.
+    theme_mode: ModeChoice,
+    /// The ids of the light and the dark theme (`crate::themes`).
+    light_theme: String,
+    dark_theme: String,
     show_page_edge_shadows: bool,
     reading_colors: myapp_render::ReadingColors,
     // The picker stays editable even when the custom palette currently equals a preset.
@@ -297,6 +299,9 @@ impl PrefsDraft {
             show_secured_notice: app.show_secured_notice,
             recent_limit: app.recent_limit,
             system_title_bar: app.title_bar_choice == TitleBarPref::System,
+            theme_mode: app.theme_preference,
+            light_theme: app.light_theme.clone(),
+            dark_theme: app.dark_theme.clone(),
             show_page_edge_shadows: app.show_page_edge_shadows,
             reading_colors: app.reading_colors,
             custom_reading_colors: app.reading_colors.mode_name() == "custom",
@@ -342,6 +347,9 @@ impl PrefsDraft {
             show_secured_notice: true,
             recent_limit: crate::RECENT_FILES_DEFAULT,
             system_title_bar: false,
+            theme_mode: ModeChoice::System,
+            light_theme: crate::themes::DEFAULT_LIGHT.to_string(),
+            dark_theme: crate::themes::DEFAULT_DARK.to_string(),
             show_page_edge_shadows: true,
             reading_colors: Default::default(),
             custom_reading_colors: false,
@@ -424,13 +432,13 @@ impl MyAppApp {
             agents.refresh(self);
         }
         #[cfg(not(target_arch = "wasm32"))]
-        let PreferencesSession { state, tab, asked, draft, selection, host, answers, agents } = &mut session;
+        let PreferencesSession { state, tab, asked, draft, host, answers, agents } = &mut session;
         #[cfg(target_arch = "wasm32")]
-        let PreferencesSession { state, tab, asked, draft, selection, host, answers } = &mut session;
+        let PreferencesSession { state, tab, asked, draft, host, answers } = &mut session;
         let ctx = ui.ctx().clone();
         let output = {
             #[cfg_attr(target_arch = "wasm32", allow(unused_mut))]
-            let mut prefs = Prefs::new(self, draft, selection, host, answers, &ctx);
+            let mut prefs = Prefs::new(self, draft, host, answers, &ctx);
             #[cfg(not(target_arch = "wasm32"))]
             {
                 prefs.agents = agents.as_mut();
@@ -631,7 +639,6 @@ const FOLLOW_ID: &str = "";
 struct Prefs<'a> {
     app: &'a mut MyAppApp,
     draft: &'a mut PrefsDraft,
-    selection: &'a mut SelectionChange,
     host: &'a mut DialogHost,
     answers: &'a Answers,
     ctx: &'a egui::Context,
@@ -648,19 +655,11 @@ struct Prefs<'a> {
 }
 
 impl<'a> Prefs<'a> {
-    fn new(
-        app: &'a mut MyAppApp,
-        draft: &'a mut PrefsDraft,
-        selection: &'a mut SelectionChange,
-        host: &'a mut DialogHost,
-        answers: &'a Answers,
-        ctx: &'a egui::Context,
-    ) -> Self {
+    fn new(app: &'a mut MyAppApp, draft: &'a mut PrefsDraft, host: &'a mut DialogHost, answers: &'a Answers, ctx: &'a egui::Context) -> Self {
         let texts = Texts::new(app, draft, ctx);
         Self {
             app,
             draft,
-            selection,
             host,
             answers,
             ctx,
@@ -703,6 +702,20 @@ fn animation_table<'a>() -> Table<'a, MotionChoice> {
         (MotionChoice::Full, "on", tl_ctx!("animation effects", "On")),
         (MotionChoice::Off, "off", tl_ctx!("animation effects", "Off")),
     ]
+}
+
+/// Settings ▸ Appearance ▸ Appearance mode.
+fn theme_mode_table<'a>() -> Table<'a, ModeChoice> {
+    vec![
+        (ModeChoice::System, "system", tl_ctx!("appearance mode", "Use system setting")),
+        (ModeChoice::Light, "light", tl_ctx!("appearance mode", "Light")),
+        (ModeChoice::Dark, "dark", tl_ctx!("appearance mode", "Dark")),
+    ]
+}
+
+/// The light themes (`dark` false) or the dark ones, for a choice row.
+fn theme_entries(dark: bool) -> Vec<Entry<&'static str>> {
+    crate::themes::ids(dark).filter_map(|id| Some(Entry::new(id, crate::themes::name(id)?))).collect()
 }
 
 fn mode_table<'a>() -> Table<'a, Mode> {
@@ -818,6 +831,9 @@ impl PreferencesModel for Prefs<'_> {
             ("general.secured_notice", PrefValue::Bool(v)) => d.show_secured_notice = v,
             ("general.recent", PrefValue::Int(v)) => d.recent_limit = usize::try_from(v).unwrap_or(0).min(crate::RECENT_FILES_MAX),
             ("general.title_bar", PrefValue::Bool(v)) => d.system_title_bar = v,
+            ("appearance.mode", PrefValue::Choice(id)) => d.theme_mode = lookup(&theme_mode_table(), &id).unwrap_or(d.theme_mode),
+            ("appearance.light_theme", PrefValue::Choice(id)) => d.light_theme = crate::themes::known(&id, false).to_string(),
+            ("appearance.dark_theme", PrefValue::Choice(id)) => d.dark_theme = crate::themes::known(&id, true).to_string(),
             ("appearance.edge_shadows", PrefValue::Bool(v)) => d.show_page_edge_shadows = v,
             ("view.form_reminder", PrefValue::Bool(v)) => d.show_form_field_reminder = v,
             ("appearance.highlight_fields", PrefValue::Bool(v)) => d.highlight_fields = v,
@@ -918,21 +934,7 @@ impl PreferencesModel for Prefs<'_> {
         {
             return agents.show(ui);
         }
-        if page != "appearance" {
-            return false;
-        }
-        let before = self.selection.clone();
-        // MyApp keeps its own appearance and no favourite themes (L-224).
-        let suite = self.app.suite_view();
-        let system_dark = craft::ui::runtime::env::system_appearance(self.ctx).appearance.mode == Some(craft::theme::Mode::Dark);
-        AppearancePage::new(&suite, Bind::bound(&mut *self.selection))
-            .can_favorite(false)
-            .size(false)
-            .text_size(false)
-            .contrast(false)
-            .system_dark(system_dark)
-            .show(ui);
-        *self.selection != before
+        false
     }
 
     fn reset_page(&mut self, page: &str) {
@@ -963,7 +965,9 @@ impl PreferencesModel for Prefs<'_> {
                 d.system_title_bar = fresh.system_title_bar;
             }
             "appearance" => {
-                *self.selection = SelectionChange::default();
+                d.theme_mode = fresh.theme_mode;
+                d.light_theme = fresh.light_theme;
+                d.dark_theme = fresh.dark_theme;
                 d.show_page_edge_shadows = fresh.show_page_edge_shadows;
                 d.reading_colors = fresh.reading_colors;
                 d.custom_reading_colors = fresh.custom_reading_colors;
@@ -1019,7 +1023,7 @@ impl PreferencesDraft for Prefs<'_> {
         if self.agents.as_deref().is_some_and(|agents| agents.edited() != agents.saved) {
             return true;
         }
-        *self.draft != saved || *self.selection != SelectionChange::default()
+        *self.draft != saved
     }
 
     fn can_ok(&self) -> bool {
@@ -1069,6 +1073,9 @@ impl PreferencesDraft for Prefs<'_> {
             self.app.set_title_bar_choice(self.ctx, title_bar);
             self.app.applied_title_bar = Some(title_bar);
         }
+        self.app.set_theme_preference(d.theme_mode);
+        self.app.light_theme = d.light_theme;
+        self.app.dark_theme = d.dark_theme;
         self.app.show_page_edge_shadows = d.show_page_edge_shadows;
         self.app.set_reading_colors(d.reading_colors);
         self.app.default_mode = d.default_mode;
@@ -1089,7 +1096,6 @@ impl PreferencesDraft for Prefs<'_> {
         self.app.ask_to_lock_signatures = d.ask_to_lock_signatures;
 
         self.app.session.set_javascript(d.javascript);
-        self.app.apply_selection(std::mem::take(&mut *self.selection));
 
         let defaults = self.app.view_defaults;
         let changes = ViewPrefChanges {
@@ -1116,7 +1122,6 @@ impl PreferencesDraft for Prefs<'_> {
             agents.reset();
         }
         i18n::set_current(Lang::from_pref(&self.app.language));
-        *self.selection = SelectionChange::default();
     }
 }
 
@@ -1208,11 +1213,16 @@ impl Prefs<'_> {
             RowSpec::new("appearance.reading.line_art", tl!("Change the colour of line art as well as text"), RowKind::Bool(line_art))
                 .enabled(custom),
         ];
+        let theme = vec![
+            choice_row("appearance.mode", tl!("Appearance mode"), d.theme_mode, &theme_mode_table()),
+            RowSpec::new("appearance.light_theme", tl!("Light theme"), RowKind::choice(d.light_theme.as_str(), theme_entries(false))),
+            RowSpec::new("appearance.dark_theme", tl!("Dark theme"), RowKind::choice(d.dark_theme.as_str(), theme_entries(true))),
+        ];
         let display = vec![
             RowSpec::new("appearance.edge_shadows", tl!("Show Page Edge Shadows"), RowKind::Bool(d.show_page_edge_shadows)),
             RowSpec::new("appearance.highlight_fields", tl!("Highlight fields"), RowKind::Bool(d.highlight_fields)),
         ];
-        PageSpec::custom("appearance", tl_ctx!("theme", "Appearance"))
+        PageSpec::new("appearance", tl_ctx!("theme", "Appearance"), theme)
             .group(GroupSpec::new(None, display))
             .group(GroupSpec::new(Some(tl!("Reading colours")), reading))
             .footnote(tl!("Colours are remapped while rendering; the document itself never changes."))

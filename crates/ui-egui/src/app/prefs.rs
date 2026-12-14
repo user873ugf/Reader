@@ -78,25 +78,6 @@ impl MyAppApp {
         self.animation_effects = motion;
     }
 
-    /// The suite as Preferences ▸ Appearance shows it: the app's own mode and motion over the
-    /// in-memory suite's themes.
-    pub(crate) fn suite_view(&self) -> craft::theme_store::SuiteView {
-        let mut view = self.suite.view();
-        view.shown.mode = Some(self.theme_preference);
-        view.shown.motion = Some(self.animation_effects);
-        view
-    }
-
-    /// Applies what the Appearance page changed to the app's own settings.
-    pub(crate) fn apply_selection(&mut self, change: craft::theme_store::SelectionChange) {
-        if let Some(mode) = change.mode {
-            self.set_theme_preference(mode);
-        }
-        if let Some(motion) = change.motion {
-            self.set_motion(motion);
-        }
-    }
-
     /// Hands the preferences to the settings store and writes them if they changed. A write that
     /// fails is logged: the preferences stay in the app and the next save tries again.
     pub(crate) fn save_settings(&mut self) {
@@ -146,6 +127,8 @@ impl MyAppApp {
             pinned_folders_collapsed: json_text(&self.pinned.collapsed),
             pinned_tools: Some(self.pinned_tools.clone()),
             theme: Some(self.theme_preference),
+            light_theme: Some(self.light_theme.clone()),
+            dark_theme: Some(self.dark_theme.clone()),
             scroll_speed: Some(self.scroll_speed),
             invert_middle_drag: Some(self.invert_middle_drag),
             animation_effects: Some(self.animation_effects),
@@ -378,6 +361,13 @@ impl MyAppApp {
         }
         if let Some(preference) = s.theme {
             self.set_theme_preference(preference);
+        }
+        // An id this release has no theme for (a hand edit, a later release's theme) keeps the default.
+        if let Some(id) = &s.light_theme {
+            self.light_theme = crate::themes::known(id, false).to_string();
+        }
+        if let Some(id) = &s.dark_theme {
+            self.dark_theme = crate::themes::known(id, true).to_string();
         }
         if let Some(speed) = s.scroll_speed {
             self.scroll_speed = speed;

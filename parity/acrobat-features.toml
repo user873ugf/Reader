@@ -1716,6 +1716,18 @@ evidence = ["crates/ui-egui/tests/it/theme.rs::a_fresh_install_follows_the_syste
 notes = "Toolbar, Display theme and --theme system share a persisted System preference that follows OS changes without losing the selected mode; ui.state reports preference and resolved colours separately. System is the default on a fresh install (#1248), Light where the desktop says nothing; a saved choice wins."
 
 [[feature]]
+id = "view.cool-themes"
+title = "Cool-toned light and dark themes"
+area = "B"
+tier = "P2"
+milestone = "M3"
+status = "shipped"
+commands = []
+tools = []
+evidence = ["crates/ui-egui/tests/it/theme.rs::preferences_theme_rows_and_use_system_setting_stay_in_sync", "crates/ui-egui/tests/it/theme.rs::chosen_themes_restore_and_unknown_ones_keep_the_default", "crates/ui-egui/src/themes.rs::every_pairing_builds_and_its_text_reads_on_every_surface"]
+notes = "Settings › Appearance picks one of four light themes (Ice, Light slate, Mist, Cool paper) and one of five dark themes (Midnight, Slate, Graphite, Ocean, Indigo); light mode wears the light one and dark mode the dark one. Saved in the settings; ui.set light_theme / dark_theme and ui.state report them. Every pairing keeps text at 4.5:1 or more on every surface."
+
+[[feature]]
 id = "view.home-view"
 title = "Home view with recommended tools and recent files"
 area = "B"
