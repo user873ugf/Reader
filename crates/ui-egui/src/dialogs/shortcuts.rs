@@ -1,4 +1,4 @@
-//! Help ▸ Keyboard shortcuts: the framework's shortcuts dialog, read-only, over the catalog the keys run on and the
+//! Settings ▸ Keyboard shortcuts: the framework's shortcuts dialog, read-only, over the catalog the keys run on and the
 //! keys the document view handles itself.
 
 use craft::keymap::{CommandDef, Keymap, Platform, Scopes};
@@ -79,7 +79,7 @@ fn fixed_rows(ctx: &egui::Context) -> Vec<FixedRow> {
 }
 
 impl MyAppApp {
-    /// Opens the shortcuts window (Help ▸ Keyboard shortcuts, `help.shortcuts`). `ctx` words the fixed rows' keys.
+    /// Opens the shortcuts window (Settings ▸ Keyboard shortcuts, `help.shortcuts`). `ctx` words the fixed rows' keys.
     // PLAN: the sheet gives `open_shortcuts()`; the fixed rows' key names need the context, so callers pass it (pdf-hub-w3, pdf-chrome-w10)
     pub(crate) fn open_shortcuts(&mut self, ctx: &egui::Context) {
         let mut options = Options::default();

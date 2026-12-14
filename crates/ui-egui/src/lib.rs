@@ -72,7 +72,7 @@ pub use redact_ui::{HiddenDraft, RedactPrefs, SearchDraft as RedactSearchDraft, 
 pub use tab_group::{TabGroup, TabGroupColor, TabGroupId};
 pub mod i18n;
 pub mod viewer_prefs;
-// PLAN: the lead adds `mod notices; mod icons; mod brand; mod colour_picker; pub mod fonts;` here, and `pub mod settings;` in app.rs, at combine (L-212).
+// PLAN: the lead adds `mod notices; mod icons; mod colour_picker; pub mod fonts;` here, and `pub mod settings;` in app.rs, at combine (L-212).
 
 use myapp_engine::{DocId, Session};
 
@@ -99,7 +99,6 @@ mod agent_settings;
 #[cfg(not(target_arch = "wasm32"))]
 pub mod agents;
 mod app;
-pub(crate) mod brand;
 pub(crate) mod colour_picker;
 pub mod confined_files;
 pub(crate) mod credits_data;
@@ -472,7 +471,7 @@ pub struct MyAppApp {
     /// Preferences: reload a document when its file changes on disk (#431).
     pub reload_changed_files: bool,
     /// Preferences: ask for a newer release when the desktop app starts (#5737). Off, the app
-    /// asks only from Help ▸ Check for updates.
+    /// asks only from Settings ▸ Check for updates.
     pub update_check_at_start: bool,
     /// Optional host cleanup invoked once in `eframe::App::on_exit` (e.g. Nightly session record).
     pub at_exit: Option<Box<dyn FnOnce()>>,
@@ -821,8 +820,6 @@ pub struct MyAppApp {
     /// host's file), held while a prompt, dialog or open is under way so that they don't take its
     /// place.
     pub(crate) startup_files: Vec<(String, std::sync::Arc<[u8]>)>,
-    /// The home screen's community card was closed; it comes back next launch (not remembered).
-    pub community_card_closed: bool,
     /// Embedded mode (web iframe with `?embedded`): hides external community links (#2490).
     pub embedded: bool,
     /// What draws the window, for the About window's Copy button (`GPU, name (backend, type)`); the host

@@ -1731,7 +1731,7 @@ fn selected_added_text() -> Harness<'static, MyAppApp> {
 fn delete_and_escape_under_a_dialog_leave_the_selected_added_text() {
     for key in [egui::Key::Delete, egui::Key::Escape] {
         let mut h = selected_added_text();
-        crate::support::open_shortcuts_from_the_help_menu(&mut h);
+        crate::support::open_shortcuts_from_the_settings_menu(&mut h);
         h.key_press(key);
         h.run_steps(3);
         assert_eq!(added(&h).len(), 1, "{key:?} under a dialog deletes nothing");
@@ -1776,7 +1776,7 @@ fn escape_closing_a_dialog_over_added_text_being_typed_keeps_the_typing() {
     h.event(egui::Event::Text("Reviewed".into()));
     h.run_steps(2);
     assert!(h.state().views[0].session.content.draft.is_some(), "the editor is open");
-    crate::support::open_shortcuts_from_the_help_menu(&mut h);
+    crate::support::open_shortcuts_from_the_settings_menu(&mut h);
     h.key_press(egui::Key::Escape);
     h.run_steps(3);
     assert!(!crate::support::shortcuts_open(&h), "Escape closes the dialog");

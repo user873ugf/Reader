@@ -169,7 +169,8 @@ const FILE: Option<&str> = Some("File");
 const EDIT: Option<&str> = Some("Edit");
 const VIEW: Option<&str> = Some("View");
 const PAGES: Option<&str> = Some("Pages");
-const HELP: Option<&str> = Some("Help");
+/// The Settings menu: the settings window, the shortcuts list, updates and About.
+const SETTINGS: Option<&str> = Some("Settings");
 
 /// Every command, in menu order.
 pub const COMMANDS: &[CommandSpec] = &[
@@ -411,7 +412,7 @@ pub const COMMANDS: &[CommandSpec] = &[
     c("export.pptx", "Export to PowerPoint…", FILE, None, Copying, "presentation"),
     c("export.html", "Export to HTML…", FILE, None, Copying, "file-symlink"),
     c("export.rtf", "Export to RTF…", FILE, None, Copying, "file-text"),
-    c("app.preferences", "Preferences…", EDIT, Some(Shortcut::cmd(",")), Nothing, "settings"),
+    c("app.preferences", "Settings…", SETTINGS, Some(Shortcut::cmd(",")), Nothing, "settings"),
     c("tools.js_console", "JavaScript console…", None, Some(Shortcut::cmd("J")), Document, "square-terminal"),
     c("tools.document_js", "Document JavaScripts…", None, None, Modification, "file-code"),
     c("ocr.recognize", "Recognize text…", None, None, Modification, "scan-text"),
@@ -465,13 +466,13 @@ pub const COMMANDS: &[CommandSpec] = &[
     c("prepress.convert_colors", "Convert colours…", None, None, Modification, "palette"),
     c("prepress.hairlines", "Fix hairlines…", None, None, Modification, "minus"),
     c("page.properties", "Page properties…", PAGES, None, Modification, "info"),
-    c("help.shortcuts", "Keyboard shortcuts", HELP, None, Nothing, "circle-help"),
-    c("help.community", "Join the community", HELP, None, Nothing, "messages-square"),
-    c("help.app_page", "MyApp web page", HELP, None, Nothing, "globe"),
-    c("help.github", "MyApp on GitHub", HELP, None, Nothing, "code-xml"),
-    c("help.website", "MyOrg website", HELP, None, Nothing, "open"),
-    c("help.check_updates", "Check for updates…", HELP, None, Nothing, "cloud"),
-    c("help.about", "About MyApp", HELP, None, Nothing, "info"),
+    c("help.shortcuts", "Keyboard shortcuts", SETTINGS, None, Nothing, "circle-help"),
+    c("help.community", "Join the community", None, None, Nothing, "messages-square"),
+    c("help.app_page", "MyApp web page", None, None, Nothing, "globe"),
+    c("help.github", "MyApp on GitHub", None, None, Nothing, "code-xml"),
+    c("help.website", "MyOrg website", None, None, Nothing, "open"),
+    c("help.check_updates", "Check for updates…", SETTINGS, None, Nothing, "cloud"),
+    c("help.about", "About MyApp", SETTINGS, None, Nothing, "info"),
 ];
 
 pub fn command(id: &str) -> Option<&'static CommandSpec> {

@@ -313,11 +313,11 @@ pub fn skip_without_catalogs(name: &str) -> bool {
     skip
 }
 
-/// Open Help ▸ Keyboard shortcuts with a click, as a user would, so whatever had the keyboard loses
+/// Open Settings ▸ Keyboard shortcuts with a click, as a user would, so whatever had the keyboard loses
 /// it as it does then.
-pub fn open_shortcuts_from_the_help_menu(h: &mut Harness<'static, MyAppApp>) {
+pub fn open_shortcuts_from_the_settings_menu(h: &mut Harness<'static, MyAppApp>) {
     use egui_kittest::kittest::Queryable;
-    open_menu(h, "Help");
+    open_menu(h, "Settings");
     h.get_by(|n| n.role() == egui::accesskit::Role::MenuItem && n.label().is_some_and(|l| l.starts_with("Keyboard shortcuts"))).click();
     h.run_steps(4);
     assert!(shortcuts_open(h), "Keyboard shortcuts is open");

@@ -76,7 +76,7 @@ const TITLES: &[&str] = &[
     "Pages",
     "Sign",
     "Window",
-    "Help",
+    "Settings",
     "Open Recent",
     "Create",
     "Export",
@@ -145,8 +145,6 @@ const EDIT: &[&str] = &[
     SEP,
     "edit.attach",
     "form.clear",
-    SEP,
-    "app.preferences",
 ];
 const ZOOM: &[&str] = &[ACTUAL_SIZE, PAGE_LEVEL, FIT_WIDTH, FIT_HEIGHT, "view.fit_visible", SEP, ZOOM_IN, ZOOM_OUT, SEP, "view.marquee_zoom"];
 const NAVIGATION: &[&str] = &["view.focus_page_input", SEP, "view.previous_view", "view.next_view"];
@@ -218,8 +216,9 @@ const SIGN: &[&str] = &[
     "sign.panel",
 ];
 const WINDOW: &[&str] = &["view.next_tab", "view.previous_tab"];
-const HELP: &[&str] =
-    &["help.shortcuts", SEP, "help.app_page", "help.github", "help.website", "help.community", SEP, "help.check_updates", SEP, "help.about"];
+/// The Settings menu, where Help was: the settings window, the shortcuts list, updates and About. On macOS the
+/// settings window and About move to the app menu, as the platform places them.
+const SETTINGS: &[&str] = &["app.preferences", SEP, "help.shortcuts", SEP, "help.check_updates", "help.about"];
 
 /// Where the menu bar lists command `id`: the English titles of its menu and submenu, top menu first,
 /// as [`MenuBar`] builds them. The shortcuts window groups its rows by them. `None` for a command
@@ -234,7 +233,7 @@ pub(crate) fn menu_path(id: &str) -> Option<&'static [&'static str]> {
         (PAGES, &["Edit", "Pages"]),
         (SIGN, &["Sign"]),
         (WINDOW, &["Window"]),
-        (HELP, &["Help"]),
+        (SETTINGS, &["Settings"]),
         (ZOOM, &["View", "Zoom"]),
         (&[ROTATE_CW, ROTATE_CCW], &["View", "Rotate view"]),
         (NAVIGATION, &["View", "Page navigation"]),
@@ -276,7 +275,7 @@ fn english_label(command: &CommandRef) -> Option<String> {
     FILL.iter().find(|(id, _)| *id == command.id).map(|(_, label)| (*label).to_owned())
 }
 
-/// Puts the English names on the menu model, for the bar's mnemonics and the Help search.
+/// Puts the English names on the menu model, for the bar's mnemonics.
 fn name_in_english(nodes: &mut [Node]) {
     for node in nodes {
         match node {
@@ -383,7 +382,7 @@ impl MyAppApp {
         )];
         sign.extend(list(SIGN, &mut used));
         let window = list(WINDOW, &mut used);
-        let mut help = list(HELP, &mut used);
+        let mut settings = list(SETTINGS, &mut used);
         let mut view = vec![
             Node::submenu(tl!("Zoom"), list(ZOOM, &mut used)),
             Node::submenu(tl!("Rotate view"), list(&[ROTATE_CW, ROTATE_CCW], &mut used)),
@@ -409,7 +408,7 @@ impl MyAppApp {
         view.push(Node::Separator);
         view.push(Node::submenu(tl!("Tools"), self.tools_menu(&used, mac)));
         view.extend(list(&["view.palette"], &mut used));
-        for nodes in [&mut file, &mut edit, &mut view, &mut sign, &mut help] {
+        for nodes in [&mut file, &mut edit, &mut view, &mut sign, &mut settings] {
             craft::menu::tidy(nodes);
         }
         let mut bar = MenuBar::new(vec![
@@ -418,15 +417,19 @@ impl MyAppApp {
             Menu::new(tl!("View"), view).role(MenuRole::View),
             Menu::new(tl!("Sign"), sign),
             Menu::new(tl!("Window"), window).role(MenuRole::Window),
-            Menu::new(tl!("Help"), help).role(MenuRole::Help),
+            Menu::new(tl!("Settings"), settings),
         ])
         .documents(self.menu_documents());
         for menu in &mut bar.menus {
             menu.english = TITLES.iter().find(|t| tl!(t) == menu.title.as_str()).map(|t| (*t).to_owned());
             name_in_english(&mut menu.children);
         }
-        bar.tag_item(&CommandRef::new("help.about"), ItemRole::About);
-        bar.tag_item(&CommandRef::new("app.preferences"), ItemRole::Settings);
+        // macOS moves About and the settings window to the app menu. Elsewhere the framework's layout would move
+        // them to a Help menu and to Edit, so they keep no role there and stay in the Settings menu.
+        if mac {
+            bar.tag_item(&CommandRef::new("help.about"), ItemRole::About);
+            bar.tag_item(&CommandRef::new("app.preferences"), ItemRole::Settings);
+        }
         bar.tag_item(&CommandRef::new(QUIT), ItemRole::Quit);
         bar
     }

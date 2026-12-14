@@ -11908,7 +11908,7 @@ fn escape_closing_a_dialog_over_a_paragraph_being_typed_keeps_the_typing() {
     assert!(h.state().views[0].session.line_editor.is_some(), "the paragraph is open");
     h.event(egui::Event::Text("typed ".into()));
     h.run_steps(2);
-    crate::support::open_shortcuts_from_the_help_menu(&mut h);
+    crate::support::open_shortcuts_from_the_settings_menu(&mut h);
     h.key_press(egui::Key::Escape);
     h.run_steps(3);
     assert!(h.state().dialogs.is_empty(), "Escape closes the dialog");
