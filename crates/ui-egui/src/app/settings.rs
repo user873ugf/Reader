@@ -248,6 +248,21 @@ impl Session {
     pub const KEY: &'static str = "session";
 }
 
+/// Settings ▸ Keyboard shortcuts: the commands whose keys the person changed.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Shortcuts {
+    /// Each changed command's keys, in place of its defaults (no keys: the command has none). Stored as a list, so a
+    /// command put back to its defaults stays so after saving.
+    #[serde(with = "craft::keymap::keymap::overrides_list")]
+    pub overrides: craft::keymap::Overrides,
+}
+
+impl Shortcuts {
+    /// The table's name in `config.toml`.
+    pub const KEY: &'static str = "shortcuts";
+}
+
 /// Everything MyApp keeps for the user.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
@@ -262,6 +277,7 @@ pub struct MyAppSettings {
     pub recent: Recent,
     pub hotbar: Hotbar,
     pub session: Session,
+    pub shortcuts: Shortcuts,
 }
 
 impl Settings for MyAppSettings {
@@ -769,7 +785,8 @@ pub fn import_json(text: &str) -> (MyAppSettings, Vec<SectionError>) {
 
     let session = Session { last_session: root.get("last_session").and_then(session_text) };
 
-    (MyAppSettings { layout, print, behavior, view, comment, signature, dock, recent, hotbar, session }, errors)
+    // The last release had no shortcut changes to bring over.
+    (MyAppSettings { layout, print, behavior, view, comment, signature, dock, recent, hotbar, session, shortcuts: Shortcuts::default() }, errors)
 }
 
 /// A saved session as the JSON text of the current [`craft::platform::session::Session`]. The last

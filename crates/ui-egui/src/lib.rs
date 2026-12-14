@@ -356,6 +356,9 @@ pub struct MyAppApp {
     /// The continuations of the colour pickers open on the dialog host.
     pub(crate) colour_picks: colour_picker::ColourPicks,
     pub(crate) hotbar: hotbar::Hotbar,
+    /// Settings ▸ Keyboard shortcuts: the keys the person changed, over the catalog's defaults. A new `Arc` rebuilds
+    /// the keymap the keys run on.
+    pub(crate) shortcut_overrides: std::sync::Arc<craft::keymap::Overrides>,
     /// Preferences ▸ Appearance: light, dark, or as the system says.
     pub theme_preference: craft::theme::ModeChoice,
     /// Settings ▸ Appearance ▸ Light theme: the id of one of [`themes`]' light themes.

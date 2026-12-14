@@ -745,3 +745,44 @@ fn command_w_closes_empty_macos_window_but_not_an_empty_windows_window() {
         assert_eq!(close_requested(&h), should_close, "{os:?}: only an empty macOS window should close");
     }
 }
+
+/// Settings ▸ Keyboard shortcuts, through the control channel as the window does it: new keys run the command and its
+/// old ones don't, keys another command holds are refused, the change is saved and comes back, and `default` puts the
+/// command's own keys back.
+#[test]
+fn changed_shortcuts_run_the_command_are_saved_and_reset() {
+    let (mut h, c) = harness_controlled();
+    h.ctx.set_os(OperatingSystem::Windows);
+    h.run_steps(2);
+    let rulers = |h: &Harness<'static, MyAppApp>| h.state().show_rulers;
+    ok(&mut h, &c, "ui.set", json!({"key": "shortcut", "value": "view.rulers=Cmd+Alt+R"}));
+    h.run_steps(2);
+    h.key_press_modifiers(Modifiers::CTRL | Modifiers::COMMAND, Key::R);
+    h.run_steps(3);
+    assert!(!rulers(&h), "the old keys no longer run it");
+    h.key_press_modifiers(Modifiers::CTRL | Modifiers::COMMAND | Modifiers::ALT, Key::R);
+    h.run_steps(3);
+    assert!(rulers(&h), "the new keys run it");
+    let state = ok(&mut h, &c, "ui.state", json!({}));
+    assert!(state["shortcuts"]["view.rulers"].is_array(), "ui.state lists the change: {}", state["shortcuts"]);
+
+    // Ctrl+O is Open's: taking it is refused and nothing changes.
+    let refused = crate::control::call(&mut h, &c, "ui.set", json!({"key": "shortcut", "value": "view.rulers=Cmd+O"}));
+    assert!(refused.is_err(), "keys another command holds are refused");
+    assert!(crate::control::call(&mut h, &c, "ui.set", json!({"key": "shortcut", "value": "no.such=Cmd+J"})).is_err());
+
+    // Saved, and a fresh app restored from the settings runs the command on the new keys.
+    let snapshot = h.state().settings_snapshot();
+    assert!(snapshot.shortcuts.overrides.get("view.rulers").is_some(), "the change is saved");
+    let mut restarted = new_app();
+    restarted.apply_settings(&snapshot);
+    assert_eq!(restarted.settings_snapshot().shortcuts, snapshot.shortcuts, "it comes back");
+
+    // `default` puts Ctrl+R back.
+    ok(&mut h, &c, "ui.set", json!({"key": "shortcut", "value": "view.rulers=default"}));
+    h.run_steps(2);
+    h.key_press_modifiers(Modifiers::CTRL | Modifiers::COMMAND, Key::R);
+    h.run_steps(3);
+    assert!(!rulers(&h), "Ctrl+R toggles the rulers off again");
+    assert!(h.state().settings_snapshot().shortcuts.overrides.is_empty());
+}

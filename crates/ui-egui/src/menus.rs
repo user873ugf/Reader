@@ -448,7 +448,8 @@ impl MyAppApp {
             },
         };
         let mut item = Item::new(id, label.map_or(english, str::to_owned));
-        if let Some(c) = shortcut.and_then(chord) {
+        let shown = crate::commands::changed_chord(&self.shortcut_overrides, id).unwrap_or_else(|| shortcut.and_then(chord));
+        if let Some(c) = shown {
             item = item.shortcut(c);
         }
         if matches!(id, "view.layout.single" | "view.layout.two_up") || THEMES.contains(&id) {
@@ -614,6 +615,23 @@ mod tests {
 
     fn item<'b>(bar: &'b MenuBar, command: &CommandRef) -> &'b Item {
         bar.find(command).unwrap_or_else(|| panic!("{} is in the menus", command.key()))
+    }
+
+    /// A menu row shows the keys the person gave its command in Settings ▸ Keyboard shortcuts, and none when they took
+    /// its keys away; the other rows keep the registry's.
+    #[test]
+    fn menu_rows_show_the_changed_shortcuts() {
+        let (mut app, ctx) = app(&["a.pdf"]);
+        let mut overrides = craft::keymap::Overrides::new();
+        overrides.insert("view.rulers", vec!["Cmd+Alt+R".to_string()]);
+        overrides.insert("print.dialog", Vec::new());
+        app.shortcut_overrides = std::sync::Arc::new(overrides);
+        let bar = linux(&app, &ctx);
+        let rulers = item(&bar, &CommandRef::new("view.rulers")).shortcut;
+        assert_eq!(rulers, craft::keymap::Binding::parse("Cmd+Alt+R").ok().map(|b| b.trigger.chord));
+        assert_eq!(item(&bar, &CommandRef::new("print.dialog")).shortcut, None, "a command whose keys were taken away shows none");
+        let save = commands::command("file.save").and_then(|s| s.shortcut_for(false)).and_then(chord);
+        assert_eq!(item(&bar, &CommandRef::new("file.save")).shortcut, save, "an unchanged command keeps its keys");
     }
 
     #[test]

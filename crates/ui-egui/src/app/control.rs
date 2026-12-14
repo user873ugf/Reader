@@ -89,6 +89,10 @@ impl MyAppApp {
                 };
                 self.set_theme_preference(preference);
             }
+            ("shortcut", _) => {
+                let (command, keys) = value.split_once('=').ok_or("shortcut must be <command>=<keys>, <command>= or <command>=default")?;
+                self.set_shortcut(ctx, command.trim(), keys)?;
+            }
             ("light_theme" | "dark_theme", _) => {
                 let dark = key == "dark_theme";
                 let known: Vec<&str> = crate::themes::ids(dark).collect();

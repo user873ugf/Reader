@@ -1788,6 +1788,18 @@ evidence = ["crates/ui-egui/tests/it/commands.rs::localized_shortcuts_update_imm
 notes = ""
 
 [[feature]]
+id = "view.custom-shortcuts"
+title = "Customizable keyboard shortcuts"
+area = "B"
+tier = "P2"
+milestone = "M4"
+status = "shipped"
+commands = ["help.shortcuts"]
+tools = []
+evidence = ["crates/ui-egui/tests/it/commands.rs::changed_shortcuts_run_the_command_are_saved_and_reset", "crates/ui-egui/src/menus.rs::menu_rows_show_the_changed_shortcuts"]
+notes = "Settings › Keyboard shortcuts edits a command's keys, asks before taking keys another command holds, and resets one command or all. Changes run at once, show in the menus and are saved in [shortcuts]; ui.set shortcut=<command>=<keys> does the same and refuses held keys."
+
+[[feature]]
 id = "view.menus-from-registry"
 title = "Menus generated from the command registry"
 area = "B"

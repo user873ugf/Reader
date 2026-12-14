@@ -146,6 +146,8 @@ pub(crate) fn command_input(app: &mut MyAppApp, ctx: &egui::Context) -> CommandI
     if let Some(catalog) = shared_catalog(super::mac_shortcuts(ctx)) {
         input = input.catalog(catalog);
     }
+    // The keys the person changed in Settings ▸ Keyboard shortcuts.
+    input = input.overrides(std::sync::Arc::clone(&app.shortcut_overrides));
     let mut commands: Vec<CommandRef> = engine::COMMANDS.iter().map(|s| CommandRef::new(s.id)).collect();
     commands.extend(EXTRA.iter().map(|(id, ..)| CommandRef::new(*id)));
     commands.extend((0..app.recent.len()).map(|index| CommandRef::with_params("file.open_recent", serde_json::json!({ "index": index }))));

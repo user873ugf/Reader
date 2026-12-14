@@ -167,6 +167,7 @@ impl crate::MyAppApp {
             "light_theme": self.light_theme,
             "dark_theme": self.dark_theme,
             "show_page_edge_shadows": self.show_page_edge_shadows,
+            "shortcuts": self.shortcut_overrides.iter().map(|(command, keys)| (command.to_string(), json!(keys))).collect::<serde_json::Map<_, _>>(),
             "rulers": self.show_rulers,
             "language": self.language,
             "notice": notice,
