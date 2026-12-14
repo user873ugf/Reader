@@ -1349,7 +1349,8 @@ fn the_navigation_rail_and_modes_align_with_neighboring_controls() {
     assert!((menu.y - mode.y).abs() <= 2.0, "the modes and menus share a line: {menu:?}, {mode:?}");
     let pages = midpoint(Role::Button, "Page thumbnails");
     let zoom = midpoint(Role::Button, "Zoom in");
-    assert!((pages.x - zoom.x).abs() <= 1.0, "the view controls align with the panel icons: {pages:?}, {zoom:?}");
+    // The page navigation is a column of its own at the window edge, right beside the panel icons.
+    assert!(zoom.x > pages.x && zoom.x - pages.x < 80.0, "the view controls stand beside the panel icons: {pages:?}, {zoom:?}");
 }
 
 #[test]

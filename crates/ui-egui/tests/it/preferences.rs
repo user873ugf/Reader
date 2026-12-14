@@ -215,3 +215,26 @@ fn tabs_show_their_own_settings_and_the_search_looks_through_every_tab() {
     assert!(!preferences_shown(&h), "About MyApp closes the settings window");
     assert!(h.query_by_role_and_label(egui::accesskit::Role::Dialog, "About MyApp").is_some(), "and opens the About window");
 }
+
+/// The Settings menu lists the settings window's tabs, and each row opens the window on its tab: Shortcuts on the page
+/// that lists every command's keys, whose Change opens the shortcut editor over the window on that command.
+#[test]
+fn the_settings_menu_opens_each_tab_and_shortcuts_edits_from_its_page() {
+    let mut h = harness();
+    for (row, shows) in [("Documents", "Units"), ("General", "Interface language"), ("Shortcuts", "Find a command")] {
+        crate::support::open_menu(&mut h, "Settings");
+        h.get_by(|n| n.role() == egui::accesskit::Role::MenuItem && n.label().is_some_and(|l| l.starts_with(row))).click();
+        h.run_steps(4);
+        assert!(preferences_shown(&h), "{row} opens the settings window");
+        assert!(has_row(&h, shows), "{row} opens on its own tab");
+        click(&mut h, "OK");
+        h.run_steps(3);
+    }
+    crate::support::open_menu(&mut h, "Settings");
+    h.get_by(|n| n.role() == egui::accesskit::Role::MenuItem && n.label().is_some_and(|l| l.starts_with("Shortcuts"))).click();
+    h.run_steps(4);
+    click(&mut h, "Change the keys of Next page");
+    h.run_steps(4);
+    assert!(crate::support::shortcuts_open(&h), "Change opens the shortcut editor");
+    assert!(preferences_shown(&h), "over the settings window");
+}

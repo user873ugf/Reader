@@ -1797,7 +1797,31 @@ status = "shipped"
 commands = ["help.shortcuts"]
 tools = []
 evidence = ["crates/ui-egui/tests/it/commands.rs::changed_shortcuts_run_the_command_are_saved_and_reset", "crates/ui-egui/src/menus.rs::menu_rows_show_the_changed_shortcuts"]
-notes = "Settings › Keyboard shortcuts edits a command's keys, asks before taking keys another command holds, and resets one command or all. Changes run at once, show in the menus and are saved in [shortcuts]; ui.set shortcut=<command>=<keys> does the same and refuses held keys."
+notes = "Settings › Shortcuts is a tab of the settings window that lists every command with its keys; Change opens the shortcut editor on the command, which asks before taking keys another command holds and resets one command or all. Changes run at once, show in the menus and are saved in [shortcuts]; ui.set shortcut=<command>=<keys> does the same and refuses held keys."
+
+[[feature]]
+id = "view.settings-menu-tabs"
+title = "Settings menu opens each settings tab"
+area = "B"
+tier = "P2"
+milestone = "M4"
+status = "shipped"
+commands = ["app.preferences", "help.shortcuts"]
+tools = []
+evidence = ["crates/ui-egui/tests/it/preferences.rs::the_settings_menu_opens_each_tab_and_shortcuts_edits_from_its_page"]
+notes = "The Settings menu lists General, Appearance, Documents, Advanced, About and Shortcuts; each opens the settings window on that tab (app.preferences with a tab, help.shortcuts for Shortcuts). Check for updates and About MyApp stay in the menu."
+
+[[feature]]
+id = "view.movable-page-navigation"
+title = "Movable page navigation panel"
+area = "B"
+tier = "P2"
+milestone = "M4"
+status = "shipped"
+commands = []
+tools = []
+evidence = ["crates/ui-egui/tests/it/ui.rs::page_navigation_moves_to_each_side_and_persists", "crates/ui-egui/tests/it/ui.rs::a_layout_from_before_gets_the_page_navigation_where_it_was"]
+notes = "The page navigation controls (page box, stepping, zoom, fit, rotation, page display) are a dock panel: a bar above or below the page or a column at either side, laid out along the room it has, dragged by its header or placed by its buttons, Settings › General › Page navigation and ui.panel {panel: navigation, place}. A new layout puts the column at the window edge beyond the panel icons; a layout from before keeps the controls where they were (the rail or the bar at the top)."
 
 [[feature]]
 id = "view.menus-from-registry"

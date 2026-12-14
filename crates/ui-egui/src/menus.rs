@@ -216,9 +216,13 @@ const SIGN: &[&str] = &[
     "sign.panel",
 ];
 const WINDOW: &[&str] = &["view.next_tab", "view.previous_tab"];
-/// The Settings menu, where Help was: the settings window, the shortcuts list, updates and About. On macOS the
-/// settings window and About move to the app menu, as the platform places them.
-const SETTINGS: &[&str] = &["app.preferences", SEP, "help.shortcuts", SEP, "help.check_updates", "help.about"];
+/// The Settings menu, where Help was: one row per tab of the settings window (General is `app.preferences`, Shortcuts
+/// is `help.shortcuts`, the others are [`SETTINGS_TABS`]), then updates and About MyApp. On macOS the settings window and
+/// About MyApp move to the app menu, as the platform places them.
+const SETTINGS: &[&str] = &["app.preferences", "help.shortcuts", SEP, "help.check_updates", "help.about"];
+/// The settings window's tabs the Settings menu opens with `app.preferences` and a `tab`, after General: the page id
+/// and the English label.
+const SETTINGS_TABS: &[(&str, &str)] = &[("appearance", "Appearance"), ("documents", "Documents"), ("comment", "Advanced"), ("about", "About")];
 
 /// Where the menu bar lists command `id`: the English titles of its menu and submenu, top menu first,
 /// as [`MenuBar`] builds them. The shortcuts window groups its rows by them. `None` for a command
@@ -382,7 +386,14 @@ impl MyAppApp {
         )];
         sign.extend(list(SIGN, &mut used));
         let window = list(WINDOW, &mut used);
-        let mut settings = list(SETTINGS, &mut used);
+        let mut settings = vec![self.menu_item("app.preferences", Some(tl!("General")), mac)];
+        settings.extend(SETTINGS_TABS.iter().map(|&(tab, label)| {
+            let label = if tab == "appearance" { tl_ctx!("theme", "Appearance") } else { tl!(label) };
+            Node::from(Item::new(CommandRef::with_params("app.preferences", serde_json::json!({ "tab": tab })), label))
+        }));
+        settings.push(self.menu_item("help.shortcuts", Some(tl!("Shortcuts")), mac));
+        used.extend(["app.preferences", "help.shortcuts"]);
+        settings.extend(list(&SETTINGS[2..], &mut used));
         let mut view = vec![
             Node::submenu(tl!("Zoom"), list(ZOOM, &mut used)),
             Node::submenu(tl!("Rotate view"), list(&[ROTATE_CW, ROTATE_CCW], &mut used)),

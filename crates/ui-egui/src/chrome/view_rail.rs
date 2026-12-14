@@ -1,5 +1,5 @@
-//! The view rail: the end slot's column of view controls (dock side, page display, rotation, fit, zoom, page
-//! stepping, history and the page box) for the active document.
+//! The page navigation panel: the view controls (page box, page stepping, history, zoom, fit, rotation, page display
+//! and where the panel sits) for the active document, as a column at a side of the window or a bar across the page.
 
 use craft::behavior::kurbo::Size;
 use craft::behavior::{DockSide, IconId};
@@ -15,17 +15,42 @@ use egui::Ui;
 
 use crate::MyAppApp;
 
-/// Shows the rail's view cluster in its column; nothing without an active document or a current page to view, and
-/// nothing while the controls sit in the bar above the document (#5240).
-pub(crate) fn show(app: &mut MyAppApp, ui: &mut Ui) {
-    if !app.rail_controls_top {
-        ui.with_layout(egui::Layout::top_down(egui::Align::Center), |ui| controls(app, ui, false));
-    }
+/// The controls a column lists, top to bottom: the page box, the page position, four stepping buttons, the zoom field,
+/// zoom in and out, full screen, fit, rotate, the page display menu and the row of placement buttons.
+const COLUMN_CONTROLS: f32 = 14.0;
+
+/// The body height of the bar across the page: one row of controls and the room around it.
+pub(crate) fn bar_height(ui: &Ui) -> f32 {
+    let env = Env::of(ui);
+    env.tokens.size.rail.button.max(env.tokens.size.control.md) + 2.0 * ui.spacing().item_spacing.y
 }
 
-/// Shows the same controls in a row, for the bar above the document.
-pub(crate) fn show_top(app: &mut MyAppApp, ui: &mut Ui) {
-    controls(app, ui, true);
+/// The height a column of the controls `width` wide takes, for the dock to size its group.
+pub(crate) fn column_height(ui: &Ui, _width: f32) -> f32 {
+    let env = Env::of(ui);
+    let row = env.tokens.size.rail.button.max(env.tokens.size.control.md);
+    COLUMN_CONTROLS * (row + ui.spacing().item_spacing.y) + env.tokens.typography.caption.size
+}
+
+/// Shows the controls as a column in the rail's footer, where a narrow window folds the page navigation panel.
+pub(crate) fn show_column(app: &mut MyAppApp, ui: &mut Ui) {
+    ui.with_layout(egui::Layout::top_down(egui::Align::Center), |ui| controls(app, ui, false));
+}
+
+/// Shows the page navigation panel in `rect`: a column when the panel is taller than wide (docked at a side), else a
+/// row (docked above or below the page, or floating wide). Either scrolls when the room is short, so every control
+/// stays reachable. Nothing without an active document or a current page to view.
+pub(crate) fn show_in(app: &mut MyAppApp, ui: &mut Ui, rect: egui::Rect) {
+    let mut ui = ui.new_child(egui::UiBuilder::new().max_rect(rect).layout(egui::Layout::top_down(egui::Align::Center)));
+    if rect.width() > rect.height() {
+        egui::ScrollArea::horizontal().id_salt("page-navigation-bar").auto_shrink([false, true]).show(&mut ui, |ui| {
+            ui.horizontal_centered(|ui| controls(app, ui, true));
+        });
+    } else {
+        egui::ScrollArea::vertical().id_salt("page-navigation-column").auto_shrink([false, true]).show(&mut ui, |ui| {
+            ui.with_layout(egui::Layout::top_down(egui::Align::Center), |ui| controls(app, ui, false));
+        });
+    }
 }
 
 fn controls(app: &mut MyAppApp, ui: &mut Ui, top: bool) {
@@ -33,6 +58,7 @@ fn controls(app: &mut MyAppApp, ui: &mut Ui, top: bool) {
     let Some(doc) = app.session.get(id) else { return };
     let page_count = doc.info.pages.len();
     let labels: Vec<String> = doc.info.pages.iter().map(|p| p.label.clone()).collect();
+    let on_left = crate::side_panels::navigation_place(&app.dock) == crate::side_panels::NavPlace::Left;
     let rail_on_right = app.rail_side == DockSide::End;
     let Some(view) = app.views.get_mut(index) else { return };
     let current = view.current();
@@ -139,12 +165,12 @@ fn controls(app: &mut MyAppApp, ui: &mut Ui, top: bool) {
 
     if !top {
         // Share one footer row so the additional action does not crowd the scrollable rail buttons.
-        let (icon, side_command) = if rail_on_right { ("panel_left", "view.rail.left") } else { ("panel_right", "view.rail.right") };
+        let (icon, side_command) = if on_left { ("panel_right", "view.navigation.right") } else { ("panel_left", "view.navigation.left") };
         let row_height = Env::of(ui).tokens.size.control.md;
         let (row, _) = ui.allocate_exact_size(egui::vec2(ui.available_width(), row_height), egui::Sense::hover());
         let left = egui::Rect::from_min_max(row.min, egui::pos2(row.center().x, row.bottom()));
         let right = egui::Rect::from_min_max(egui::pos2(row.center().x, row.top()), row.max);
         IconButton::command(IconId::new(icon), side_command).show_at(ui, left);
-        IconButton::command(IconId::new("rows-3"), "view.rail.top").show_at(ui, right);
+        IconButton::command(IconId::new("rows-3"), "view.navigation.top").show_at(ui, right);
     }
 }

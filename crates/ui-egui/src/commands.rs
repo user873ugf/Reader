@@ -168,17 +168,38 @@ impl MyAppApp {
         }
     }
 
-    fn move_rail_controls(&mut self, ctx: &egui::Context, active: Option<usize>, top: bool) {
-        if top != self.rail_controls_top {
-            self.set_live_rail_controls_top(top);
-            if let Some(view) = active.and_then(|i| self.views.get(i)) {
-                ctx.data_mut(|data| data.insert_temp(view.page_input_id().with("rail-placement-focus"), true));
-            }
-            let message = if top { tl!("Page navigation controls moved to the top bar") } else { tl!("Page navigation controls moved to the rail") };
-            use craft::ui::runtime::access::{Politeness, announce};
-            announce(ctx, message.to_string(), Politeness::Polite);
-            ctx.request_repaint();
+    /// Puts the page navigation panel where command `id` says, keeps the keyboard in its page box and says where it went.
+    fn move_navigation(&mut self, ctx: &egui::Context, active: Option<usize>, id: &str) {
+        use crate::side_panels::NavPlace;
+        let place = match id {
+            "view.rail.top" | "view.navigation.top" => NavPlace::Top,
+            "view.navigation.bottom" => NavPlace::Bottom,
+            "view.navigation.left" => NavPlace::Left,
+            "view.navigation.right" => NavPlace::Right,
+            // Back in the rail: the column at the rail's side.
+            _ if self.rail_side == craft::behavior::DockSide::Start => NavPlace::Left,
+            _ => NavPlace::Right,
+        };
+        if crate::side_panels::navigation_place(&self.dock) == place {
+            return;
         }
+        if let Err(error) = crate::side_panels::place_navigation(self, place) {
+            self.notify(error);
+            return;
+        }
+        self.sync_open_navigation();
+        if let Some(view) = active.and_then(|i| self.views.get(i)) {
+            ctx.data_mut(|data| data.insert_temp(view.page_input_id().with("rail-placement-focus"), true));
+        }
+        let message = match place {
+            NavPlace::Top => tl!("Page navigation moved to the top"),
+            NavPlace::Bottom => tl!("Page navigation moved to the bottom"),
+            NavPlace::Left => tl!("Page navigation moved to the left"),
+            _ => tl!("Page navigation moved to the right"),
+        };
+        use craft::ui::runtime::access::{Politeness, announce};
+        announce(ctx, message.to_string(), Politeness::Polite);
+        ctx.request_repaint();
     }
 
     /// The handlers of the catalog ids that are not registered engine commands. `false` when
@@ -238,7 +259,14 @@ impl MyAppApp {
                     self.notify(e);
                 }
             }
-            "view.rail.top" | "view.rail.in_rail" => self.move_rail_controls(ctx, active, id == "view.rail.top"),
+            "view.rail.top"
+            | "view.rail.in_rail"
+            | "view.navigation.top"
+            | "view.navigation.bottom"
+            | "view.navigation.left"
+            | "view.navigation.right" => {
+                self.move_navigation(ctx, active, id);
+            }
             "home.unpin_tool" => {
                 // PLAN: assumed params `{ "tool": <group id> }` and `MyAppApp::unpin_tool(&mut self, &str)` (pdf-chrome-w9).
                 if let Some(tool) = fired.command.params.get("tool").and_then(|t| t.as_str()) {
@@ -521,7 +549,7 @@ impl MyAppApp {
             "create.images" => self.create_from_images_dialog(),
             "create.clipboard" => self.create_from_clipboard(),
             "optimize.reduce" => self.reduce_file_size(ctx),
-            "help.shortcuts" => self.open_shortcuts(ctx),
+            "help.shortcuts" => self.open_preferences_at(crate::dialogs::shortcuts::PAGE),
             "help.about" => self.open_about(craft::ui::patterns::form_dialogs::AboutTab::default()),
             "help.check_updates" => self.check_for_updates(),
             _ => return None,

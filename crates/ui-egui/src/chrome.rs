@@ -1,4 +1,4 @@
-//! Window composition: the shell's title bar, mode bar, view rail, dock and page area.
+//! Window composition: the shell's title bar, mode bar, dock and page area.
 
 use craft::behavior::IconId;
 use craft::keymap::CommandRef;
@@ -20,7 +20,7 @@ pub(crate) mod view_rail;
 
 pub(crate) const HOME_ICON: &str = "home";
 
-/// Compose the window: title bar, mode bar, view rail and the dock, whose document panel holds the
+/// Compose the window: title bar, mode bar and the dock (which holds the page navigation panel), whose document panel holds the
 /// pages.
 ///
 /// The shell carries out every screen-mode change; the mode it ends the pass with goes back to the
@@ -30,10 +30,6 @@ pub(crate) fn shell(app: &mut MyAppApp, ui: &mut egui::Ui) {
     craft::ui::dialog::set_close_button(ui.ctx(), false);
     let hidden = app.hidden_interface();
     let modes_visible = !hidden.mode_bar(app.native_menu.is_some());
-    let window_ui = !hidden.window_ui;
-    let fallback_rail = window_ui && !app.rail_controls_top && side_panels::rail_anchor(app).is_none();
-    // The view controls in a bar above the document (#5240): the bar is its own row, so it never covers the page.
-    let controls_bar = window_ui && app.rail_controls_top && app.active_ids().is_some() && !app.full_screen_document();
     let out = AppShell::new(WindowKey::main())
         .toast_alignment(egui::Align2::CENTER_BOTTOM)
         .screen_mode(Bind::given(app.screen_mode))
@@ -44,19 +40,6 @@ pub(crate) fn shell(app: &mut MyAppApp, ui: &mut egui::Ui) {
         .title_follows_lights(true)
         .title_bar(|ui, _, app: &mut MyAppApp| title_bar(app, ui))
         .top(Slot::new("modes").visible(modes_visible), |ui, _, app: &mut MyAppApp| mode_bar::show(app, ui))
-        .top(Slot::new("view-rail-top").visible(controls_bar), |ui, _, app: &mut MyAppApp| {
-            // A narrow window scrolls the row sideways, so every control stays reachable.
-            egui::ScrollArea::horizontal().id_salt("view-rail-top").auto_shrink([false, true]).show(ui, |ui| {
-                ui.horizontal(|ui| view_rail::show_top(app, ui));
-            });
-        })
-        .start(
-            Slot::new("view-rail-start").visible(fallback_rail && app.rail_side == craft::behavior::DockSide::Start),
-            |ui, _, app: &mut MyAppApp| view_rail::show(app, ui),
-        )
-        .end(Slot::new("view-rail").visible(fallback_rail && app.rail_side == craft::behavior::DockSide::End), |ui, _, app: &mut MyAppApp| {
-            view_rail::show(app, ui)
-        })
         .body(|ui, _, app: &mut MyAppApp| window_body(app, ui))
         .show(ui, app);
     // PLAN: assumed `set_screen_mode(&mut self, ScreenMode)` (pdf-shell-w8)
