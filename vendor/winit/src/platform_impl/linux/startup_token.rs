@@ -1,4 +1,4 @@
-//! The launcher's activation token for the first window (PdfCraft patch).
+//! The launcher's activation token for the first window (MyApp patch).
 //!
 //! A launcher with `StartupNotify=true` passes an activation token in the environment
 //! (`XDG_ACTIVATION_TOKEN` on Wayland, `DESKTOP_STARTUP_ID` on X11) and shows a busy cursor
@@ -103,7 +103,7 @@ mod tests {
     #[test]
     fn the_first_window_takes_the_launchers_token() {
         let state = AtomicU8::new(FREE);
-        assert_eq!(created(&state, None, "gnome-shell/PdfCraft/1234"), token("gnome-shell/PdfCraft/1234"));
+        assert_eq!(created(&state, None, "gnome-shell/MyApp/1234"), token("gnome-shell/MyApp/1234"));
     }
 
     #[test]

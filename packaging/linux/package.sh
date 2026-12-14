@@ -1,14 +1,14 @@
 #!/usr/bin/env bash
-# Build and package PdfCraft for Linux (<arch> is x86_64 or aarch64, or riscv64 when cross-compiling):
+# Build and package MyApp for Linux (<arch> is x86_64 or aarch64, or riscv64 when cross-compiling):
 #
-#   $DIST/pdfcraft-<version>-linux-<arch>.AppImage  any distro with glibc >= the build host's
-#   $DIST/pdfcraft-<version>-linux-<arch>.AppImage.zsync  delta updates (needs zsyncmake)
-#   $DIST/pdfcraft-<version>-linux-<arch>.deb       Debian, Ubuntu, Mint, Pop!_OS, ...
-#   $DIST/pdfcraft-<version>-linux-<arch>.rpm       Fedora, openSUSE, RHEL, ...
-#   $DIST/pdfcraft-<version>-linux-<arch>.tar.gz    plain FHS-style tree (bin/, share/)
-#   $DIST/pdfcraft-cli-<version>-linux-<arch>.tar.gz  the headless CLI alone (servers, CI, agents)
+#   $DIST/myapp-<version>-linux-<arch>.AppImage  any distro with glibc >= the build host's
+#   $DIST/myapp-<version>-linux-<arch>.AppImage.zsync  delta updates (needs zsyncmake)
+#   $DIST/myapp-<version>-linux-<arch>.deb       Debian, Ubuntu, Mint, Pop!_OS, ...
+#   $DIST/myapp-<version>-linux-<arch>.rpm       Fedora, openSUSE, RHEL, ...
+#   $DIST/myapp-<version>-linux-<arch>.tar.gz    plain FHS-style tree (bin/, share/)
+#   $DIST/myapp-cli-<version>-linux-<arch>.tar.gz  the headless CLI alone (servers, CI, agents)
 #
-# A local or patched build: set PDFCRAFT_BUILD_LABEL (e.g. `titlebar`). `--version` and About then
+# A local or patched build: set MYAPP_BUILD_LABEL (e.g. `titlebar`). `--version` and About then
 # show `0.7.1 (titlebar)`, file names carry `-titlebar`, and the .rpm/.deb release becomes
 # `1.titlebar`, which upgrades over the release of the same version (and the next release over it).
 #
@@ -26,7 +26,7 @@ set -euo pipefail
 # shellcheck source=../env.sh
 . "$(dirname "${BASH_SOURCE[0]}")/../env.sh"
 HERE="$ROOT/packaging/linux"
-APP_ID=ai.storyteller.pdfcraft
+APP_ID=com.example.myapp
 
 SKIP_BUILD=0
 FORMATS="appimage deb rpm tar cli"
@@ -48,27 +48,27 @@ case "$ARCH" in
   aarch64 | arm64) ARCH=aarch64; DEB_ARCH=arm64 ;;
   *) echo "unsupported architecture $ARCH" >&2; exit 2 ;;
 esac
-export PDFCRAFT_MAINTAINER="${PDFCRAFT_MAINTAINER:-PdfCraft maintainers <pdfcraft@storyteller.ai>}"
+export MYAPP_MAINTAINER="${MYAPP_MAINTAINER:-MyApp maintainers <maintainers@example.com>}"
 IS_NIGHTLY=0
-if [[ "${PDFCRAFT_BUILD_CHANNEL:-}" == nightly-v1 || "$VERSION" == *-nightly* ]]; then
+if [[ "${MYAPP_BUILD_CHANNEL:-}" == nightly-v1 || "$VERSION" == *-nightly* ]]; then
   IS_NIGHTLY=1
-  export PDFCRAFT_BUILD_CHANNEL=nightly-v1
+  export MYAPP_BUILD_CHANNEL=nightly-v1
 fi
-LABEL_SUFFIX="${PDFCRAFT_BUILD_LABEL:+-$PDFCRAFT_BUILD_LABEL}"
-BASENAME="pdfcraft-$VERSION$LABEL_SUFFIX-linux-$ARCH"
+LABEL_SUFFIX="${MYAPP_BUILD_LABEL:+-$MYAPP_BUILD_LABEL}"
+BASENAME="myapp-$VERSION$LABEL_SUFFIX-linux-$ARCH"
 
 if [[ -n "$ARCH_TAR_DIR" && "$IS_NIGHTLY" != 1 ]]; then
   echo "error: --arch-tar-dir is only for Nightly builds" >&2
   exit 2
 fi
 
-echo "==> PdfCraft $VERSION$LABEL_SUFFIX for Linux $ARCH ($FORMATS, channel=${PDFCRAFT_BUILD_CHANNEL:-stable})"
+echo "==> MyApp $VERSION$LABEL_SUFFIX for Linux $ARCH ($FORMATS, channel=${MYAPP_BUILD_CHANNEL:-stable})"
 
 if [[ "$SKIP_BUILD" = 0 ]]; then
   if [[ -n "${CROSS_TARGET:-}" ]]; then
-    (cd "$ROOT" && cargo build --release --locked -p pdfcraft -p pdfcraft-cli --target "$CROSS_TARGET")
+    (cd "$ROOT" && cargo build --release --locked -p myapp -p myapp-cli --target "$CROSS_TARGET")
   else
-    (cd "$ROOT" && cargo build --release --locked -p pdfcraft -p pdfcraft-cli)
+    (cd "$ROOT" && cargo build --release --locked -p myapp -p myapp-cli)
   fi
 fi
 BIN="$CARGO_TARGET_DIR/${CROSS_TARGET:+$CROSS_TARGET/}release"
@@ -77,25 +77,25 @@ STAGE="$WORK/root"
 rm -rf "$WORK"
 
 # ---- stage an FHS tree (shared by every format) -------------------------------------------------
-install -Dm755 "$BIN/pdfcraft" "$STAGE/usr/bin/pdfcraft"
-install -Dm755 "$BIN/pdfcraft-cli" "$STAGE/usr/bin/pdfcraft-cli"
-"${CROSS_COMPILE:-}strip" "$STAGE/usr/bin/pdfcraft" "$STAGE/usr/bin/pdfcraft-cli" 2>/dev/null || true
+install -Dm755 "$BIN/myapp" "$STAGE/usr/bin/myapp"
+install -Dm755 "$BIN/myapp-cli" "$STAGE/usr/bin/myapp-cli"
+"${CROSS_COMPILE:-}strip" "$STAGE/usr/bin/myapp" "$STAGE/usr/bin/myapp-cli" 2>/dev/null || true
 install -Dm644 "$HERE/$APP_ID.desktop" "$STAGE/usr/share/applications/$APP_ID.desktop"
 if [[ "$IS_NIGHTLY" = 1 ]]; then
-  sed -e 's|^StartupWMClass=.*|StartupWMClass=ai.storyteller.pdfcraft.nightly|' \
+  sed -e 's|^StartupWMClass=.*|StartupWMClass=ai.storyteller.myapp.nightly|' \
       "$STAGE/usr/share/applications/$APP_ID.desktop" >"$STAGE/usr/share/applications/$APP_ID.desktop.tmp"
   mv "$STAGE/usr/share/applications/$APP_ID.desktop.tmp" "$STAGE/usr/share/applications/$APP_ID.desktop"
 fi
 install -Dm644 "$HERE/$APP_ID.mime.xml" "$STAGE/usr/share/mime/packages/$APP_ID.xml"
 mkdir -p "$STAGE/usr/share/metainfo"
-sed -e "s/@VERSION@/$VERSION/g" -e "s/@DATE@/$PDFCRAFT_BUILD_DATE/g" \
+sed -e "s/@VERSION@/$VERSION/g" -e "s/@DATE@/$MYAPP_BUILD_DATE/g" \
   "$HERE/$APP_ID.metainfo.xml.in" >"$STAGE/usr/share/metainfo/$APP_ID.metainfo.xml"
 mkdir -p "$STAGE/usr/share/icons"
 cp -R "$ROOT/assets/app-icon/hicolor" "$STAGE/usr/share/icons/"
-mkdir -p "$STAGE/usr/share/doc/pdfcraft"
-copy_docs "$STAGE/usr/share/doc/pdfcraft"
-# OCR models: the app finds them at <bin>/../share/pdfcraft/models, so in every format below.
-stage_models "$STAGE/usr/share/pdfcraft/models"
+mkdir -p "$STAGE/usr/share/doc/myapp"
+copy_docs "$STAGE/usr/share/doc/myapp"
+# OCR models: the app finds them at <bin>/../share/myapp/models, so in every format below.
+stage_models "$STAGE/usr/share/myapp/models"
 
 if command -v desktop-file-validate >/dev/null; then
   desktop-file-validate "$STAGE/usr/share/applications/$APP_ID.desktop"
@@ -124,13 +124,13 @@ if has tar; then
 fi
 
 # ---- CLI-only .tar.gz ---------------------------------------------------------------------------
-# The stripped pdfcraft-cli (and its opt-in MCP server) with the licences, for machines that never
+# The stripped myapp-cli (and its opt-in MCP server) with the licences, for machines that never
 # open a window. Like the other formats it needs glibc >= the build host's.
 if has cli; then
-  CLI_NAME="pdfcraft-cli-$VERSION$LABEL_SUFFIX-linux-$ARCH"
+  CLI_NAME="myapp-cli-$VERSION$LABEL_SUFFIX-linux-$ARCH"
   CLI_DIR="$WORK/cli/$CLI_NAME"
   mkdir -p "$CLI_DIR"
-  cp "$STAGE/usr/bin/pdfcraft-cli" "$CLI_DIR/"
+  cp "$STAGE/usr/bin/myapp-cli" "$CLI_DIR/"
   copy_docs "$CLI_DIR"
   tar -C "$WORK/cli" -czf "$DIST/$CLI_NAME.tar.gz" "$CLI_NAME"
   echo "wrote $DIST/$CLI_NAME.tar.gz"
@@ -151,21 +151,21 @@ fi
 if has deb || has rpm; then
   command -v nfpm >/dev/null || { echo "error: nfpm not found (https://nfpm.goreleaser.com/docs/install/)" >&2; exit 1; }
   export VERSION
-  export RELEASE="1${PDFCRAFT_BUILD_LABEL:+.$PDFCRAFT_BUILD_LABEL}"
+  export RELEASE="1${MYAPP_BUILD_LABEL:+.$MYAPP_BUILD_LABEL}"
   export NFPM_ARCH="$DEB_ARCH"
   NFPM_STAGE="$STAGE"
-  export NFPM_NAME="pdfcraft"
-  export NFPM_BIN="pdfcraft"
-  export NFPM_CLI="pdfcraft-cli"
+  export NFPM_NAME="myapp"
+  export NFPM_BIN="myapp"
+  export NFPM_CLI="myapp-cli"
   if [[ "$IS_NIGHTLY" = 1 ]]; then
     NIGHTLY_DESK_ID="$APP_ID.nightly"
-    export NFPM_NAME="pdfcraft-nightly"
-    export NFPM_BIN="pdfcraft-nightly"
-    export NFPM_CLI="pdfcraft-nightly-cli"
+    export NFPM_NAME="myapp-nightly"
+    export NFPM_BIN="myapp-nightly"
+    export NFPM_CLI="myapp-nightly-cli"
     NFPM_STAGE="$WORK/nfpm-root"
     rm -rf "$NFPM_STAGE"
     cp -R "$STAGE" "$NFPM_STAGE"
-    install -Dm755 "$NFPM_STAGE/usr/bin/pdfcraft" "$NFPM_STAGE/usr/lib/pdfcraft-nightly/pdfcraft"
+    install -Dm755 "$NFPM_STAGE/usr/bin/myapp" "$NFPM_STAGE/usr/lib/myapp-nightly/myapp"
     cat >"$NFPM_STAGE/usr/bin/$NFPM_BIN" <<'WRAPPER'
 #!/bin/sh
 # Start the Nightly GUI the flavor's way: this channel's own launch profile, so an installed
@@ -174,49 +174,49 @@ set -eu
 case "${1-}" in
   # The Launcher already named the profile (its version query does too); never pass it twice. A
   # plain version query answers without touching any profile.
-  --launch-profile | --version | -V) exec /usr/lib/pdfcraft-nightly/pdfcraft "$@" ;;
+  --launch-profile | --version | -V) exec /usr/lib/myapp-nightly/myapp "$@" ;;
 esac
 profile_base="${XDG_DATA_HOME:-${HOME:?HOME is required}/.local/share}"
-exec /usr/lib/pdfcraft-nightly/pdfcraft \
-  --launch-profile nightly-v1 --profile-root "$profile_base/pdfcraft-nightly" -- "$@"
+exec /usr/lib/myapp-nightly/myapp \
+  --launch-profile nightly-v1 --profile-root "$profile_base/myapp-nightly" -- "$@"
 WRAPPER
     chmod 755 "$NFPM_STAGE/usr/bin/$NFPM_BIN"
-    rm -f "$NFPM_STAGE/usr/bin/pdfcraft"
-    install -m755 "$NFPM_STAGE/usr/bin/pdfcraft-cli" "$NFPM_STAGE/usr/lib/pdfcraft-nightly/pdfcraft-cli"
+    rm -f "$NFPM_STAGE/usr/bin/myapp"
+    install -m755 "$NFPM_STAGE/usr/bin/myapp-cli" "$NFPM_STAGE/usr/lib/myapp-nightly/myapp-cli"
     cat >"$NFPM_STAGE/usr/bin/$NFPM_CLI" <<'CLI_WRAPPER'
 #!/bin/sh
 # The Nightly CLI keeps its settings in the same channel folder as the GUI.
 set -eu
-if [ "${PDFCRAFT_CONFIG_DIR+x}" != x ]; then
+if [ "${MYAPP_CONFIG_DIR+x}" != x ]; then
   profile_base="${XDG_DATA_HOME:-${HOME:?HOME is required}/.local/share}"
-  PDFCRAFT_CONFIG_DIR="$profile_base/pdfcraft-nightly"
-  export PDFCRAFT_CONFIG_DIR
+  MYAPP_CONFIG_DIR="$profile_base/myapp-nightly"
+  export MYAPP_CONFIG_DIR
 fi
-exec /usr/lib/pdfcraft-nightly/pdfcraft-cli "$@"
+exec /usr/lib/myapp-nightly/myapp-cli "$@"
 CLI_WRAPPER
     chmod 755 "$NFPM_STAGE/usr/bin/$NFPM_CLI"
-    rm -f "$NFPM_STAGE/usr/bin/pdfcraft-cli"
-    mv "$NFPM_STAGE/usr/share/doc/pdfcraft" "$NFPM_STAGE/usr/share/doc/$NFPM_NAME"
-    if [[ -d "$NFPM_STAGE/usr/share/pdfcraft" ]]; then
-      mv "$NFPM_STAGE/usr/share/pdfcraft" "$NFPM_STAGE/usr/share/$NFPM_NAME"
+    rm -f "$NFPM_STAGE/usr/bin/myapp-cli"
+    mv "$NFPM_STAGE/usr/share/doc/myapp" "$NFPM_STAGE/usr/share/doc/$NFPM_NAME"
+    if [[ -d "$NFPM_STAGE/usr/share/myapp" ]]; then
+      mv "$NFPM_STAGE/usr/share/myapp" "$NFPM_STAGE/usr/share/$NFPM_NAME"
     fi
-    sed -e "s#^Exec=pdfcraft\([[:space:]]\|$\)#Exec=$NFPM_BIN\1#" \
-        -e "s|^TryExec=pdfcraft$|TryExec=$NFPM_BIN|" \
+    sed -e "s#^Exec=myapp\([[:space:]]\|$\)#Exec=$NFPM_BIN\1#" \
+        -e "s|^TryExec=myapp$|TryExec=$NFPM_BIN|" \
         -e "s|^Icon=$APP_ID$|Icon=$NIGHTLY_DESK_ID|" \
-        -e "s|^Name=PdfCraft$|Name=PdfCraft Nightly|" \
+        -e "s|^Name=MyApp$|Name=MyApp Nightly|" \
         -e '/^MimeType=/d' \
         "$NFPM_STAGE/usr/share/applications/$APP_ID.desktop" >"$NFPM_STAGE/usr/share/applications/$NIGHTLY_DESK_ID.desktop"
     rm -f "$NFPM_STAGE/usr/share/applications/$APP_ID.desktop"
     sed -e "s|<id>$APP_ID</id>|<id>$NIGHTLY_DESK_ID</id>|g" \
-        -e "s|<name>PdfCraft</name>|<name>PdfCraft Nightly</name>|g" \
+        -e "s|<name>MyApp</name>|<name>MyApp Nightly</name>|g" \
         -e "s|<launchable type=\"desktop-id\">$APP_ID.desktop</launchable>|<launchable type=\"desktop-id\">$NIGHTLY_DESK_ID.desktop</launchable>|g" \
         -e "s|<icon type=\"stock\">$APP_ID</icon>|<icon type=\"stock\">$NIGHTLY_DESK_ID</icon>|g" \
-        -e "s|<binary>pdfcraft</binary>|<binary>$NFPM_BIN</binary>|g" \
+        -e "s|<binary>myapp</binary>|<binary>$NFPM_BIN</binary>|g" \
         "$NFPM_STAGE/usr/share/metainfo/$APP_ID.metainfo.xml" >"$NFPM_STAGE/usr/share/metainfo/$NIGHTLY_DESK_ID.metainfo.xml"
     rm -f "$NFPM_STAGE/usr/share/metainfo/$APP_ID.metainfo.xml"
     rm -rf "$NFPM_STAGE/usr/share/mime"
     rm -rf "$NFPM_STAGE/usr/share/icons/hicolor"
-    NIGHTLY_ICON="$ROOT/assets/app-icon/pdfcraft-nightly.png"
+    NIGHTLY_ICON="$ROOT/assets/app-icon/myapp-nightly.png"
     [[ -f "$NIGHTLY_ICON" ]] || NIGHTLY_ICON="$ROOT/assets/app-icon/hicolor/256x256/apps/$APP_ID.png"
     install -Dm644 "$NIGHTLY_ICON" \
       "$NFPM_STAGE/usr/share/icons/hicolor/256x256/apps/$NIGHTLY_DESK_ID.png"
@@ -251,7 +251,7 @@ if has appimage; then
     echo "no pinned AppImage runtime for $ARCH; build the AppImage on x86_64 or aarch64" >&2
     exit 2
   fi
-  APPDIR="$WORK/PdfCraft.AppDir"
+  APPDIR="$WORK/MyApp.AppDir"
   cp -R "$STAGE" "$APPDIR"
   if [[ "$IS_NIGHTLY" = 1 ]]; then
     APPIMAGE_ID="$APP_ID.nightly"
@@ -264,34 +264,34 @@ APPDIR="$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)"
 case "${1-}" in
   # The Launcher already named the profile (its version query does too); never pass it twice. A
   # plain version query answers without touching any profile.
-  --launch-profile | --version | -V) exec "$APPDIR/usr/bin/pdfcraft" "$@" ;;
+  --launch-profile | --version | -V) exec "$APPDIR/usr/bin/myapp" "$@" ;;
 esac
 profile_base="${XDG_DATA_HOME:-${HOME:?HOME is required}/.local/share}"
-exec "$APPDIR/usr/bin/pdfcraft" \
-  --launch-profile nightly-v1 --profile-root "$profile_base/pdfcraft-nightly" -- "$@"
+exec "$APPDIR/usr/bin/myapp" \
+  --launch-profile nightly-v1 --profile-root "$profile_base/myapp-nightly" -- "$@"
 APPRUN
     chmod 755 "$APPDIR/AppRun"
     sed -e "s|^Icon=$APP_ID$|Icon=$APPIMAGE_ID|" \
-        -e "s|^Name=PdfCraft$|Name=PdfCraft Nightly|" \
+        -e "s|^Name=MyApp$|Name=MyApp Nightly|" \
         -e '/^MimeType=/d' \
         "$APPDIR/usr/share/applications/$APP_ID.desktop" >"$APPDIR/usr/share/applications/$APPIMAGE_ID.desktop"
     rm -f "$APPDIR/usr/share/applications/$APP_ID.desktop"
     cp "$APPDIR/usr/share/applications/$APPIMAGE_ID.desktop" "$APPDIR/$APPIMAGE_ID.desktop"
     sed -e "s|<id>$APP_ID</id>|<id>$APPIMAGE_ID</id>|g" \
-        -e "s|<name>PdfCraft</name>|<name>PdfCraft Nightly</name>|g" \
+        -e "s|<name>MyApp</name>|<name>MyApp Nightly</name>|g" \
         -e "s|<launchable type=\"desktop-id\">$APP_ID.desktop</launchable>|<launchable type=\"desktop-id\">$APPIMAGE_ID.desktop</launchable>|g" \
         -e "s|<icon type=\"stock\">$APP_ID</icon>|<icon type=\"stock\">$APPIMAGE_ID</icon>|g" \
         "$APPDIR/usr/share/metainfo/$APP_ID.metainfo.xml" >"$APPDIR/usr/share/metainfo/$APPIMAGE_ID.metainfo.xml"
     rm -f "$APPDIR/usr/share/metainfo/$APP_ID.metainfo.xml"
     rm -rf "$APPDIR/usr/share/icons/hicolor"
-    NIGHTLY_ICON="$ROOT/assets/app-icon/pdfcraft-nightly.png"
+    NIGHTLY_ICON="$ROOT/assets/app-icon/myapp-nightly.png"
     [[ -f "$NIGHTLY_ICON" ]] || NIGHTLY_ICON="$ROOT/assets/app-icon/hicolor/256x256/apps/$APP_ID.png"
     install -Dm644 "$NIGHTLY_ICON" \
       "$APPDIR/usr/share/icons/hicolor/256x256/apps/$APPIMAGE_ID.png"
     cp "$NIGHTLY_ICON" "$APPDIR/$APPIMAGE_ID.png"
     ln -s "$APPIMAGE_ID.png" "$APPDIR/.DirIcon"
   else
-    ln -s usr/bin/pdfcraft "$APPDIR/AppRun"
+    ln -s usr/bin/myapp "$APPDIR/AppRun"
     cp "$HERE/$APP_ID.desktop" "$APPDIR/$APP_ID.desktop"
     cp "$ROOT/assets/app-icon/hicolor/256x256/apps/$APP_ID.png" "$APPDIR/$APP_ID.png"
     ln -s "$APP_ID.png" "$APPDIR/.DirIcon"
@@ -335,11 +335,11 @@ APPRUN
   # fetch only the blocks that changed in a newer release, through the .zsync published next to
   # each AppImage on GitHub Releases. `latest` is the newest published release that is not a
   # pre-release. A fork's builds point at its own releases through GITHUB_REPOSITORY.
-  REPO="${GITHUB_REPOSITORY:-storytold/pdfcraft}"
+  REPO="${GITHUB_REPOSITORY:-user873ugf/Reader}"
   if [[ "$IS_NIGHTLY" = 0 ]]; then
-    UPDATE_INFO="gh-releases-zsync|${REPO%%/*}|${REPO#*/}|latest|pdfcraft-*-linux-$ARCH.AppImage.zsync"
+    UPDATE_INFO="gh-releases-zsync|${REPO%%/*}|${REPO#*/}|latest|myapp-*-linux-$ARCH.AppImage.zsync"
   else
-    UPDATE_INFO="gh-releases-zsync|${REPO%%/*}|${REPO#*/}|latest-pre|pdfcraft-*-linux-$ARCH.AppImage.zsync"
+    UPDATE_INFO="gh-releases-zsync|${REPO%%/*}|${REPO#*/}|latest-pre|myapp-*-linux-$ARCH.AppImage.zsync"
   fi
   # Extract-and-run: works without FUSE (containers, CI). The output embeds the static runtime,
   # so users don't need libfuse2 either. With zsyncmake on the host (CI installs the zsync
@@ -354,9 +354,9 @@ APPRUN
 fi
 
 if [[ -z "${CROSS_TARGET:-}" ]]; then
-  "$STAGE/usr/bin/pdfcraft-cli" --version
+  "$STAGE/usr/bin/myapp-cli" --version
 elif [[ -n "${EMULATOR:-}" ]]; then
-  "$EMULATOR" "$STAGE/usr/bin/pdfcraft-cli" --version
+  "$EMULATOR" "$STAGE/usr/bin/myapp-cli" --version
 fi
 echo "==> done"
 ls -lh "$DIST"

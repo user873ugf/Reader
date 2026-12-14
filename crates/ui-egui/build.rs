@@ -9,7 +9,7 @@
 //! A missing or malformed file gives empty tables (or no names) and a warning.
 //!
 //! - `CRAFT_I18N_DIR`, a craft-i18n checkout (storytold/craft-i18n, at the SHA in
-//!   `craft-i18n.rev`): `craft_i18n.rs` holds `CRAFT_I18N`, one (locale, shared catalog, PdfCraft
+//!   `craft-i18n.rev`): `craft_i18n.rs` holds `CRAFT_I18N`, one (locale, shared catalog, MyApp
 //!   catalog) entry per locale that has a `pdfcraft.tsv`. Unset, or not a checkout (a warning),
 //!   it is empty and the interface is English only; with `CRAFT_I18N_REQUIRED=1` (CI and releases)
 //!   that is an error instead. Recipe: craft-i18n's `docs/integration.md`.
@@ -36,7 +36,9 @@ fn main() {
     }
 }
 
-/// The catalog this app reads in each locale: `locales/<locale>/pdfcraft.tsv`.
+/// The catalog this app reads in each locale: `locales/<locale>/pdfcraft.tsv`. The file name is the one
+/// the upstream craft-i18n repository uses for this app's catalog, so it keeps the original app name;
+/// change it only together with a renamed catalog in the translations checkout.
 const APP_CATALOG: &str = "pdfcraft.tsv";
 
 /// `CRAFT_I18N` from `CRAFT_I18N_DIR`: the `Embedded` list the craft-i18n crate reads.
@@ -61,21 +63,48 @@ fn craft_i18n() -> String {
             Vec::new()
         }
     };
-    let mut o = String::from("/// (locale, shared catalog, PdfCraft's catalog), one entry per locale; `\"\"` for a missing file.\n");
+    let mut o = String::from("/// (locale, shared catalog, MyApp's catalog), one entry per locale; `\"\"` for a missing file.\n");
     o.push_str("pub static CRAFT_I18N: &craft_i18n::Embedded = &[\n");
     for (code, shared, app) in entries {
+        let (Some(app), shared) = (renamed(&code, &app), shared.map(|p| renamed(&code, &p))) else { continue };
         // `{:?}` escapes the path (Windows backslashes) as a Rust string literal.
-        let shared = shared.map_or_else(|| "\"\"".to_string(), |p| format!("include_str!({p:?})"));
+        let shared = shared.flatten().map_or_else(|| "\"\"".to_string(), |p| format!("include_str!({p:?})"));
         let _ = writeln!(o, "    ({code:?}, {shared}, include_str!({app:?})),");
     }
     o.push_str("];\n");
     o
 }
 
-/// One embedded locale: its code, its `common.tsv` if it has one, and its PdfCraft catalog.
+/// The app and organisation names the upstream catalogs were written with, and the names this app
+/// shows instead. Rewriting both the English keys and the translations keeps every translated
+/// string that names the app (the app's own strings use the new names as their keys).
+const RENAMES: [(&str, &str); 2] = [("PdfCraft", "MyApp"), ("ArtCraft", "MyOrg")];
+
+/// A copy of the catalog at `path` in `OUT_DIR` with [`RENAMES`] applied, for `include_str!`.
+/// `None` (with a warning) when it can't be read or written.
+fn renamed(code: &str, path: &std::path::Path) -> Option<std::path::PathBuf> {
+    let text = match std::fs::read_to_string(path) {
+        Ok(t) => t,
+        Err(e) => {
+            println!("cargo::warning={}: {e}; that catalog is left out", path.display());
+            return None;
+        }
+    };
+    let text = RENAMES.iter().fold(text, |t, (from, to)| t.replace(from, to));
+    let name = path.file_name().and_then(|n| n.to_str()).unwrap_or("catalog.tsv");
+    let out = std::path::PathBuf::from(std::env::var_os("OUT_DIR")?).join("craft-i18n").join(code).join(name);
+    let written = out.parent().is_some_and(|d| std::fs::create_dir_all(d).is_ok()) && std::fs::write(&out, text).is_ok();
+    if !written {
+        println!("cargo::warning={}: could not be written; that catalog is left out", out.display());
+        return None;
+    }
+    Some(out)
+}
+
+/// One embedded locale: its code, its `common.tsv` if it has one, and its MyApp catalog.
 type Locale = (String, Option<std::path::PathBuf>, std::path::PathBuf);
 
-/// Every locale under `dir` with PdfCraft's catalog, by code. An error when `dir` isn't a
+/// Every locale under `dir` with MyApp's catalog, by code. An error when `dir` isn't a
 /// craft-i18n `locales/` directory.
 fn locales(dir: &std::path::Path) -> Result<Vec<Locale>, String> {
     // Build scripts run in the crate's directory and `include_str!` resolves against the

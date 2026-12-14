@@ -1,0 +1,9 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512">
+  <!-- PLACEHOLDER app icon: generic page on a coloured tile. Replace with the new project's artwork. -->
+  <rect width="512" height="512" rx="112" fill="#2563eb"/>
+  <path d="M136 96H300L376 172V416H136Z" fill="#ffffff"/>
+  <path d="M300 96V172H376Z" fill="#cbd5e1"/>
+  <rect x="180" y="220" width="152" height="20" rx="10" fill="#94a3b8"/>
+  <rect x="180" y="272" width="152" height="20" rx="10" fill="#94a3b8"/>
+  <rect x="180" y="324" width="152" height="20" rx="10" fill="#94a3b8"/>
+</svg>
