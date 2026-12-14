@@ -424,8 +424,12 @@ impl MyAppApp {
             menu.english = TITLES.iter().find(|t| tl!(t) == menu.title.as_str()).map(|t| (*t).to_owned());
             name_in_english(&mut menu.children);
         }
-        bar.tag_item(&CommandRef::new("help.about"), ItemRole::About);
-        bar.tag_item(&CommandRef::new("app.preferences"), ItemRole::Settings);
+        // macOS moves About and the settings window to the app menu. Elsewhere the framework's layout would move
+        // them to a Help menu and to Edit, so they keep no role there and stay in the Settings menu.
+        if mac {
+            bar.tag_item(&CommandRef::new("help.about"), ItemRole::About);
+            bar.tag_item(&CommandRef::new("app.preferences"), ItemRole::Settings);
+        }
         bar.tag_item(&CommandRef::new(QUIT), ItemRole::Quit);
         bar
     }
