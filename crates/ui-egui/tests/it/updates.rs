@@ -1,4 +1,4 @@
-//! Help ▸ Check for updates (issue #28), with stand-in release sources (no network): the source is
+//! Settings ▸ Check for updates (issue #28), with stand-in release sources (no network): the source is
 //! the `CheckSource` given in the services the app is built with.
 
 use std::path::PathBuf;
@@ -166,7 +166,7 @@ fn the_preference_keeps_the_check_at_start_from_reaching_the_network() {
     restarted.apply_settings(&h.state().settings_snapshot());
     assert!(!check_at_start_saved(&restarted), "the choice is kept");
 
-    // Help ▸ Check for updates still asks.
+    // Settings ▸ Check for updates still asks.
     assert!(h.execute("help.check_updates"));
     settle(&mut h);
     assert_eq!(calls.load(SeqCst), 1);

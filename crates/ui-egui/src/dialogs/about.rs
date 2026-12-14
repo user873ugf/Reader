@@ -1,4 +1,4 @@
-//! Help ▸ About: the framework's hosted About dialog over the app's info and the baked credits.
+//! Settings ▸ About: the framework's hosted About dialog over the app's info and the baked credits.
 
 use craft::behavior::IconId;
 use craft::ui::patterns::form_dialogs::{AboutImage, AboutInfo, AboutLink, AboutTab, HostedAbout};
@@ -38,7 +38,7 @@ fn info(version: Option<&str>) -> AboutInfo {
 }
 
 impl MyAppApp {
-    /// Opens the About window on `tab` (Help ▸ About, `help.about`).
+    /// Opens the About window on `tab` (Settings ▸ About, `help.about`).
     pub(crate) fn open_about(&mut self, tab: AboutTab) {
         crate::dialogs::host::open(self, HostedAbout::new(info(self.build_version.as_deref()), crate::credits_data::credits()).tab(tab));
     }

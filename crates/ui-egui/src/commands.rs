@@ -14,7 +14,7 @@ use myapp_engine::commands::{self, CommandSpec, Shortcut};
 
 use crate::{Mode, MyAppApp, PropsTab, RightPanel, SaveTarget};
 
-/// Chords of the catalog's view commands, for the View menu, tooltips and Help ▸ Keyboard
+/// Chords of the catalog's view commands, for the View menu, tooltips and Settings ▸ Keyboard
 /// shortcuts. Keep them in step with the catalog's bindings.
 pub(crate) const ACTUAL_SIZE: Shortcut = Shortcut::cmd("1");
 pub(crate) const PAGE_LEVEL: Shortcut = Shortcut::cmd("0");

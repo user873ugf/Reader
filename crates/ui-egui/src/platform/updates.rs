@@ -1,4 +1,4 @@
-//! Help ▸ Check for updates and the check at start, through `craft_update`: the flow itself is its
+//! Settings ▸ Check for updates and the check at start, through `craft_update`: the flow itself is its
 //! `Updater`; this module feeds it the app's unsaved-work facts and carries out what it asks for,
 //! and shows the outcome of a check in `UpdateCheckDialog` on the app's `DialogHost`.
 
@@ -22,7 +22,7 @@ impl MyAppApp {
         self.startup_check = on;
     }
 
-    /// Help ▸ Check for updates: ask for the latest release. The result dialog opens while the
+    /// Settings ▸ Check for updates: ask for the latest release. The result dialog opens while the
     /// updater's status is not idle ([`Self::update_logic`]).
     pub fn check_for_updates(&mut self) {
         #[cfg(not(target_arch = "wasm32"))]

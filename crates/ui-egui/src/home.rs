@@ -1,70 +1,33 @@
-//! Home tab: recommended tools, pinned tools, recent files and pinned folders (local only, never
-//! another app's list), on the framework's start screen.
+//! Home tab: pinned tools, pinned folders and recent files (local only, never another app's list), on
+//! the framework's start screen.
 
 use std::cell::RefCell;
 
 use craft::behavior::IconId;
 use craft::behavior::{DisplayOrder, ItemSource, SizeHint};
 use craft::keymap::CommandRef;
-use craft::theme::TypeRole;
 use craft::theme::variant::{Tone, Variant};
-use craft::ui::buttons::{Button, IconButton};
+use craft::ui::buttons::Button;
 use craft::ui::contract::Gap;
-use craft::ui::contract::{ActivateOn, CollectionEvent, Pad, Props as _, RowAlign, Show as _, ShowCollection as _, ShowContainer as _, clicked};
-use craft::ui::display::{PictureSize, Text};
-use craft::ui::layout_components::{Row, Stack};
-use craft::ui::list::ThumbSize;
+use craft::ui::contract::{ActivateOn, CollectionEvent, Props as _, Show as _, ShowCollection as _, ShowContainer as _};
 use craft::ui::notices::Notice;
+#[cfg(not(target_arch = "wasm32"))]
 use craft::ui::runtime::env::Env;
 use craft::ui::sections::{HeaderStrength, Section};
 use craft::ui::shell::{RecentFile, StartAction, StartPlace, StartScreen};
-use craft::ui::style::{DataColor, SurfaceKind};
-use craft::ui::tile_grid::{CaptionPlace, GridZoom, Tile, TileGrid, TilePartEvent};
+use craft::ui::style::DataColor;
+use craft::ui::tile_grid::{Tile, TileGrid, TilePartEvent};
 use myapp_engine::catalog::{self, ToolGroup};
 
-use crate::{MyAppApp, brand, panels::human_size};
+use crate::{MyAppApp, panels::human_size};
 
 pub mod folders_ui;
-
-const RECOMMENDED: [&str; 5] = ["organize", "comment", "form", "edit", "protect"];
 
 /// What a section of the page asked for; the page runs it once the screen has been shown.
 enum Asked {
     Select(&'static str),
-    Open,
     Unpin(&'static str),
     PinTools,
-    CloseCommunityCard,
-    Link(&'static str),
-}
-
-/// Recommended actions use the compact cards, followed by the file picker.
-fn recommended_grid(ui: &mut egui::Ui, groups: &[&'static ToolGroup], asked: &RefCell<Vec<Asked>>) {
-    let out = TileGrid::<usize>::new(tl!("Recommended tools").to_string())
-        .activate(ActivateOn::Click)
-        .natural_height(true)
-        .card()
-        .caption(CaptionPlace::None)
-        .aspect(2.0)
-        .zoom(GridZoom::Fixed(1.05))
-        .show_items(ui, &Tools(groups.len() + 1), &mut |key, _| {
-            if let Some(g) = groups.get(*key) {
-                let description =
-                    g.sections.first().map(|s| s.items.iter().take(3).map(|i| tl!(i.label)).collect::<Vec<_>>().join(" · ")).unwrap_or_default();
-                tool_tile(g, false).accessible_name(tl!(g.label).to_string()).detail(description).summary_action(tl!("Use now").to_string())
-            } else {
-                Tile::new(tl!("Open file").to_string()).icon(IconId::new("folder_open")).summary_action("")
-            }
-        });
-    for event in out.response.events {
-        if let CollectionEvent::Activate(key) = event {
-            if let Some(g) = groups.get(key) {
-                asked.borrow_mut().push(Asked::Select(g.id));
-            } else if key == groups.len() {
-                asked.borrow_mut().push(Asked::Open);
-            }
-        }
-    }
 }
 
 /// Tool tiles keyed by their position in the shown list.
@@ -123,7 +86,7 @@ fn tool_grid(ui: &mut egui::Ui, name: &str, groups: &[&'static ToolGroup], unpin
     }
 }
 
-/// Draw the Home page: the welcome text, community card, tools, recent files and pinned folders.
+/// Draw the Home page: the pinned tools, the pinned folders and the recent files.
 pub fn show(app: &mut MyAppApp, ui: &mut egui::Ui) {
     #[cfg(not(target_arch = "wasm32"))]
     app.refresh_pinned(ui.input(|i| i.time));
@@ -140,9 +103,6 @@ pub fn show(app: &mut MyAppApp, ui: &mut egui::Ui) {
     let pinned_folders = app.pinned_folders(&Env::of(ui));
 
     let pinned_tools: Vec<&'static ToolGroup> = app.pinned_tools.iter().filter_map(|id| catalog::group(id)).collect();
-    let recommended: Vec<&'static ToolGroup> = RECOMMENDED.iter().filter(|id| !app.is_tool_pinned(id)).filter_map(|id| catalog::group(id)).collect();
-    // Embedded mode (#2490) leaves the community card out, as closing it does.
-    let community_card = !app.community_card_closed && !app.embedded;
     let asked = RefCell::new(Vec::new());
 
     // PLAN: assumed fields `recent_view: RecentView` and `recent_sort: RecentSort` on MyAppApp (pdf-hub-w1).
@@ -159,35 +119,6 @@ pub fn show(app: &mut MyAppApp, ui: &mut egui::Ui) {
         .pinned_title(tl!("Folders").to_string())
         .drop_hint(tl!("Files you open in MyApp appear here. Drop a PDF anywhere to open it.").to_string())
         .section(StartPlace::BeforeRecent, |ui, _| {
-            let _ = Text::new(tl!("Welcome to MyApp").to_string()).role(TypeRole::Display).show(ui);
-            let _ = Text::new(tl!("An open-source PDF workbench — local, private, and scriptable.").to_string()).show(ui);
-            if community_card {
-                Stack::new().label(tl!("Join the MyOrg community")).fill_width().surface(SurfaceKind::Raised).pad(Pad::Regular).show(ui, |ui, _| {
-                    Row::new().fill_width().align(RowAlign::SpaceBetween).show(ui, |ui, _| {
-                        Row::new().show(ui, |ui, _| {
-                            brand::mark(ui, PictureSize::Thumb(ThumbSize::Medium));
-                            let _ = Text::new(tl!("Join the MyOrg community").to_string()).role(TypeRole::Heading).show(ui);
-                        });
-                        if clicked(&IconButton::new(IconId::new("close")).id_salt("community-close").label(tl!("Close")).show(ui)) {
-                            asked.borrow_mut().push(Asked::CloseCommunityCard);
-                        }
-                    });
-                    let _ = Text::new(tl!("Get help, share feedback and follow development in the community.").to_string()).show(ui);
-                    Row::new().wrap(true).show(ui, |ui, _| {
-                        for (i, link) in myapp_engine::links::LINKS.iter().enumerate() {
-                            let label = if i == 0 { tl!("Join the community") } else { tl!(link.label) };
-                            let variant = if i == 0 { craft::theme::Variant::PRIMARY } else { craft::theme::Variant::SECONDARY };
-                            if clicked(&Button::new(label.to_string()).variant(variant).icon(IconId::new(link.icon)).show(ui)) {
-                                asked.borrow_mut().push(Asked::Link(link.command));
-                            }
-                        }
-                    });
-                });
-            }
-            Stack::new().label(tl!("Recommended tools")).fill_width().surface(SurfaceKind::Raised).pad(Pad::Regular).show(ui, |ui, _| {
-                let _ = Text::new(tl!("Recommended tools").to_string()).role(TypeRole::Heading).show(ui);
-                recommended_grid(ui, &recommended, &asked);
-            });
             // The heading is the page's, with "Pin a tool…" at its end, as the framework's own sections show theirs.
             let _ = Section::fixed(tl!("Pinned Tools").to_string())
                 .strength(HeaderStrength::Heading)
@@ -212,11 +143,6 @@ pub fn show(app: &mut MyAppApp, ui: &mut egui::Ui) {
                         tool_grid(ui, tl!("Pinned Tools"), &pinned_tools, true, &asked);
                     }
                 });
-        })
-        .section(StartPlace::AfterSections, |ui, _| {
-            let _ = Text::new(tl!("Privacy").to_uppercase()).role(TypeRole::Label).show(ui);
-            let _ = Text::new(tl!("MyApp works offline. No telemetry, no account, and no cloud processing unless you add a provider.").to_string())
-                .show(ui);
         });
     #[cfg(not(target_arch = "wasm32"))]
     {
@@ -249,14 +175,9 @@ pub fn show(app: &mut MyAppApp, ui: &mut egui::Ui) {
     for ask in asked.into_inner() {
         match ask {
             Asked::Select(id) => app.select_tool(ui.ctx(), id),
-            Asked::Open => app.open_dialog(),
             Asked::Unpin(id) => app.unpin_tool(id),
             // PLAN: assumed `MyAppApp::open_pin_tools(&mut self)` (pdf-dialogs-w9).
             Asked::PinTools => app.open_pin_tools(),
-            Asked::CloseCommunityCard => app.community_card_closed = true,
-            Asked::Link(id) => {
-                app.execute(ui.ctx(), id);
-            }
         }
     }
 }
@@ -266,7 +187,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn review_pinned_recommended_tools_appear_once() {
+    fn home_lists_a_pinned_tool_once_and_no_recommended_tools_or_community_card() {
         use egui_kittest::kittest::Queryable;
         let label = catalog::group("edit").map_or("", |g| g.label);
         let mut h = egui_kittest::Harness::builder().with_size(egui::vec2(1500.0, 1200.0)).build_eframe(|cc| {
@@ -282,12 +203,10 @@ mod tests {
             }
         });
         h.run_steps(4);
-        // The tiles of Home's two tool grids; the All tools panel beside Home lists the tool too.
-        let tiles: usize = [tl!("Recommended tools"), tl!("Pinned Tools")]
-            .into_iter()
-            .filter_map(|grid| h.query_by_role_and_label(egui::accesskit::Role::ListBox, grid))
-            .map(|grid| grid.query_all_by_role_and_label(egui::accesskit::Role::ListItem, tl!(label)).count())
-            .sum();
-        assert_eq!(tiles, 1, "one tile for the tool");
+        let pinned = h.query_by_role_and_label(egui::accesskit::Role::ListBox, tl!("Pinned Tools")).expect("the pinned tools grid shows");
+        assert_eq!(pinned.query_all_by_role_and_label(egui::accesskit::Role::ListItem, tl!(label)).count(), 1, "one tile for the tool");
+        assert!(h.query_by_role_and_label(egui::accesskit::Role::ListBox, tl!("Recommended tools")).is_none(), "no recommended tools");
+        assert!(h.query_by_label("Join the MyOrg community").is_none(), "no community card");
+        assert!(h.query_by_label("Welcome to MyApp").is_none(), "no welcome heading");
     }
 }
