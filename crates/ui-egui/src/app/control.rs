@@ -89,6 +89,10 @@ impl MyAppApp {
                 };
                 self.set_theme_preference(preference);
             }
+            ("shortcut", _) => {
+                let (command, keys) = value.split_once('=').ok_or("shortcut must be <command>=<keys>, <command>= or <command>=default")?;
+                self.set_shortcut(ctx, command.trim(), keys)?;
+            }
             ("show_page_edge_shadows", _) => {
                 self.show_page_edge_shadows = value.parse::<bool>().map_err(|_| "show_page_edge_shadows must be true or false")?;
             }

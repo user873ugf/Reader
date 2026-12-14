@@ -39,6 +39,9 @@
 //!   reports the choice and `ui.state.theme` reports the resolved light/dark colours.
 //!   `form-reminder=on|off` persists ordinary form reminders. `ui.state.show_form_field_reminder` reports the setting.
 //!   `show_page_edge_shadows=true|false` controls page decoration app-wide.
+//!   `shortcut=<command>=<keys>` gives a command other keys, as Settings ▸ Keyboard shortcuts does (`Cmd+Alt+D`; `,`
+//!   between several; nothing after `=` for none; `default` for its own again); keys another command holds are refused.
+//!   `ui.state.shortcuts` lists the commands whose keys were changed.
 //!   `rulers=on|off` shows or hides horizontal and vertical canvas rulers; `ui.state.rulers` reports it.
 //!   `comment-tool-pinned=true|false` remembers the annotation quick bar's pin across restarts.
 //!   `folder-collapsed=<folder>=on|off` folds a pinned folder on Home down to its heading or

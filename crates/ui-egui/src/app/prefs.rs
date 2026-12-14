@@ -259,7 +259,8 @@ impl MyAppApp {
         let hotbar = settings::Hotbar { tools: Some(self.hotbar.tools.clone()) };
         // Kept only while the preference is on.
         let session = settings::Session { last_session: self.reopen_last_session.then(|| json_text(&self.session_to_save())).flatten() };
-        MyAppSettings { layout, print, behavior, view, comment, signature, dock, recent, hotbar, session }
+        let shortcuts = settings::Shortcuts { overrides: (*self.shortcut_overrides).clone() };
+        MyAppSettings { layout, print, behavior, view, comment, signature, dock, recent, hotbar, session, shortcuts }
     }
 
     /// Hands the app the settings store it saves the preferences to from now on (the launch opens it).
@@ -270,6 +271,9 @@ impl MyAppApp {
     /// Applies settings the store or an import produced. A value that is absent keeps what the app
     /// has; a value out of range is clamped or refused as the dialogs would.
     pub fn apply_settings(&mut self, s: &MyAppSettings) {
+        // Entries for commands this release lacks and keys that don't parse are kept as they are, so a later release
+        // that has them still finds them; the keymap leaves them out.
+        self.shortcut_overrides = std::sync::Arc::new(s.shortcuts.overrides.clone());
         self.apply_hotbar(&s.hotbar);
         self.apply_dock(&s.dock);
         self.apply_recent(&s.recent);

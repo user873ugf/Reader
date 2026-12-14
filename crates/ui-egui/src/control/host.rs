@@ -163,6 +163,7 @@ impl crate::MyAppApp {
             "theme": format!("{:?}", self.root_env(ctx).resolved(ctx).mode),
             "theme_preference": format!("{:?}", self.theme_preference),
             "show_page_edge_shadows": self.show_page_edge_shadows,
+            "shortcuts": self.shortcut_overrides.iter().map(|(command, keys)| (command.to_string(), json!(keys))).collect::<serde_json::Map<_, _>>(),
             "rulers": self.show_rulers,
             "language": self.language,
             "notice": notice,

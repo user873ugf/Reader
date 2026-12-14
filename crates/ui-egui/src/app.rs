@@ -332,6 +332,7 @@ impl MyAppApp {
             recent_colours: Default::default(),
             colour_picks: Default::default(),
             hotbar: Default::default(),
+            shortcut_overrides: Default::default(),
             // A fresh install follows the desktop's appearance (#1248); saved settings override.
             theme_preference: craft::theme::ModeChoice::System,
             suite: craft::theme_store::SuiteClient::memory(),

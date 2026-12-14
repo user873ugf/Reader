@@ -57,10 +57,21 @@ pub(crate) fn shortcut_text(shortcut: Shortcut, mac: bool) -> String {
     parts.join("+")
 }
 
-/// How a command's chord is written in a menu row (`⌘C` or `Ctrl+C`): the registry's shortcut, and the
-/// clipboard chords for Copy and Paste, which the framework's clipboard commands own.
+/// The chord the person gave command `id` in Settings ▸ Keyboard shortcuts: `None` when they changed nothing,
+/// `Some(None)` when they took its keys away. A menu row shows the first of its keys.
+pub(crate) fn changed_chord(overrides: &craft::keymap::Overrides, id: &str) -> Option<Option<craft::keymap::Chord>> {
+    let keys = overrides.get(id)?;
+    Some(keys.iter().find_map(|text| craft::keymap::Binding::parse(text).ok()).map(|binding| binding.trigger.chord))
+}
+
+/// How a command's chord is written in a menu row (`⌘C` or `Ctrl+C`): the key the person gave it, else the
+/// registry's shortcut, and the clipboard chords for Copy and Paste, which the framework's clipboard commands own.
 pub(crate) fn chord_label(ctx: &egui::Context, id: &str) -> Option<String> {
     let mac = mac_shortcuts(ctx);
+    // The keymap the keys run on carries the person's changes.
+    if let Some(changed) = craft::ui::runtime::commands::keymap(ctx).and_then(|keymap| changed_chord(keymap.overrides(), id)) {
+        return changed.map(|chord| chord.display(craft::keymap::Platform::of_egui(ctx.os())));
+    }
     let shortcut = commands::command(id)
         .and_then(|c| c.shortcut_for(mac))
         .or((id == "edit.copy").then_some(COPY))
