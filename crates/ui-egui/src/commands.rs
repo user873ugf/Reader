@@ -267,6 +267,7 @@ impl MyAppApp {
             | "view.navigation.right" => {
                 self.move_navigation(ctx, active, id);
             }
+            crate::menus::SIDEBAR => crate::side_panels::toggle_left_sidebar(self),
             "home.unpin_tool" => {
                 // PLAN: assumed params `{ "tool": <group id> }` and `MyAppApp::unpin_tool(&mut self, &str)` (pdf-chrome-w9).
                 if let Some(tool) = fired.command.params.get("tool").and_then(|t| t.as_str()) {

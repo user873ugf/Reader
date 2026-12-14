@@ -245,6 +245,7 @@ fn enabled(app: &MyAppApp, ctx: &egui::Context, command: &CommandRef) -> bool {
         PASTE => has_doc,
         SELECT_ALL | DELETE => has_doc || app.combine_showing() && !app.combine_draft.is_empty(),
         id if id.starts_with("view.zoom.") || id.starts_with("view.rotate.") => has_doc,
+        menus::SIDEBAR => has_doc,
         PANEL => menus::panel(command).is_some(),
         id => enabled_id(id),
     }
@@ -266,6 +267,7 @@ fn checked(app: &MyAppApp, command: &CommandRef) -> Option<bool> {
         "view.side_panel" => app.right().is_some(),
         "view.tools_pane" => app.left_open(),
         "view.split" => app.panes.split.is_some(),
+        menus::SIDEBAR => crate::side_panels::left_sidebar_open(app),
         "view.theme.system" => app.theme_preference == ModeChoice::System,
         "view.theme.light" => app.theme_preference == ModeChoice::Light,
         "view.theme.dark" => app.theme_preference == ModeChoice::Dark,

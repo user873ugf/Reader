@@ -235,6 +235,7 @@ impl MyAppApp {
             dock: json_text(&*self.dock),
             rail_side: name_of(&self.rail_side),
             rail_controls_top: Some(crate::side_panels::navigation_place(&self.dock) == crate::side_panels::NavPlace::Top),
+            left_sidebar: Some(true),
         };
         let recent = settings::Recent {
             recent: json_text(&self.recent.iter().take(self.recent_limit).collect::<Vec<_>>()),
@@ -287,6 +288,10 @@ impl MyAppApp {
         }
         // A workspace from before the page navigation was a panel gets it where its controls were.
         crate::side_panels::add_navigation(self, s.rail_controls_top.unwrap_or(false));
+        // And one from before the left sidebar gets it, once: the person may move the panels back afterwards.
+        if s.dock.is_some() && s.left_sidebar != Some(true) {
+            crate::side_panels::add_left_sidebar(self);
+        }
     }
 
     /// The recent files, how Home lists them and how many are kept.

@@ -14,7 +14,7 @@ trailer << /Root 1 0 R >>
 %%EOF";
 
 const WIDTH: f32 = 1400.0;
-const NO_BOOKMARKS: &str = "This document has no bookmarks.";
+const NO_ATTACHMENTS: &str = "This document has no attachments.";
 
 fn harness_sized(size: egui::Vec2, setup: impl FnOnce(&mut MyAppApp) + 'static) -> Harness<'static, MyAppApp> {
     let mut h = Harness::builder().with_size(size).build_eframe(move |cc| {
@@ -35,13 +35,13 @@ fn harness(setup: impl FnOnce(&mut MyAppApp) + 'static) -> Harness<'static, MyAp
     harness_sized(egui::vec2(WIDTH, 900.0), setup)
 }
 
-/// The rail's Bookmarks button.
+/// The rail's Attachments button.
 fn rail(h: &Harness<'static, MyAppApp>) -> egui::Rect {
-    h.get_by_role_and_label(Role::Button, "Bookmarks").rect()
+    h.get_by_role_and_label(Role::Button, "Attachments").rect()
 }
 
 fn side(h: &Harness<'static, MyAppApp>) -> egui::Rect {
-    h.get_by_label(NO_BOOKMARKS).rect()
+    h.get_by_label(NO_ATTACHMENTS).rect()
 }
 
 /// The Tools panel's All tools header button.
@@ -61,23 +61,23 @@ fn divider_x(h: &Harness<'static, MyAppApp>) -> f32 {
 
 #[test]
 fn read_mode_shows_the_side_panel_without_tools() {
-    let mut h = harness(|app| app.set_option(&egui::Context::default(), "panel", "bookmarks").unwrap());
+    let mut h = harness(|app| app.set_option(&egui::Context::default(), "panel", "attachments").unwrap());
     h.set_option("mode", "read").unwrap();
     h.run_steps(4);
     assert!(h.query_by_label("Expand all tools").is_none());
     assert!(side(&h).right() < rail(&h).left() && side(&h).left() > WIDTH / 2.0);
     // The rail closes and opens it there too.
-    h.get_by_role_and_label(Role::Button, "Bookmarks").click();
+    h.get_by_role_and_label(Role::Button, "Attachments").click();
     h.run_steps(4);
-    assert!(h.query_by_label(NO_BOOKMARKS).is_none());
-    h.get_by_role_and_label(Role::Button, "Bookmarks").click();
+    assert!(h.query_by_label(NO_ATTACHMENTS).is_none());
+    h.get_by_role_and_label(Role::Button, "Attachments").click();
     h.run_steps(4);
     assert!(side(&h).right() < rail(&h).left());
 }
 
 #[test]
 fn a_dragged_width_is_remembered_across_restarts() {
-    let mut h = harness(|app| app.set_option(&egui::Context::default(), "panel", "bookmarks").unwrap());
+    let mut h = harness(|app| app.set_option(&egui::Context::default(), "panel", "attachments").unwrap());
     let before = divider_x(&h);
     let edge = egui::pos2(before, side(&h).center().y);
     h.hover_at(edge);
@@ -100,21 +100,21 @@ fn a_dragged_width_is_remembered_across_restarts() {
 
 #[test]
 fn f4_toggles_the_side_panel_and_shift_f4_the_tools_panel() {
-    let mut h = harness(|app| app.set_option(&egui::Context::default(), "panel", "bookmarks").unwrap());
-    h.get_by_label(NO_BOOKMARKS);
+    let mut h = harness(|app| app.set_option(&egui::Context::default(), "panel", "attachments").unwrap());
+    h.get_by_label(NO_ATTACHMENTS);
     h.key_press(egui::Key::F4);
     h.run_steps(3);
-    assert!(h.query_by_label(NO_BOOKMARKS).is_none());
+    assert!(h.query_by_label(NO_ATTACHMENTS).is_none());
     // F4 again reopens the panel that was open, not the default.
     h.key_press(egui::Key::F4);
     h.run_steps(3);
-    h.get_by_label(NO_BOOKMARKS);
+    h.get_by_label(NO_ATTACHMENTS);
     assert!(tools(&h).left() < WIDTH / 2.0);
     // Shift+F4 closes Tools and leaves the side panel alone.
     h.key_press_modifiers(egui::Modifiers::SHIFT, egui::Key::F4);
     h.run_steps(3);
     assert!(h.query_by_label("Expand all tools").is_none());
-    h.get_by_label(NO_BOOKMARKS);
+    h.get_by_label(NO_ATTACHMENTS);
     h.key_press_modifiers(egui::Modifiers::SHIFT, egui::Key::F4);
     h.run_steps(3);
     h.get_by_label("Expand all tools");

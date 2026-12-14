@@ -1355,10 +1355,10 @@ fn the_navigation_rail_and_modes_align_with_neighboring_controls() {
     let menu = midpoint(Role::MenuItem, "File");
     let mode = midpoint(Role::Tab, "All tools");
     assert!((menu.y - mode.y).abs() <= 2.0, "the modes and menus share a line: {menu:?}, {mode:?}");
-    let pages = midpoint(Role::Button, "Page thumbnails");
+    let comments = midpoint(Role::Button, "Comments");
     let zoom = midpoint(Role::Button, "Zoom in");
     // The page navigation is a column of its own at the window edge, right beside the panel icons.
-    assert!(zoom.x > pages.x && zoom.x - pages.x < 80.0, "the view controls stand beside the panel icons: {pages:?}, {zoom:?}");
+    assert!(zoom.x > comments.x && zoom.x - comments.x < 80.0, "the view controls stand beside the panel icons: {comments:?}, {zoom:?}");
 }
 
 #[test]

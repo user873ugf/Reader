@@ -293,6 +293,8 @@ impl MyAppApp {
             rail_side: craft::behavior::DockSide::End,
             navigation_rect: None,
             toolbar_clears_navigation: false,
+            page_area_left: None,
+            page_area_shown: None,
             session: Session::new(),
             status_captions_lang: None,
             views: Vec::new(),

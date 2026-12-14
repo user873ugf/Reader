@@ -67,6 +67,10 @@ pub enum PanelId {
     Compare,
 }
 
+/// The side panels of the left sidebar, in its tab order: the page thumbnails and the outline (bookmarks). The rest
+/// of [`SIDE`] stay in the rail.
+const SIDEBAR: [PanelId; 2] = [PanelId::Pages, PanelId::Bookmarks];
+
 /// The side panels, in the order the rail lists them.
 const SIDE: [PanelId; 11] = [
     PanelId::Comments,
@@ -186,18 +190,25 @@ const TOOLBAR_INSET: f32 = 10.0;
 /// How far below the top of the page area the floating toolbar starts, and how far it keeps from a page navigation bar.
 const TOOLBAR_TOP: f32 = 14.0;
 
-/// The arrangement of a new install: Tools at the start edge, the side-panel rail and the page navigation column at the
-/// window edge, and the toolbar floating at the start of the page area. The side panels form one collapsed group.
+/// The arrangement of a new install: the left sidebar (page thumbnails and outline, folded to its icons) and Tools at
+/// the start edge, the side-panel rail and the page navigation column at the window edge, and the toolbar floating at
+/// the start of the page area. The side panels form one collapsed group.
 pub fn default_workspace(rail_side: DockSide) -> Workspace<PanelId> {
     let single = |panel| Column::new(vec![Group::new(vec![panel], 0)]);
     // The rail is one tool column wide: its column keeps the toolbar's grid, never the theme's column width.
     // The Tools pane opens at production's width (272 points, the old `TOOLS_WIDTH`), not the theme's column width.
     let (tools, toolbar) = (single(PanelId::Tools).with_width(TOOLS_WIDTH), single(PanelId::Toolbar).with_steps(1));
-    let side = Column::new(vec![Group::new(SIDE.to_vec(), 0)]).with_iconic(true);
+    let rail: Vec<PanelId> = SIDE.into_iter().filter(|panel| !SIDEBAR.contains(panel)).collect();
+    let side = Column::new(vec![Group::new(rail, 0)]).with_iconic(true);
+    // The left sidebar (page thumbnails and outline) starts folded to its icons at the window's start edge.
+    let sidebar = Column::new(vec![Group::new(SIDEBAR.to_vec(), 0)]).with_iconic(true);
     // The page navigation column stands at the window edge beyond the rail; it moves like any panel.
     let navigation = single(PanelId::Navigation).with_steps(1);
-    let (start, end) =
-        if rail_edge(rail_side) == DockEdge::Start { (vec![navigation, side, tools], Vec::new()) } else { (vec![tools], vec![navigation, side]) };
+    let (start, end) = if rail_edge(rail_side) == DockEdge::Start {
+        (vec![navigation, side, sidebar, tools], Vec::new())
+    } else {
+        (vec![sidebar, tools], vec![navigation, side])
+    };
     let page = Node::split(Axis::X, SplitSize::Ratio(PAGE_SHARE), Node::tabs(vec![PanelId::Document], 0), Node::dock(DockEdge::End, end));
     let root = Node::split(Axis::X, SplitSize::Ratio(START_SHARE), Node::dock(DockEdge::Start, start), page);
     let rect = egui::Rect::from_min_size(egui::pos2(TOOLS_WIDTH + TOOLBAR_INSET, TOOLBAR_TOP), egui::vec2(48.0, 400.0));
@@ -224,6 +235,31 @@ fn keep_toolbar_in_the_margin(app: &mut MyAppApp) {
     if let Some(x) = target.filter(|x| x.is_finite()) {
         move_toolbar(app, rect.translate(egui::vec2(x - rect.min.x, 0.0)));
     }
+}
+
+/// How far past the page area's left edge the floating toolbar may start and still count as in its margin.
+const TOOLBAR_MARGIN: f32 = 2.0 * TOOLBAR_INSET;
+
+/// How far left of the page area a toolbar in its first place may start: the folded left sidebar's width, with room.
+const TOOLBAR_BEHIND: f32 = 80.0;
+
+/// Keeps the floating toolbar in the page area's margin when that area's left edge moves: the left sidebar opening or
+/// folding, a column dragged wider. A toolbar in its first place that the folded sidebar pushed behind the Tools pane
+/// moves out to the margin too. A toolbar the user dragged elsewhere stays where it is.
+fn toolbar_follows_the_page_area(app: &mut MyAppApp) {
+    let Some(now) = app.page_area_shown.take() else { return };
+    let before = app.page_area_left.replace(now);
+    let Some(rect) = toolbar_rect(&app.dock) else { return };
+    let in_margin = |left: f32| (-1.0..=TOOLBAR_MARGIN).contains(&(rect.left() - left));
+    if in_margin(now) {
+        return;
+    }
+    let to = match before {
+        Some(before) if in_margin(before) => rect.left() + now - before,
+        None if rect.left() < now && rect.left() > now - TOOLBAR_BEHIND => now + TOOLBAR_INSET,
+        _ => return,
+    };
+    move_toolbar(app, rect.translate(egui::vec2(to - rect.left(), 0.0)));
 }
 
 /// The floating toolbar's window rect, `None` when the toolbar is docked or closed.
@@ -340,6 +376,16 @@ fn edge_name(edge: Option<DockEdge>) -> &'static str {
 /// the column shows none.
 fn open_side(workspace: &Workspace<PanelId>) -> Option<PanelId> {
     SIDE.into_iter().find(|panel| workspace.layout().panel_state(panel) == PanelState::Front)
+}
+
+/// Whether a left sidebar panel (Pages, Bookmarks) is open.
+pub(crate) fn left_sidebar_open(app: &MyAppApp) -> bool {
+    SIDEBAR.iter().any(|panel| app.dock.layout().panel_state(panel) == PanelState::Front)
+}
+
+/// Every side panel in front of an expanded column.
+fn open_sides(workspace: &Workspace<PanelId>) -> Vec<PanelId> {
+    SIDE.into_iter().filter(|panel| workspace.layout().panel_state(panel) == PanelState::Front).collect()
 }
 
 /// The label of a side panel, which its icon in the collapsed column and its tab share: production's rail button name.
@@ -560,6 +606,7 @@ impl DockPanels<PanelId> for Panels<'_> {
                 Some(rect.height())
             }
             GroupAt::Show(rect) if panels.contains(&PanelId::Document) => {
+                self.app.page_area_shown = Some(rect.left());
                 document_view(self.app, ui, rect);
                 Some(rect.height())
             }
@@ -648,6 +695,13 @@ fn document_view(app: &mut MyAppApp, ui: &mut Ui, rect: egui::Rect) {
 /// the page keeps the room of one more column.
 const NARROW_WINDOW: f32 = 720.0;
 
+/// Whether the left sidebar's panels share a column with no other side panel and that column is folded to its icons.
+fn sidebar_folded_alone(workspace: &Workspace<PanelId>) -> bool {
+    let layout = workspace.layout();
+    let Some(column) = layout.place(&PanelId::Pages).and_then(|place| layout.column(&place)) else { return false };
+    column.panels().all(|panel| SIDEBAR.contains(panel)) && SIDEBAR.iter().all(|panel| layout.panel_state(panel) != PanelState::Front)
+}
+
 /// The side panel whose rail column the page navigation folds into in a narrow window: the first panel the rail lists
 /// at its edge, when the page navigation is a column at that same edge. `None` keeps the page navigation a panel.
 fn folded_navigation(app: &MyAppApp, width: f32) -> Option<PanelId> {
@@ -702,6 +756,8 @@ pub fn dock(app: &mut MyAppApp, ui: &mut Ui) {
         PanelId::Search | PanelId::Compare => open == Some(*panel),
         _ => true,
     };
+    // In a narrow window the folded left sidebar gives its icons' width to the pages; View ▸ Left sidebar opens it.
+    let sidebar_away = ui.available_width() < NARROW_WINDOW && sidebar_folded_alone(&workspace);
     let inset = app.notice_inset;
     // The specs leave the app while its panels borrow it, and come back with their revision.
     // Home and Combine have no side panel and no toolbar, and Read mode hides the tools and the quick toolbar, not the
@@ -713,6 +769,7 @@ pub fn dock(app: &mut MyAppApp, ui: &mut Ui) {
         _ if bare => false,
         PanelId::Navigation => active && !expanded && folded.is_none(),
         PanelId::Tools => !read && !expanded,
+        _ if sidebar_away && SIDEBAR.contains(panel) => false,
         _ => active && !expanded && listed(panel),
     };
     // The panels shown, as the set the dock keeps; its revision moves only when the set changes.
@@ -748,13 +805,20 @@ pub fn dock(app: &mut MyAppApp, ui: &mut Ui) {
     let before = right_of(&app.dock);
     let actions: Vec<_> = output.actions.into_iter().chain(output.requested).filter_map(keep_rail_icons).collect();
     if !actions.is_empty() {
+        let open_before = open_sides(&app.dock);
         let dock = Arc::make_mut(&mut app.dock);
         for action in actions {
             // The area drops what the workspace refuses; one refused here is stale, not the user's mistake.
             drop(dock.apply(action, false, permissions));
         }
+        // A panel opened from its icon or tab folds the other side column, as one opened by command does.
+        if let Some(opened) = open_sides(dock).into_iter().find(|panel| !open_before.contains(panel)) {
+            // A refused fold (a locked layout) leaves both columns open.
+            fold_other_side_columns(dock, opened).ok();
+        }
     }
     toolbar_clear_of_navigation(app);
+    toolbar_follows_the_page_area(app);
     let after = right_of(&app.dock);
     if after != before {
         app.right_panel_chosen(before, after);
@@ -825,12 +889,30 @@ fn set_shown(workspace: &mut Workspace<PanelId>, panel: PanelId, visible: bool) 
     }
     if visible {
         workspace.set_visible(panel, true, fallback, false, permissions)?;
-        return workspace.apply(Action::set_iconic(panel, false), false, permissions).map(drop);
+        workspace.apply(Action::set_iconic(panel, false), false, permissions)?;
+        return fold_other_side_columns(workspace, panel);
     }
     if workspace.layout().panel_state(&panel) != PanelState::Front {
         return Ok(());
     }
     workspace.apply(Action::set_iconic(panel, true), false, permissions).map(drop)
+}
+
+/// Folds every other column whose side panel is open to its icons, so one side panel shows at a time: the left
+/// sidebar (Pages, Bookmarks) and the side panels' column take turns, and Read mode, the document's opening panel
+/// and the rail keep one panel to open and close.
+fn fold_other_side_columns(workspace: &mut Workspace<PanelId>, panel: PanelId) -> Result<(), DockError> {
+    let layout = workspace.layout();
+    let own = layout.place(&panel).and_then(|place| layout.column(&place).map(|column| column.panels().copied().collect::<Vec<_>>()));
+    let others: Vec<PanelId> = SIDE
+        .into_iter()
+        .filter(|other| *other != panel && layout.panel_state(other) == PanelState::Front)
+        .filter(|other| !own.as_ref().is_some_and(|own| own.contains(other)))
+        .collect();
+    for other in others {
+        workspace.apply(Action::set_iconic(other, true), false, permissions)?;
+    }
+    Ok(())
 }
 
 /// The side panel `workspace` has open, `None` when every side panel is closed.
@@ -967,12 +1049,7 @@ pub(crate) fn place_navigation(app: &mut MyAppApp, place: NavPlace) -> Result<()
                     .apply(Action::open_at(PanelId::Navigation, PanelId::Document, DockPlacement::Edge(DockSide::Top)), false, permissions)
                     .map_err(|_| refused())?;
             }
-            let outer = dock_columns(workspace, edge).first().and_then(|column| column.panels().next()).copied();
-            let to = match outer {
-                Some(outer) => Target::at(outer, DockPlacement::column(false)),
-                None => Target::new_dock(edge),
-            };
-            Action::move_panel(PanelId::Navigation, to)
+            Action::move_panel(PanelId::Navigation, edge_column(workspace, edge))
         }
         NavPlace::Floating | NavPlace::Closed => return Err("the page navigation panel goes left, right, top or bottom".into()),
     };
@@ -1004,11 +1081,45 @@ pub(crate) fn add_navigation(app: &mut MyAppApp, controls_top: bool) {
     drop(place_navigation(app, place));
 }
 
+/// Moves the page thumbnails and the outline out of the rail into the left sidebar, a column of their own at the start
+/// edge, folded to its icons: for a layout saved before the sidebar. Panels already elsewhere stay.
+pub(crate) fn add_left_sidebar(app: &mut MyAppApp) {
+    let rail = rail_edge(app.rail_side);
+    let workspace = Arc::make_mut(&mut app.dock);
+    if !SIDEBAR.iter().all(|panel| workspace.layout().contains(panel) && edge_of(workspace, *panel) == Some(rail)) {
+        return;
+    }
+    let to = edge_column(workspace, DockEdge::Start);
+    let moved = workspace.apply(Action::move_panel(PanelId::Pages, to), false, permissions).is_ok()
+        && workspace.apply(Action::move_panel(PanelId::Bookmarks, Target::at(PanelId::Pages, DockPlacement::tab(None))), false, permissions).is_ok();
+    if moved {
+        drop(workspace.apply(Action::set_iconic(PanelId::Pages, true), false, permissions));
+    }
+}
+
+/// A new column at the window side of the `edge` dock, or a new dock there.
+fn edge_column(workspace: &Workspace<PanelId>, edge: DockEdge) -> Target<PanelId> {
+    match dock_columns(workspace, edge).first().and_then(|column| column.panels().next()).copied() {
+        Some(outer) => Target::at(outer, DockPlacement::column(false)),
+        None => Target::new_dock(edge),
+    }
+}
+
+/// Folds the left sidebar to its icons when one of its panels shows, else opens it on the page thumbnails.
+pub(crate) fn toggle_left_sidebar(app: &mut MyAppApp) {
+    // One side panel shows at a time, so the open sidebar panel is the one the app reports and closes.
+    let panel = if left_sidebar_open(app) { None } else { Some(RightPanel::Pages) };
+    app.choose_right_panel(panel);
+}
+
 /// Puts the rail, and the side panels that share its edge, on `side`.
 pub(crate) fn set_rail_side(app: &mut MyAppApp, side: DockSide) -> Result<(), String> {
     let edge = rail_edge(side);
+    let from = rail_edge(app.rail_side);
     for panel in [PanelId::Toolbar].into_iter().chain(SIDE) {
-        if app.dock.layout().contains(&panel) {
+        // The left sidebar's panels stay where they are when the rail moves.
+        let in_sidebar = SIDEBAR.contains(&panel) && edge_of(&app.dock, panel) != Some(from);
+        if app.dock.layout().contains(&panel) && !in_sidebar {
             move_to_edge(app, panel, edge)?;
         }
     }

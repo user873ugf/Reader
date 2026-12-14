@@ -8403,9 +8403,10 @@ fn delete_with_the_pointer_on_the_pages_panel_deletes_a_page() {
     let pages = h.state().session.get(id).unwrap().info.pages.len();
     assert!(h.state().views[0].session.image_selection.is_some(), "the picture is selected");
     assert!(h.state().views[0].page_screen_rect(0).is_some(), "on a page on screen");
+    // The Pages panel opens in the left sidebar, beside the pages: the pointer rests on its first thumbnail.
     let viewport = h.state().views[0].viewport_rect();
-    assert!(viewport.right() < 1300.0, "the panel lies right of the pages: {viewport:?}");
-    h.hover_at(egui::pos2(viewport.right() + 60.0, viewport.center().y));
+    let thumbnail = h.get_all_by_label("Page 1").map(|n| n.rect()).find(|r| r.right() < viewport.left()).expect("a thumbnail beside the pages");
+    h.hover_at(thumbnail.center());
     h.run_steps(2);
     h.key_press(egui::Key::Delete);
     h.run_steps(4);

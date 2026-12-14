@@ -50,7 +50,12 @@ pub(crate) const EXTRA: &[(&str, &str, Option<Shortcut>)] = &[
     (SELECT_ALL, "Select all", Some(crate::commands::SELECT_ALL)),
     (NO_RECENT, "No recent files", None),
     (FIT_HEIGHT, "Fit to height", None),
+    // The left sidebar (page thumbnails and the outline), folded to its icons or open.
+    (SIDEBAR, "Left sidebar", None),
 ];
+
+/// View ▸ Left sidebar: opens the page thumbnails and outline sidebar, or folds it to its icons.
+pub(crate) const SIDEBAR: &str = "view.sidebar";
 
 /// View ▸ Side panels: the panel, its id in [`PANEL`] commands and its English label.
 pub(crate) const PANELS: &[(RightPanel, &str, &str)] = &[
@@ -161,7 +166,7 @@ const DISPLAY: &[&str] = &[
 ];
 const THEMES: &[&str] = &["view.theme.system", "view.theme.light", "view.theme.dark"];
 const SHOW_HIDE: &[&str] = &["view.rulers"];
-const PANES: &[&str] = &["view.side_panel", "view.tools_pane", "view.split"];
+const PANES: &[&str] = &["view.side_panel", SIDEBAR, "view.tools_pane", "view.split"];
 const PANE_COMMANDS: &[&str] = &["comment.list", "form.fields", "ui.dock.reset"];
 const MODES: &[&str] = &["view.full_screen", "view.full_screen_with_menu_bar", "view.read_mode", crate::viewer_prefs::TOGGLE];
 const PAGES: &[&str] = &[
