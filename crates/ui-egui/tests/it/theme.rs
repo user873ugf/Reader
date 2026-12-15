@@ -326,3 +326,42 @@ fn a_theme_made_in_settings_is_worn_saved_and_deleted() {
     assert_eq!(state["dark_theme"].as_str(), Some("meia-noite"), "MyApp's default dark theme comes back");
     assert_eq!(state["theme_id"], stock);
 }
+
+/// The colour picker a Settings colour opens takes drags: the saturation and brightness square and the hue strip move
+/// with the pointer. It was drawn inside the settings, which are held still while it is open, so it ignored them.
+#[test]
+fn the_colour_picker_over_settings_follows_a_drag() {
+    use egui::accesskit::Role;
+    let (mut h, _c) = harness_with(None, None, true);
+    h.set_option("dialog", "preferences").unwrap();
+    h.run_steps(3);
+    crate::support::settings_tab(&mut h, "Appearance");
+    h.get_by_role_and_label(Role::ColorWell, "Accent").scroll_to_me();
+    h.run_steps(3);
+    h.get_by_role_and_label(Role::ColorWell, "Accent").click();
+    h.run_steps(5);
+    let value =
+        |h: &Harness<'static, MyAppApp>, label: &str| h.get_by_role_and_label(Role::Slider, label).accesskit_node().value().map(|v| v.to_string());
+    let drag = |h: &mut Harness<'static, MyAppApp>, from: egui::Pos2, to: egui::Pos2| {
+        for event in [
+            egui::Event::PointerMoved(from),
+            egui::Event::PointerButton { pos: from, button: egui::PointerButton::Primary, pressed: true, modifiers: egui::Modifiers::NONE },
+            egui::Event::PointerMoved(from.lerp(to, 0.5)),
+            egui::Event::PointerMoved(to),
+            egui::Event::PointerButton { pos: to, button: egui::PointerButton::Primary, pressed: false, modifiers: egui::Modifiers::NONE },
+        ] {
+            h.event(event);
+            h.run_steps(1);
+        }
+    };
+    let square = h.get_by_role_and_label(Role::Slider, "Saturation and brightness X").rect();
+    let before = (value(&h, "Saturation and brightness X"), value(&h, "Saturation and brightness Y"));
+    drag(&mut h, square.lerp_inside(egui::vec2(0.2, 0.8)), square.lerp_inside(egui::vec2(0.6, 0.3)));
+    let after = (value(&h, "Saturation and brightness X"), value(&h, "Saturation and brightness Y"));
+    assert_ne!(after, before, "the square follows the drag");
+    let strip = h.get_by_role_and_label(Role::Slider, "Hue").rect();
+    let hue = |h: &Harness<'static, MyAppApp>| h.get_by_role_and_label(Role::Slider, "Hue").accesskit_node().numeric_value();
+    let before = hue(&h);
+    drag(&mut h, strip.lerp_inside(egui::vec2(0.5, 0.1)), strip.lerp_inside(egui::vec2(0.5, 0.6)));
+    assert_ne!(hue(&h), before, "the hue strip follows the drag");
+}

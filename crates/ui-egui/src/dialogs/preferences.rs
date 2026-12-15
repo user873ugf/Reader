@@ -583,25 +583,28 @@ fn settings_window(ui: &mut Ui, state: &mut PreferencesState, tab: &mut Settings
             }
         })
         .opened(Bind::bound(&mut open))
-        .enabled(!nested)
         .buttons(vec![ok])
         .show(ui, |ui, _| {
             let mut guard = body.borrow_mut();
             let (state, tab, prefs) = &mut *guard;
-            let before = **tab;
-            Segmented::new(tl!("Settings sections"), Bind::bound(&mut **tab), &entries).show(ui);
-            if **tab != before {
-                // A tab picked while searching shows its own pages.
-                state.search.clear();
-                state.selected.clear();
-                state.scrolled_to.clear();
-            }
-            prefs.tab = **tab;
-            prefs.searching = !state.search.trim().is_empty();
-            let shown = PreferencesPage::new(Bind::bound(&mut **state)).layout(PreferencesLayout::Cards).show(ui, &mut **prefs);
-            if shown.pick_color.is_some() {
-                pick_color = shown.pick_color;
-            }
+            // The settings hold still while a colour picker is open over them; the picker itself is drawn after them,
+            // outside that, so it takes the pointer (it was drawn inside the disabled settings and ignored every drag).
+            ui.add_enabled_ui(!nested, |ui| {
+                let before = **tab;
+                Segmented::new(tl!("Settings sections"), Bind::bound(&mut **tab), &entries).show(ui);
+                if **tab != before {
+                    // A tab picked while searching shows its own pages.
+                    state.search.clear();
+                    state.selected.clear();
+                    state.scrolled_to.clear();
+                }
+                prefs.tab = **tab;
+                prefs.searching = !state.search.trim().is_empty();
+                let shown = PreferencesPage::new(Bind::bound(&mut **state)).layout(PreferencesLayout::Cards).show(ui, &mut **prefs);
+                if shown.pick_color.is_some() {
+                    pick_color = shown.pick_color;
+                }
+            });
             prefs.nested(ui);
             // A refused change is tried again once the draft changes, so one refusal does not stop the settings after
             // it from applying; a change that applies clears the notice.
