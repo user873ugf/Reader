@@ -1836,6 +1836,18 @@ evidence = ["crates/ui-egui/tests/it/ui.rs::the_left_sidebar_shows_page_thumbnai
 notes = "Page thumbnails (with page numbers) and the outline (bookmarks) are tabs of a sidebar at the window's start edge, folded to its icons until an icon, View › Left sidebar or ui.panel {panel: pages|bookmarks, open} opens it. One side panel shows at a time, so opening a panel on the right folds the sidebar; the floating quick toolbar follows the page area's edge; a narrow window hides the folded sidebar. A layout from before moves Pages and Bookmarks out of the rail into the sidebar once."
 
 [[feature]]
+id = "view.custom-themes"
+title = "Interface themes made from your own colours"
+area = "B"
+tier = "P2"
+milestone = "M4"
+status = "shipped"
+commands = []
+tools = []
+evidence = ["crates/ui-egui/tests/it/theme.rs::a_theme_made_in_settings_is_worn_saved_and_deleted", "crates/ui-egui/src/themes.rs::a_custom_theme_is_worn_and_unreadable_colours_are_refused"]
+notes = "Settings › Appearance › Make a theme: for light or dark mode, a background, a text and an accent colour, and a name; Save and use this theme wears it at once and lists it with MyApp's themes in the Light theme or Dark theme row. The other colours are worked out from those three, and colours whose text would read below 4.5:1 are refused with the reason. Your themes lists them with Delete. Up to 30. Automation: ui.set custom_theme (JSON), delete_custom_theme, light_theme / dark_theme with custom:<name>; ui.state custom_themes. Not yet: editing a saved theme (delete it and make it again)."
+
+[[feature]]
 id = "view.reflow-text"
 title = "Reflow text into one adjustable column for reading"
 area = "B"

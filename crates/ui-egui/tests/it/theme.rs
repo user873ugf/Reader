@@ -10,6 +10,7 @@ use myapp_ui_egui::settings::import_json;
 use serde_json::json;
 
 use crate::control::{ControlClient, answer, call, new_app, ok, send};
+use crate::support::AppHarness as _;
 
 /// An app whose first frame has not run, restored from `settings` when given, on a desktop that
 /// says `system`; the control channel is attached.
@@ -284,4 +285,44 @@ fn chosen_themes_restore_and_unknown_ones_keep_the_default() {
     assert!(call(&mut odd, &oc, "ui.set", json!({"key": "dark_theme", "value": "gelo"})).is_err(), "a light theme is not a dark one");
     let snapshot = odd.state().settings_snapshot();
     assert_eq!(snapshot.layout.dark_theme.as_deref(), Some("grafite"));
+}
+
+/// Settings ▸ Appearance makes a theme of the person's own: a dark one saved under a name is worn in dark mode at once,
+/// listed with MyApp's dark themes, kept after a restart, and deleting it brings back MyApp's default.
+#[test]
+fn a_theme_made_in_settings_is_worn_saved_and_deleted() {
+    use egui::accesskit::Role;
+    let (mut h, c) = harness_with(Some(r#"{"theme":"dark"}"#), None, true);
+    let stock = ok(&mut h, &c, "ui.state", json!({}))["theme_id"].clone();
+    h.set_option("dialog", "preferences").unwrap();
+    h.run_steps(3);
+    crate::support::settings_tab(&mut h, "Appearance");
+    h.get_by_role_and_label(Role::RadioGroup, "Theme kind").scroll_to_me();
+    h.run_steps(3);
+    h.get_by_role_and_label(Role::RadioGroup, "Theme kind").get_by_label("For dark mode").click();
+    h.run_steps(3);
+    h.get_by_role_and_label(Role::TextInput, "Theme name").click();
+    h.run_steps(2);
+    h.get_by_role_and_label(Role::TextInput, "Theme name").type_text("Late night");
+    h.run_steps(3);
+    h.get_by_label("Save and use this theme").click();
+    h.run_steps(4);
+    let state = ok(&mut h, &c, "ui.state", json!({}));
+    assert_eq!(state["dark_theme"].as_str(), Some("custom:Late night"), "the new theme is chosen for dark mode");
+    assert_ne!(state["theme_id"], stock, "the window wears it");
+    assert!(h.query_by_label("Delete the theme Late night").is_some(), "Your themes lists it");
+
+    let saved = h.state().settings_snapshot();
+    let mut restored = new_app();
+    restored.apply_settings(&saved);
+    assert_eq!(restored.dark_theme, "custom:Late night", "it comes back after a restart");
+    assert_eq!(restored.custom_themes.len(), 1);
+
+    h.get_by_label("Delete the theme Late night").scroll_to_me();
+    h.run_steps(3);
+    h.get_by_label("Delete the theme Late night").click();
+    h.run_steps(4);
+    let state = ok(&mut h, &c, "ui.state", json!({}));
+    assert_eq!(state["dark_theme"].as_str(), Some("meia-noite"), "MyApp's default dark theme comes back");
+    assert_eq!(state["theme_id"], stock);
 }

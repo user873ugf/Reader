@@ -1808,7 +1808,7 @@ fn required_fields_get_a_red_border_when_highlighting() {
     let img = h.render().expect("renders");
     let px = *img.get_pixel((at.x * ppp) as u32, (at.y * ppp) as u32);
     // The theme a fresh install wears.
-    let theme = myapp_ui_egui::themes::theme(myapp_ui_egui::themes::DEFAULT_LIGHT, myapp_ui_egui::themes::DEFAULT_DARK).unwrap();
+    let theme = myapp_ui_egui::themes::theme(myapp_ui_egui::themes::DEFAULT_LIGHT, myapp_ui_egui::themes::DEFAULT_DARK, &[]).unwrap();
     let appearance = craft::theme::Appearance {
         mode: craft::theme::Mode::Light,
         contrast: craft::theme::Contrast::Standard,

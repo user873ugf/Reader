@@ -260,6 +260,10 @@ struct PrefsDraft {
     light_theme: String,
     dark_theme: String,
     show_page_edge_shadows: bool,
+    /// The person's own interface themes.
+    custom_themes: Vec<crate::themes::CustomTheme>,
+    /// The theme being made; not a setting.
+    new_theme: crate::themes::CustomTheme,
     reading_colors: myapp_render::ReadingColors,
     // The picker stays editable even when the custom palette currently equals a preset.
     custom_reading_colors: bool,
@@ -308,6 +312,8 @@ impl PrefsDraft {
             light_theme: app.light_theme.clone(),
             dark_theme: app.dark_theme.clone(),
             show_page_edge_shadows: app.show_page_edge_shadows,
+            custom_themes: app.custom_themes.clone(),
+            new_theme: crate::themes::CustomTheme::starter(false),
             reading_colors: app.reading_colors,
             custom_reading_colors: crate::reading::id_of(&app.reading_profiles, app.reading_colors).is_none(),
             reading_profiles: app.reading_profiles.clone(),
@@ -359,6 +365,8 @@ impl PrefsDraft {
             light_theme: crate::themes::DEFAULT_LIGHT.to_string(),
             dark_theme: crate::themes::DEFAULT_DARK.to_string(),
             show_page_edge_shadows: true,
+            custom_themes: Vec::new(),
+            new_theme: crate::themes::CustomTheme::starter(false),
             reading_colors: Default::default(),
             custom_reading_colors: false,
             reading_profiles: Vec::new(),
@@ -514,7 +522,7 @@ impl SettingsTab {
     /// The tab that shows page `page` (the id its `PageSpec` has); General for a page no tab names.
     pub(crate) fn holding(page: &str) -> Self {
         match page {
-            "appearance" => Self::Appearance,
+            "appearance" | THEME_MAKER_PAGE | CUSTOM_THEMES_PAGE => Self::Appearance,
             READING_PAGE | PROFILES_PAGE | REFLOW_PAGE => Self::Reading,
             "documents" => Self::Documents,
             "comment" | "fill" | "javascript" => Self::Advanced,
@@ -529,6 +537,9 @@ impl SettingsTab {
 
 /// The id of the About tab's page.
 const ABOUT_PAGE: &str = "about";
+/// The Appearance tab's pages for the person's own themes: making one, and the saved ones.
+const THEME_MAKER_PAGE: &str = "theme_maker";
+const CUSTOM_THEMES_PAGE: &str = "custom_themes";
 /// The Reading tab's pages: the reading colours, the saved profiles and the reflow view's text.
 const READING_PAGE: &str = "reading";
 const PROFILES_PAGE: &str = "reading_profiles";
@@ -592,11 +603,22 @@ fn settings_window(ui: &mut Ui, state: &mut PreferencesState, tab: &mut Settings
                 pick_color = shown.pick_color;
             }
             prefs.nested(ui);
-            if state.error.is_none()
-                && prefs.differs()
-                && let Err(message) = prefs.apply()
-            {
-                state.error = Some(message);
+            // A refused change is tried again once the draft changes, so one refusal does not stop the settings after
+            // it from applying; a change that applies clears the notice.
+            let refused_id = egui::Id::unique("myapp.preferences.refused");
+            let refused = ui.data(|data| data.get_temp::<PrefsDraft>(refused_id));
+            if prefs.differs() && refused.as_ref() != Some(&*prefs.draft) {
+                match prefs.apply() {
+                    Ok(()) => {
+                        state.error = None;
+                        ui.data_mut(|data| data.remove::<PrefsDraft>(refused_id));
+                    }
+                    Err(message) => {
+                        state.error = Some(message);
+                        let draft = prefs.draft.clone();
+                        ui.data_mut(|data| data.insert_temp(refused_id, draft));
+                    }
+                }
             }
         });
     let DialogOutput { closed, .. } = shown.output;
@@ -615,6 +637,9 @@ struct Texts {
     date_custom_id: &'static str,
     /// The reading profiles' ids and labels, built-in ones first.
     profile_ids: Vec<(String, String)>,
+    /// The light and the dark themes' ids and names, MyApp's first, then the person's own.
+    light_themes: Vec<(String, String)>,
+    dark_themes: Vec<(String, String)>,
     /// The reflow view's line spacings and column widths: id and label.
     spacing_ids: Vec<(String, String)>,
     width_ids: Vec<(String, String)>,
@@ -654,6 +679,8 @@ impl Texts {
             ),
             date_custom_id: "custom",
             profile_ids: crate::reading::all(&draft.reading_profiles).into_iter().map(|(id, label, _)| (id, label)).collect(),
+            light_themes: crate::themes::entries(false, &draft.custom_themes),
+            dark_themes: crate::themes::entries(true, &draft.custom_themes),
             spacing_ids: crate::reflow::SPACINGS.iter().map(|(v, label)| (v.to_string(), (*label).to_string())).collect(),
             width_ids: crate::reflow::widths().iter().map(|(v, label)| (v.to_string(), (*label).to_string())).collect(),
         }
@@ -748,9 +775,9 @@ fn theme_mode_table<'a>() -> Table<'a, ModeChoice> {
     ]
 }
 
-/// The light themes (`dark` false) or the dark ones, for a choice row.
-fn theme_entries(dark: bool) -> Vec<Entry<&'static str>> {
-    crate::themes::ids(dark).filter_map(|id| Some(Entry::new(id, crate::themes::name(id)?))).collect()
+/// The themes of one kind, for a choice row.
+fn theme_entries(themes: &[(String, String)]) -> Vec<Entry<&str>> {
+    themes.iter().map(|(id, name)| Entry::new(id.as_str(), name.clone())).collect()
 }
 
 fn mode_table<'a>() -> Table<'a, Mode> {
@@ -815,7 +842,9 @@ fn date_language_picker_name(ctx: &egui::Context, l: &myapp_engine::dates::DateL
 
 impl PreferencesModel for Prefs<'_> {
     fn pages(&self) -> Vec<PageSpec<'_>> {
-        let mut pages = vec![self.general_page(), self.appearance_page(), self.reading_page()];
+        let mut pages = vec![self.general_page(), self.appearance_page(), self.theme_maker_page()];
+        pages.push(PageSpec::custom(CUSTOM_THEMES_PAGE, tl!("Your themes")).keywords("custom themes colours colors delete"));
+        pages.push(self.reading_page());
         pages.push(PageSpec::custom(PROFILES_PAGE, tl!("Saved reading profiles")).keywords("reading profiles colours colors save delete"));
         pages.push(self.reflow_page());
         pages.extend([self.documents_page(), self.comment_page(), self.fill_sign_page(), self.javascript_page()]);
@@ -852,8 +881,18 @@ impl PreferencesModel for Prefs<'_> {
             ("general.recent", PrefValue::Int(v)) => d.recent_limit = usize::try_from(v).unwrap_or(0).min(crate::RECENT_FILES_MAX),
             ("general.title_bar", PrefValue::Bool(v)) => d.system_title_bar = v,
             ("appearance.mode", PrefValue::Choice(id)) => d.theme_mode = lookup(&theme_mode_table(), &id).unwrap_or(d.theme_mode),
-            ("appearance.light_theme", PrefValue::Choice(id)) => d.light_theme = crate::themes::known(&id, false).to_string(),
-            ("appearance.dark_theme", PrefValue::Choice(id)) => d.dark_theme = crate::themes::known(&id, true).to_string(),
+            ("appearance.light_theme", PrefValue::Choice(id)) => d.light_theme = crate::themes::known(&id, false, &d.custom_themes),
+            ("appearance.dark_theme", PrefValue::Choice(id)) => d.dark_theme = crate::themes::known(&id, true, &d.custom_themes),
+            ("theme.kind", PrefValue::Choice(id)) => {
+                let dark = id == "dark";
+                if dark != d.new_theme.dark {
+                    let name = std::mem::take(&mut d.new_theme.name);
+                    d.new_theme = crate::themes::CustomTheme { name, ..crate::themes::CustomTheme::starter(dark) };
+                }
+            }
+            ("theme.background", PrefValue::Color(c)) => d.new_theme.background = [c.0[0], c.0[1], c.0[2]],
+            ("theme.text", PrefValue::Color(c)) => d.new_theme.text = [c.0[0], c.0[1], c.0[2]],
+            ("theme.accent", PrefValue::Color(c)) => d.new_theme.accent = [c.0[0], c.0[1], c.0[2]],
             ("appearance.edge_shadows", PrefValue::Bool(v)) => d.show_page_edge_shadows = v,
             ("view.form_reminder", PrefValue::Bool(v)) => d.show_form_field_reminder = v,
             ("appearance.highlight_fields", PrefValue::Bool(v)) => d.highlight_fields = v,
@@ -925,6 +964,9 @@ impl PreferencesModel for Prefs<'_> {
     }
 
     fn custom_row(&mut self, ui: &mut Ui, key: &str) -> bool {
+        if key == "theme.save" {
+            return self.theme_save_row(ui);
+        }
         if key != "fill.date_pattern" {
             return false;
         }
@@ -954,6 +996,9 @@ impl PreferencesModel for Prefs<'_> {
         }
         if page == PROFILES_PAGE {
             return self.profiles_page(ui);
+        }
+        if page == CUSTOM_THEMES_PAGE {
+            return self.custom_themes_page(ui);
         }
         if page == crate::dialogs::shortcuts::PAGE {
             let id = egui::Id::unique("myapp.settings.shortcuts.filter");
@@ -1010,6 +1055,7 @@ impl PreferencesModel for Prefs<'_> {
                 d.custom_reading_colors = fresh.custom_reading_colors;
             }
             REFLOW_PAGE => d.reflow = fresh.reflow,
+            THEME_MAKER_PAGE => d.new_theme = fresh.new_theme,
             "documents" => {
                 d.default_mode = fresh.default_mode;
                 d.view_defaults = fresh.view_defaults;
@@ -1059,6 +1105,7 @@ impl PreferencesDraft for Prefs<'_> {
         // Opening the custom colour controls is a UI choice, even if no colour has changed.
         saved.custom_reading_colors = self.draft.custom_reading_colors;
         saved.new_profile_name.clone_from(&self.draft.new_profile_name);
+        saved.new_theme.clone_from(&self.draft.new_theme);
         #[cfg(not(target_arch = "wasm32"))]
         if self.agents.as_deref().is_some_and(|agents| agents.edited() != agents.saved) {
             return true;
@@ -1096,11 +1143,6 @@ impl PreferencesDraft for Prefs<'_> {
         self.app.language = d.language;
         i18n::set_current(Lang::from_pref(&self.app.language));
         self.app.ui_scale = d.ui_scale;
-        crate::side_panels::set_tools_on_right(self.app, d.tools_right)?;
-        crate::side_panels::set_rail_side(self.app, if d.rail_right { DockSide::End } else { DockSide::Start })?;
-        if d.navigation != crate::side_panels::navigation_place(&self.app.dock) {
-            crate::side_panels::place_navigation(self.app, d.navigation)?;
-        }
         self.app.animation_effects = d.animation;
         self.app.reopen_last_session = d.reopen_last_session;
         self.app.restore_last_view = d.restore_last_view;
@@ -1116,8 +1158,9 @@ impl PreferencesDraft for Prefs<'_> {
             self.app.applied_title_bar = Some(title_bar);
         }
         self.app.set_theme_preference(d.theme_mode);
-        self.app.light_theme = d.light_theme;
-        self.app.dark_theme = d.dark_theme;
+        self.app.custom_themes = d.custom_themes;
+        self.app.light_theme = crate::themes::known(&d.light_theme, false, &self.app.custom_themes);
+        self.app.dark_theme = crate::themes::known(&d.dark_theme, true, &self.app.custom_themes);
         self.app.show_page_edge_shadows = d.show_page_edge_shadows;
         self.app.reading_profiles = d.reading_profiles;
         self.app.reflow_style = d.reflow.clamped();
@@ -1156,6 +1199,19 @@ impl PreferencesDraft for Prefs<'_> {
             }
         } else if let Some(view) = self.app.active.and_then(|i| self.app.views.get_mut(i)) {
             apply_view_pref_changes(view, &defaults, ViewPrefChanges { always_reset: false, ..changes });
+        }
+        // The panels move only when their row changed: a layout the person arranged by dragging may have no single
+        // edge for them, and every other setting (colours, theme…) still applies.
+        // They go last, so a refused move leaves the other settings applied.
+        if d.tools_right != crate::side_panels::tools_on_right(self.app) {
+            crate::side_panels::set_tools_on_right(self.app, d.tools_right)?;
+        }
+        let rail_side = if d.rail_right { DockSide::End } else { DockSide::Start };
+        if rail_side != self.app.rail_side {
+            crate::side_panels::set_rail_side(self.app, rail_side)?;
+        }
+        if d.navigation != crate::side_panels::navigation_place(&self.app.dock) {
+            crate::side_panels::place_navigation(self.app, d.navigation)?;
         }
         Ok(())
     }
@@ -1358,14 +1414,113 @@ impl Prefs<'_> {
         let d = &*self.draft;
         let theme = vec![
             choice_row("appearance.mode", tl!("Appearance mode"), d.theme_mode, &theme_mode_table()),
-            RowSpec::new("appearance.light_theme", tl!("Light theme"), RowKind::choice(d.light_theme.as_str(), theme_entries(false))),
-            RowSpec::new("appearance.dark_theme", tl!("Dark theme"), RowKind::choice(d.dark_theme.as_str(), theme_entries(true))),
+            RowSpec::new(
+                "appearance.light_theme",
+                tl!("Light theme"),
+                RowKind::choice(d.light_theme.as_str(), theme_entries(&self.texts.light_themes)),
+            ),
+            RowSpec::new("appearance.dark_theme", tl!("Dark theme"), RowKind::choice(d.dark_theme.as_str(), theme_entries(&self.texts.dark_themes))),
         ];
         let display = vec![
             RowSpec::new("appearance.edge_shadows", tl!("Show Page Edge Shadows"), RowKind::Bool(d.show_page_edge_shadows)),
             RowSpec::new("appearance.highlight_fields", tl!("Highlight fields"), RowKind::Bool(d.highlight_fields)),
         ];
         PageSpec::new("appearance", tl_ctx!("theme", "Appearance"), theme).group(GroupSpec::new(None, display))
+    }
+
+    /// Settings ▸ Appearance ▸ Make a theme: light or dark, three colours, and a name to save it under.
+    fn theme_maker_page(&self) -> PageSpec<'_> {
+        let t = &self.draft.new_theme;
+        let kinds = vec![Entry::new("light", tl!("For light mode").to_owned()), Entry::new("dark", tl!("For dark mode").to_owned())];
+        let rows = vec![
+            RowSpec::new("theme.kind", tl!("Theme kind"), RowKind::choice(if t.dark { "dark" } else { "light" }, kinds)),
+            RowSpec::new("theme.background", tl!("Background"), RowKind::Color(rgb(t.background))),
+            RowSpec::new("theme.text", tl!("Text"), RowKind::Color(rgb(t.text))),
+            RowSpec::new("theme.accent", tl!("Accent"), RowKind::Color(rgb(t.accent))).help(tl!("Buttons, selections and the focus ring.")),
+            RowSpec::new("theme.save", tl!("Name"), RowKind::CustomRows),
+        ];
+        PageSpec::new(THEME_MAKER_PAGE, tl!("Make a theme"), rows)
+            .keywords("custom theme colours colors new save")
+            .footnote(tl!("The other colours of the theme are worked out from these three. Saved themes are listed with MyApp's in the Light theme or Dark theme row."))
+    }
+
+    /// The theme maker's name field, a preview, and the button that saves the theme and wears it.
+    fn theme_save_row(&mut self, ui: &mut Ui) -> bool {
+        let d = &mut *self.draft;
+        let mut changed = false;
+        let t = d.new_theme.clone();
+        ui.horizontal(|ui| {
+            let (rect, _) = ui.allocate_exact_size(egui::vec2(72.0, 28.0), egui::Sense::hover());
+            let colour = |c: [u8; 3]| egui::Color32::from_rgb(c[0], c[1], c[2]);
+            ui.painter().rect_filled(rect, 4.0, colour(t.background));
+            ui.painter().rect_stroke(rect, 4.0, ui.visuals().widgets.noninteractive.bg_stroke, egui::StrokeKind::Inside);
+            ui.painter().text(
+                rect.left_center() + egui::vec2(8.0, 0.0),
+                egui::Align2::LEFT_CENTER,
+                "Aa",
+                egui::FontId::proportional(14.0),
+                colour(t.text),
+            );
+            let dot = egui::Rect::from_center_size(rect.right_center() - egui::vec2(16.0, 0.0), egui::vec2(16.0, 16.0));
+            ui.painter().rect_filled(dot, 8.0, colour(t.accent));
+            Text::new(tl!("Name")).show(ui);
+            let mut name = d.new_theme.name.clone();
+            TextField::new(tl!("Theme name"), Bind::bound(&mut name)).limit(crate::themes::MAX_NAME_CHARS).show(ui);
+            d.new_theme.name = name;
+        });
+        let refused = crate::themes::refused(&d.custom_themes, &d.new_theme);
+        let mut save = Button::new(tl!("Save and use this theme")).enabled(refused.is_none());
+        if let Some(reason) = refused {
+            save = save.description(reason.to_owned());
+        }
+        if save.show(ui).clicks > 0 {
+            let theme = crate::themes::CustomTheme { name: crate::themes::clean_name(&d.new_theme.name), ..d.new_theme.clone() };
+            if theme.dark {
+                d.dark_theme = theme.id();
+            } else {
+                d.light_theme = theme.id();
+            }
+            d.custom_themes.push(theme);
+            d.new_theme.name.clear();
+            changed = true;
+        } else if let Some(reason) = refused
+            && !d.new_theme.name.trim().is_empty()
+        {
+            Notice::new(Tone::Warn, Label::from(reason)).layout(NoticeLayout::Inline).show(ui);
+        }
+        changed
+    }
+
+    /// Settings ▸ Appearance ▸ Your themes: the saved themes, each with a button that deletes it.
+    fn custom_themes_page(&mut self, ui: &mut Ui) -> bool {
+        let d = &mut *self.draft;
+        if d.custom_themes.is_empty() {
+            Text::new(tl!("No themes of your own yet. Make one above.")).show(ui);
+            return false;
+        }
+        let mut delete = None;
+        for (i, theme) in d.custom_themes.iter().enumerate() {
+            ui.horizontal(|ui| {
+                let colour = |c: [u8; 3]| egui::Color32::from_rgb(c[0], c[1], c[2]);
+                let (rect, _) = ui.allocate_exact_size(egui::vec2(36.0, 22.0), egui::Sense::hover());
+                ui.painter().rect_filled(rect, 3.0, colour(theme.background));
+                ui.painter().rect_stroke(rect, 3.0, ui.visuals().widgets.noninteractive.bg_stroke, egui::StrokeKind::Inside);
+                ui.painter().text(rect.center(), egui::Align2::CENTER_CENTER, "Aa", egui::FontId::proportional(13.0), colour(theme.text));
+                let kind = if theme.dark { tl_ctx!("appearance mode", "Dark") } else { tl_ctx!("appearance mode", "Light") };
+                Text::new(format!("{}  ·  {kind}", theme.name)).show(ui);
+                let name = i18n::fmt(tl!("Delete the theme {name}"), &[("name", &theme.name)]);
+                if Button::new(name).painted(tl!("Delete")).show(ui).clicks > 0 {
+                    delete = Some(i);
+                }
+            });
+        }
+        let Some(i) = delete else { return false };
+        let removed = d.custom_themes.remove(i);
+        // A deleted theme that was in use gives way to MyApp's default of its kind.
+        d.light_theme = crate::themes::known(&d.light_theme, false, &d.custom_themes);
+        d.dark_theme = crate::themes::known(&d.dark_theme, true, &d.custom_themes);
+        drop(removed);
+        true
     }
 
     fn documents_page(&self) -> PageSpec<'_> {

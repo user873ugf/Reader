@@ -373,6 +373,8 @@ pub struct MyAppApp {
     pub light_theme: String,
     /// Settings ▸ Appearance ▸ Dark theme: the id of one of [`themes`]' dark themes.
     pub dark_theme: String,
+    /// Settings ▸ Appearance ▸ Your themes: the interface themes the person made.
+    pub custom_themes: Vec<themes::CustomTheme>,
     /// The reading-colours preference (Preferences ▸ Reading colours): applied to every open
     /// document, and documents open with it (Acrobat's Replace Document Colors).
     pub reading_colors: myapp_render::ReadingColors,

@@ -129,6 +129,7 @@ impl MyAppApp {
             theme: Some(self.theme_preference),
             light_theme: Some(self.light_theme.clone()),
             dark_theme: Some(self.dark_theme.clone()),
+            custom_themes: Some(self.custom_themes.clone()),
             scroll_speed: Some(self.scroll_speed),
             invert_middle_drag: Some(self.invert_middle_drag),
             animation_effects: Some(self.animation_effects),
@@ -372,12 +373,22 @@ impl MyAppApp {
         if let Some(preference) = s.theme {
             self.set_theme_preference(preference);
         }
+        // The person's themes first, so a chosen one is known; a hand-edited one that can't be read well is dropped.
+        if let Some(themes) = &s.custom_themes {
+            self.custom_themes.clear();
+            for theme in themes {
+                let theme = crate::themes::CustomTheme { name: crate::themes::clean_name(&theme.name), ..theme.clone() };
+                if crate::themes::refused(&self.custom_themes, &theme).is_none() {
+                    self.custom_themes.push(theme);
+                }
+            }
+        }
         // An id this release has no theme for (a hand edit, a later release's theme) keeps the default.
         if let Some(id) = &s.light_theme {
-            self.light_theme = crate::themes::known(id, false).to_string();
+            self.light_theme = crate::themes::known(id, false, &self.custom_themes);
         }
         if let Some(id) = &s.dark_theme {
-            self.dark_theme = crate::themes::known(id, true).to_string();
+            self.dark_theme = crate::themes::known(id, true, &self.custom_themes);
         }
         if let Some(speed) = s.scroll_speed {
             self.scroll_speed = speed;

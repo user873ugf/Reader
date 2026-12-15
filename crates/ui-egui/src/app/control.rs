@@ -117,11 +117,29 @@ impl MyAppApp {
             }
             ("light_theme" | "dark_theme", _) => {
                 let dark = key == "dark_theme";
-                let known: Vec<&str> = crate::themes::ids(dark).collect();
-                if !known.contains(&value) {
+                let known: Vec<String> = crate::themes::entries(dark, &self.custom_themes).into_iter().map(|(id, _)| id).collect();
+                if !known.iter().any(|id| id == value) {
                     return Err(format!("{key} must be one of {}", known.join(", ")));
                 }
                 *(if dark { &mut self.dark_theme } else { &mut self.light_theme }) = value.to_string();
+            }
+            ("custom_theme", _) => {
+                // `{"name", "dark", "background", "text", "accent"}` with `#rrggbb` colours: saved, then worn in its mode.
+                let theme = custom_theme_param(value)?;
+                if let Some(reason) = crate::themes::refused(&self.custom_themes, &theme) {
+                    return Err(reason.to_owned());
+                }
+                *(if theme.dark { &mut self.dark_theme } else { &mut self.light_theme }) = theme.id();
+                self.custom_themes.push(theme);
+            }
+            ("delete_custom_theme", _) => {
+                let before = self.custom_themes.len();
+                self.custom_themes.retain(|t| t.name != value);
+                if self.custom_themes.len() == before {
+                    return Err(format!("no theme of yours is named {value}"));
+                }
+                self.light_theme = crate::themes::known(&self.light_theme, false, &self.custom_themes);
+                self.dark_theme = crate::themes::known(&self.dark_theme, true, &self.custom_themes);
             }
             ("show_page_edge_shadows", _) => {
                 self.show_page_edge_shadows = value.parse::<bool>().map_err(|_| "show_page_edge_shadows must be true or false")?;
@@ -677,4 +695,23 @@ fn side_name<'a>(value: &'a str, key: &str) -> Result<&'a str, String> {
         "left" | "right" => Ok(value),
         _ => Err(format!("{key} must be left or right")),
     }
+}
+
+/// The theme a `custom_theme` value describes: JSON with `name`, `dark` and `#rrggbb` `background`, `text` and `accent`.
+fn custom_theme_param(value: &str) -> Result<crate::themes::CustomTheme, String> {
+    let usage = "custom_theme must be JSON: {\"name\", \"dark\", \"background\", \"text\", \"accent\"} with #rrggbb colours";
+    let v: serde_json::Value = serde_json::from_str(value).map_err(|_| usage)?;
+    let colour = |key: &str| -> Result<[u8; 3], String> {
+        let text = v.get(key).and_then(serde_json::Value::as_str).ok_or(usage)?;
+        let hex = text.strip_prefix('#').filter(|h| h.len() == 6 && h.is_ascii()).ok_or(usage)?;
+        let byte = |i: usize| u8::from_str_radix(&hex[i..i + 2], 16).map_err(|_| usage.to_owned());
+        Ok([byte(0)?, byte(2)?, byte(4)?])
+    };
+    Ok(crate::themes::CustomTheme {
+        name: crate::themes::clean_name(v.get("name").and_then(serde_json::Value::as_str).ok_or(usage)?),
+        dark: v.get("dark").and_then(serde_json::Value::as_bool).unwrap_or(false),
+        background: colour("background")?,
+        text: colour("text")?,
+        accent: colour("accent")?,
+    })
 }

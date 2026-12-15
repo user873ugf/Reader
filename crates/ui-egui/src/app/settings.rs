@@ -35,6 +35,8 @@ pub struct Layout {
     pub light_theme: Option<String>,
     /// The dark theme's id (`crate::themes`).
     pub dark_theme: Option<String>,
+    /// The interface themes the person made (`crate::themes::CustomTheme`).
+    pub custom_themes: Option<Vec<crate::themes::CustomTheme>>,
     pub scroll_speed: Option<crate::scroll_speed::ScrollSpeed>,
     pub invert_middle_drag: Option<bool>,
     pub animation_effects: Option<MotionChoice>,
@@ -652,6 +654,7 @@ pub fn import_json(text: &str) -> (MyAppSettings, Vec<SectionError>) {
             theme,
             light_theme: r.string("light_theme"),
             dark_theme: r.string("dark_theme"),
+            custom_themes: r.typed("custom_themes"),
             scroll_speed: r.typed("scroll_speed"),
             invert_middle_drag: r.bool("invert_middle_drag"),
             animation_effects,

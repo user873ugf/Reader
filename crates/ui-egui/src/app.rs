@@ -340,6 +340,7 @@ impl MyAppApp {
             theme_preference: craft::theme::ModeChoice::System,
             light_theme: crate::themes::DEFAULT_LIGHT.to_string(),
             dark_theme: crate::themes::DEFAULT_DARK.to_string(),
+            custom_themes: Vec::new(),
             reading_colors: Default::default(),
             reading_profiles: Vec::new(),
             remembered_profiles: Default::default(),
@@ -631,7 +632,7 @@ impl MyAppApp {
             // Wheel notches scale through the canvas's wheel line; touchpad points through this gain (#1904).
             .wheel_speed(WheelSpeed::new(1.0, self.scroll_speed.touchpad_gain()));
         // The person's light and dark themes, one for each mode; the framework's Graphite only if they could not be built.
-        match crate::themes::theme(&self.light_theme, &self.dark_theme) {
+        match crate::themes::theme(&self.light_theme, &self.dark_theme, &self.custom_themes) {
             Some(theme) => root = root.library_theme(theme),
             None => {
                 if let Ok(theme) = craft::theme::ThemeId::parse("craft.graphite") {
