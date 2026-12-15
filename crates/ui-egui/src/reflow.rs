@@ -12,7 +12,7 @@ use egui::{Color32, FontFamily, FontId, Galley, Rect, Ui, vec2};
 use myapp_engine::{DocId, Flow};
 
 use craft::ui::contract::{Bind, Entry, Show as _};
-use craft::ui::pickers::ComboBox;
+use craft::ui::pickers::Select;
 
 use crate::MyAppApp;
 
@@ -521,7 +521,7 @@ fn controls(app: &mut MyAppApp, ui: &mut Ui, indent: f32) {
         ui.separator();
         let entries: Vec<Entry<String>> = ReflowFont::ALL.iter().map(|f| Entry::new(f.id().to_owned(), f.label())).collect();
         let mut value = app.reflow_style.font.id().to_owned();
-        ComboBox::new(tl!("Typeface"), Bind::bound(&mut value), &entries).show(ui);
+        Select::new(tl!("Typeface"), Bind::bound(&mut value), &entries).show(ui);
         let font = ReflowFont::parse(&value).unwrap_or(app.reflow_style.font);
         app.reflow_style.font = font;
         if font == ReflowFont::Serif && !serif_available() {

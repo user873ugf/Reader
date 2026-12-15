@@ -24,10 +24,12 @@ use crate::{MyAppApp, panels::human_size};
 pub mod folders_ui;
 
 /// What a section of the page asked for; the page runs it once the screen has been shown.
-enum Asked {
+pub(crate) enum Asked {
     Select(&'static str),
     Unpin(&'static str),
     PinTools,
+    /// Choose the library folder (the offer on Home without one).
+    ChooseLibrary,
 }
 
 /// Tool tiles keyed by their position in the shown list.
@@ -63,7 +65,7 @@ fn tool_tile(g: &'static ToolGroup, unpinnable: bool) -> Tile<'static> {
 /// A grid of the tools `groups`; a click selects a tool and, with `unpinnable`, the hover action unpins it.
 ///
 /// The start page scrolls as a whole, so the grid takes the height of its rows and owns no scroll.
-fn tool_grid(ui: &mut egui::Ui, name: &str, groups: &[&'static ToolGroup], unpinnable: bool, asked: &RefCell<Vec<Asked>>) {
+pub(crate) fn tool_grid(ui: &mut egui::Ui, name: &str, groups: &[&'static ToolGroup], unpinnable: bool, asked: &RefCell<Vec<Asked>>) {
     let out = TileGrid::<usize>::new(name.to_string()).activate(ActivateOn::Click).natural_height(true).show_items(
         ui,
         &Tools(groups.len()),
@@ -86,10 +88,50 @@ fn tool_grid(ui: &mut egui::Ui, name: &str, groups: &[&'static ToolGroup], unpin
     }
 }
 
+/// The "Pinned Tools" section: its heading with "Pin a tool…", then the pinned tools' grid.
+pub(crate) fn pinned_tools_section(ui: &mut egui::Ui, pinned_tools: &[&'static ToolGroup], asked: &RefCell<Vec<Asked>>) {
+    // The heading is the page's, with "Pin a tool…" at its end, as the framework's own sections show theirs.
+    let _ = Section::fixed(tl!("Pinned Tools").to_string())
+        .strength(HeaderStrength::Heading)
+        .quiet_header()
+        .header_gap(Gap::Section)
+        .controls(|ui, _| {
+            if Button::new(tl!("Pin a tool…").to_string()).id_salt("pin-a-tool").variant(Variant::GHOST).icon(IconId::new("pin")).show(ui).clicks > 0
+            {
+                asked.borrow_mut().push(Asked::PinTools);
+            }
+        })
+        .show(ui, |ui, _| {
+            if pinned_tools.is_empty() {
+                let _ = Notice::new(Tone::Neutral, tl!("Pin your favorite tools here for quick access.").to_string()).show(ui);
+            } else {
+                tool_grid(ui, tl!("Pinned Tools"), pinned_tools, true, asked);
+            }
+        });
+}
+
+/// Runs what the page's sections asked for.
+pub(crate) fn run_asked(app: &mut MyAppApp, ctx: &egui::Context, asked: Vec<Asked>) {
+    for ask in asked {
+        match ask {
+            Asked::Select(id) => app.select_tool(ctx, id),
+            Asked::Unpin(id) => app.unpin_tool(id),
+            // PLAN: assumed `MyAppApp::open_pin_tools(&mut self)` (pdf-dialogs-w9).
+            Asked::PinTools => app.open_pin_tools(),
+            Asked::ChooseLibrary => app.choose_library_folder(),
+        }
+    }
+}
+
 /// Draw the Home page: the pinned tools, the pinned folders and the recent files.
 pub fn show(app: &mut MyAppApp, ui: &mut egui::Ui) {
     #[cfg(not(target_arch = "wasm32"))]
     app.refresh_pinned(ui.input(|i| i.time));
+    #[cfg(not(target_arch = "wasm32"))]
+    if app.library.root.is_some() {
+        crate::library::ui::show(app, ui);
+        return;
+    }
 
     let files: Vec<RecentFile> = app
         .recent
@@ -119,30 +161,9 @@ pub fn show(app: &mut MyAppApp, ui: &mut egui::Ui) {
         .pinned_title(tl!("Folders").to_string())
         .drop_hint(tl!("Files you open in MyApp appear here. Drop a PDF anywhere to open it.").to_string())
         .section(StartPlace::BeforeRecent, |ui, _| {
-            // The heading is the page's, with "Pin a tool…" at its end, as the framework's own sections show theirs.
-            let _ = Section::fixed(tl!("Pinned Tools").to_string())
-                .strength(HeaderStrength::Heading)
-                .quiet_header()
-                .header_gap(Gap::Section)
-                .controls(|ui, _| {
-                    if Button::new(tl!("Pin a tool…").to_string())
-                        .id_salt("pin-a-tool")
-                        .variant(Variant::GHOST)
-                        .icon(IconId::new("pin"))
-                        .show(ui)
-                        .clicks
-                        > 0
-                    {
-                        asked.borrow_mut().push(Asked::PinTools);
-                    }
-                })
-                .show(ui, |ui, _| {
-                    if pinned_tools.is_empty() {
-                        let _ = Notice::new(Tone::Neutral, tl!("Pin your favorite tools here for quick access.").to_string()).show(ui);
-                    } else {
-                        tool_grid(ui, tl!("Pinned Tools"), &pinned_tools, true, &asked);
-                    }
-                });
+            #[cfg(not(target_arch = "wasm32"))]
+            crate::library::ui::offer(ui, &asked);
+            pinned_tools_section(ui, &pinned_tools, &asked);
         });
     #[cfg(not(target_arch = "wasm32"))]
     {
@@ -172,14 +193,7 @@ pub fn show(app: &mut MyAppApp, ui: &mut egui::Ui) {
             _ => {}
         }
     }
-    for ask in asked.into_inner() {
-        match ask {
-            Asked::Select(id) => app.select_tool(ui.ctx(), id),
-            Asked::Unpin(id) => app.unpin_tool(id),
-            // PLAN: assumed `MyAppApp::open_pin_tools(&mut self)` (pdf-dialogs-w9).
-            Asked::PinTools => app.open_pin_tools(),
-        }
-    }
+    run_asked(app, ui.ctx(), asked.into_inner());
 }
 
 #[cfg(test)]

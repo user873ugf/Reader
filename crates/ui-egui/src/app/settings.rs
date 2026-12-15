@@ -30,6 +30,14 @@ pub struct Layout {
     /// JSON text: which pinned folders are collapsed.
     pub pinned_folders_collapsed: Option<String>,
     pub pinned_tools: Option<Vec<String>>,
+    /// The library folder (Settings › Library); empty for none.
+    pub library_root: Option<String>,
+    /// The section of the library Home shows (`crate::library::Library::section`).
+    pub library_section: Option<String>,
+    /// The order of the library's shelf (`crate::library::Sort::id`).
+    pub library_sort: Option<String>,
+    /// The size of the library's covers.
+    pub library_zoom: Option<f64>,
     pub theme: Option<ModeChoice>,
     /// The light theme's id (`crate::themes`).
     pub light_theme: Option<String>,
@@ -651,6 +659,10 @@ pub fn import_json(text: &str) -> (MyAppSettings, Vec<SectionError>) {
             pinned_folders: r.text("pinned_folders"),
             pinned_folders_collapsed: r.text("pinned_folders_collapsed"),
             pinned_tools: r.list("pinned_tools"),
+            library_root: r.string("library_root"),
+            library_section: r.string("library_section"),
+            library_sort: r.string("library_sort"),
+            library_zoom: r.typed("library_zoom"),
             theme,
             light_theme: r.string("light_theme"),
             dark_theme: r.string("dark_theme"),

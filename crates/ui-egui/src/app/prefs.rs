@@ -126,6 +126,10 @@ impl MyAppApp {
             pinned_folders: json_text(&self.pinned.folders),
             pinned_folders_collapsed: json_text(&self.pinned.collapsed),
             pinned_tools: Some(self.pinned_tools.clone()),
+            library_root: Some(self.library.root.clone().unwrap_or_default()),
+            library_section: Some(self.library.section.clone()),
+            library_sort: Some(self.library.sort.id().to_owned()),
+            library_zoom: Some(self.library.zoom),
             theme: Some(self.theme_preference),
             light_theme: Some(self.light_theme.clone()),
             dark_theme: Some(self.dark_theme.clone()),
@@ -361,6 +365,7 @@ impl MyAppApp {
         }
         self.pinned.restore(&parsed(&s.pinned_folders).unwrap_or(serde_json::Value::Null));
         self.pinned.restore_collapsed(&parsed(&s.pinned_folders_collapsed).unwrap_or(serde_json::Value::Null));
+        self.library.restore(s.library_root.as_deref(), s.library_section.as_deref(), s.library_sort.as_deref(), s.library_zoom);
         if let Some(items) = &s.pinned_tools {
             let mut tools: Vec<String> = Vec::new();
             for id in items {

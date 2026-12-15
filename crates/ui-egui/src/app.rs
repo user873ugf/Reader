@@ -260,6 +260,11 @@ impl MyAppApp {
             #[cfg(not(target_arch = "wasm32"))]
             pending_destinations: Vec::new(),
             pinned_jobs: queue(&host, &wake, "myapp-pinned-folders"),
+            library: crate::library::Library::new(
+                queue(&host, &wake, "myapp-library-scan"),
+                queue(&host, &wake, "myapp-library-books"),
+                queue(&host, &wake, "myapp-library-index"),
+            ),
             recent_check: persist::recent_check::RecentCheck::new(queue(&host, &wake, "myapp-recent-check")),
             text_copies: queue(&host, &wake, "myapp-copy-text"),
             reveal_jobs: queue(&host, &wake, "myapp-reveal"),

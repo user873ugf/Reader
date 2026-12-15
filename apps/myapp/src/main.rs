@@ -767,6 +767,7 @@ fn app_creator<'a>(
         }
         // The OCR Verify screen stores its per-language dictionary in the data folder.
         app.ocr_verify.dictionary_dir = myapp_ui_egui::settings::dictionary_dir();
+        app.library.cache_dir = myapp_ui_egui::library::default_cache_dir();
         app.build_commit = option_env!("MYAPP_BUILD_SHA").map(str::to_owned);
         app.build_date = option_env!("MYAPP_BUILD_DATE").map(str::to_owned);
         app.build_version = Some(built_version().to_owned());

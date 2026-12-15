@@ -499,13 +499,15 @@ pub(crate) enum SettingsTab {
     Appearance,
     Reading,
     Documents,
+    Library,
     Advanced,
     About,
     Shortcuts,
 }
 
 impl SettingsTab {
-    const ALL: [SettingsTab; 7] = [Self::General, Self::Appearance, Self::Reading, Self::Documents, Self::Advanced, Self::About, Self::Shortcuts];
+    const ALL: [SettingsTab; 8] =
+        [Self::General, Self::Appearance, Self::Reading, Self::Documents, Self::Library, Self::Advanced, Self::About, Self::Shortcuts];
 
     fn label(self) -> &'static str {
         match self {
@@ -513,6 +515,7 @@ impl SettingsTab {
             Self::Appearance => tl_ctx!("theme", "Appearance"),
             Self::Reading => tl!("Reading"),
             Self::Documents => tl!("Documents"),
+            Self::Library => tl!("Library"),
             Self::Advanced => tl!("Advanced"),
             Self::About => tl!("About"),
             Self::Shortcuts => tl!("Shortcuts"),
@@ -525,6 +528,7 @@ impl SettingsTab {
             "appearance" | THEME_MAKER_PAGE | CUSTOM_THEMES_PAGE => Self::Appearance,
             READING_PAGE | PROFILES_PAGE | REFLOW_PAGE => Self::Reading,
             "documents" => Self::Documents,
+            LIBRARY_PAGE => Self::Library,
             "comment" | "fill" | "javascript" => Self::Advanced,
             ABOUT_PAGE => Self::About,
             crate::dialogs::shortcuts::PAGE => Self::Shortcuts,
@@ -535,6 +539,8 @@ impl SettingsTab {
     }
 }
 
+/// The id of the Library tab's page.
+pub(crate) const LIBRARY_PAGE: &str = "library";
 /// The id of the About tab's page.
 const ABOUT_PAGE: &str = "about";
 /// The Appearance tab's pages for the person's own themes: making one, and the saved ones.
@@ -850,7 +856,9 @@ impl PreferencesModel for Prefs<'_> {
         pages.push(self.reading_page());
         pages.push(PageSpec::custom(PROFILES_PAGE, tl!("Saved reading profiles")).keywords("reading profiles colours colors save delete"));
         pages.push(self.reflow_page());
-        pages.extend([self.documents_page(), self.comment_page(), self.fill_sign_page(), self.javascript_page()]);
+        pages.push(self.documents_page());
+        pages.push(PageSpec::custom(LIBRARY_PAGE, tl!("Library")).keywords("library books folder shelf covers sections"));
+        pages.extend([self.comment_page(), self.fill_sign_page(), self.javascript_page()]);
         #[cfg(not(target_arch = "wasm32"))]
         if self.agents.is_some() {
             let keywords = "agents AI MCP MyOrg Launcher control port folders";
@@ -1003,6 +1011,10 @@ impl PreferencesModel for Prefs<'_> {
         if page == CUSTOM_THEMES_PAGE {
             return self.custom_themes_page(ui);
         }
+        if page == LIBRARY_PAGE {
+            self.library_page(ui);
+            return false;
+        }
         if page == crate::dialogs::shortcuts::PAGE {
             let id = egui::Id::unique("myapp.settings.shortcuts.filter");
             let mut filter = ui.data(|data| data.get_temp::<String>(id)).unwrap_or_default();
@@ -1025,6 +1037,13 @@ impl PreferencesModel for Prefs<'_> {
             && let Some(agents) = self.agents.as_deref_mut()
         {
             agents.draft.set(crate::agents::PAGE, &crate::agents::prefs_json(&crate::agents::AgentPrefs::default()));
+            return;
+        }
+        if page == LIBRARY_PAGE {
+            // The folder stays: Reset puts the shelf's order, its cover size and the section shown back.
+            self.app.library.sort = crate::library::Sort::default();
+            self.app.library.zoom = 1.0;
+            self.app.library.section.clear();
             return;
         }
         let fresh = PrefsDraft::defaults();
@@ -1495,6 +1514,27 @@ impl Prefs<'_> {
     }
 
     /// Settings ▸ Appearance ▸ Your themes: the saved themes, each with a button that deletes it.
+    /// Settings › Library: the library folder, chosen or given up at once (not with the page's other changes, since
+    /// choosing one opens a picker).
+    fn library_page(&mut self, ui: &mut Ui) {
+        Text::new(tl!("Home shows the PDFs in this folder as a library: its subfolders are the sections, each book shows its cover, title, author and how far you read. MyApp only reads the folder; it never changes your files. Reset puts the shelf's order and cover size back and keeps the folder.")).show(ui);
+        ui.add_space(6.0);
+        let root = self.app.library.root.clone();
+        match &root {
+            Some(folder) => Text::new(i18n::fmt(tl!("Library folder: {folder}"), &[("folder", folder)])).show(ui),
+            None => Text::new(tl!("No library folder yet.")).show(ui),
+        };
+        ui.horizontal_wrapped(|ui| {
+            let choose = if root.is_some() { tl!("Choose another folder…") } else { tl!("Choose library folder…") };
+            if Button::new(choose).id_salt("library-choose-folder").show(ui).clicks > 0 {
+                self.app.choose_library_folder();
+            }
+            if root.is_some() && Button::new(tl!("Stop using this folder")).id_salt("library-stop").show(ui).clicks > 0 {
+                self.app.set_library_root(None);
+            }
+        });
+    }
+
     fn custom_themes_page(&mut self, ui: &mut Ui) -> bool {
         let d = &mut *self.draft;
         if d.custom_themes.is_empty() {
