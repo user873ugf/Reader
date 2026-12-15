@@ -441,6 +441,12 @@ impl crate::Document {
         self.export_pages_checked(true, MAX_EXPORT_IMAGE_BYTES).0
     }
 
+    /// The text reflowed into one column for reading in a chosen font and size, pictures included up to the export's
+    /// picture budget ([`myapp_export::reflow`]).
+    pub fn reflow(&self) -> Vec<myapp_export::Flow> {
+        myapp_export::reflow(&self.export_pages())
+    }
+
     /// [`Self::export_pages`], and the pages whose forms were left partly unread or whose
     /// pictures went past `image_budget` bytes ([`OfficeExport::truncated_pages`]). Without
     /// `images` no picture is prepared.

@@ -167,6 +167,8 @@ pub struct DocView {
     /// What the page view shows: the page, display, zoom, fit, rotation and scroll offset.
     pub view: PageViewState,
     shown_boxes: crate::shown_boxes::ShownBoxes,
+    /// The reflow view, while the tab shows its text reflowed instead of its pages (`crate::reflow`).
+    pub(crate) reflow: Option<crate::reflow::ReflowView>,
     /// Everything the page body touches: the tools' and editors' state, the text selection, the pages placed.
     pub session: PageSession,
     /// The momentary tools (Space for the Hand, with Cmd or Alt the Zoom), held across passes by the tool host.
@@ -609,6 +611,7 @@ impl DocView {
             from_attachment: None,
             view: PageViewState::from_defaults(&defaults),
             shown_boxes: Default::default(),
+            reflow: None,
             session: PageSession::new(info, highlight_fields),
             momentary: Momentary::new(NavigationOptions::default()),
             momentary_options: NavigationOptions::default(),
@@ -1681,6 +1684,10 @@ pub fn document_area_at(app: &mut MyAppApp, index: usize, rect: Rect, ui: &mut e
         f.in_panel = false;
     }
     if close_requested_tab(ui.ctx(), app, index) {
+        return None;
+    }
+    if app.views.get(index).is_some_and(|v| v.reflow.is_some()) {
+        crate::reflow::show(app, index, rect, ui);
         return None;
     }
     let doc_id = app.views.get(index)?.id;

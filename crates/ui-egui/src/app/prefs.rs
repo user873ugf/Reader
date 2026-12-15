@@ -129,6 +129,7 @@ impl MyAppApp {
             theme: Some(self.theme_preference),
             light_theme: Some(self.light_theme.clone()),
             dark_theme: Some(self.dark_theme.clone()),
+            custom_themes: Some(self.custom_themes.clone()),
             scroll_speed: Some(self.scroll_speed),
             invert_middle_drag: Some(self.invert_middle_drag),
             animation_effects: Some(self.animation_effects),
@@ -185,6 +186,9 @@ impl MyAppApp {
         };
         let view = settings::View {
             reading_colors: Some(self.reading_colors),
+            reading_profiles: Some(self.reading_profiles.clone()),
+            remembered_profiles: Some(self.remembered_profiles.clone()),
+            reflow_style: Some(self.reflow_style),
             ui_scale: self.ui_scale.map(f64::from),
             date_format: Some(self.session.date_format().to_string()),
             date_language: self.session.date_language().map(str::to_string),
@@ -369,12 +373,22 @@ impl MyAppApp {
         if let Some(preference) = s.theme {
             self.set_theme_preference(preference);
         }
+        // The person's themes first, so a chosen one is known; a hand-edited one that can't be read well is dropped.
+        if let Some(themes) = &s.custom_themes {
+            self.custom_themes.clear();
+            for theme in themes {
+                let theme = crate::themes::CustomTheme { name: crate::themes::clean_name(&theme.name), ..theme.clone() };
+                if crate::themes::refused(&self.custom_themes, &theme).is_none() {
+                    self.custom_themes.push(theme);
+                }
+            }
+        }
         // An id this release has no theme for (a hand edit, a later release's theme) keeps the default.
         if let Some(id) = &s.light_theme {
-            self.light_theme = crate::themes::known(id, false).to_string();
+            self.light_theme = crate::themes::known(id, false, &self.custom_themes);
         }
         if let Some(id) = &s.dark_theme {
-            self.dark_theme = crate::themes::known(id, true).to_string();
+            self.dark_theme = crate::themes::known(id, true, &self.custom_themes);
         }
         if let Some(speed) = s.scroll_speed {
             self.scroll_speed = speed;
@@ -551,6 +565,24 @@ impl MyAppApp {
     fn apply_view(&mut self, v: &settings::View) {
         if let Some(colors) = v.reading_colors {
             self.reading_colors = colors;
+        }
+        // Settings are untrusted: names are cleaned, and the lists keep to their limits.
+        if let Some(profiles) = &v.reading_profiles {
+            self.reading_profiles.clear();
+            for p in profiles {
+                if crate::reading::name_refused(&self.reading_profiles, &p.name).is_none() {
+                    self.reading_profiles.push(crate::reading::ReadingProfile { name: crate::reading::clean_name(&p.name), colors: p.colors });
+                }
+            }
+        }
+        if let Some(files) = &v.remembered_profiles {
+            self.remembered_profiles = crate::reading::RememberedProfiles::default();
+            for path in files.order.iter().filter_map(|p| Some((p, files.files.get(p)?))) {
+                self.remembered_profiles.remember(path.0, path.1);
+            }
+        }
+        if let Some(style) = v.reflow_style {
+            self.reflow_style = style.clamped();
         }
         // A size out of range follows the system, and so does none: TOML has no null to save it as.
         self.ui_scale = v.ui_scale.and_then(ui_scale::valid);

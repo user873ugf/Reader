@@ -4100,7 +4100,7 @@ fn a_paragraph_editor_opens_at_full_opacity() {
     h.run_steps(1);
     h.drop_at(top.center());
     // The theme a fresh install wears.
-    let theme = myapp_ui_egui::themes::theme(myapp_ui_egui::themes::DEFAULT_LIGHT, myapp_ui_egui::themes::DEFAULT_DARK).unwrap();
+    let theme = myapp_ui_egui::themes::theme(myapp_ui_egui::themes::DEFAULT_LIGHT, myapp_ui_egui::themes::DEFAULT_DARK, &[]).unwrap();
     let appearance = craft::theme::Appearance {
         mode: craft::theme::Mode::Light,
         contrast: craft::theme::Contrast::Standard,

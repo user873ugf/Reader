@@ -1808,7 +1808,7 @@ fn required_fields_get_a_red_border_when_highlighting() {
     let img = h.render().expect("renders");
     let px = *img.get_pixel((at.x * ppp) as u32, (at.y * ppp) as u32);
     // The theme a fresh install wears.
-    let theme = myapp_ui_egui::themes::theme(myapp_ui_egui::themes::DEFAULT_LIGHT, myapp_ui_egui::themes::DEFAULT_DARK).unwrap();
+    let theme = myapp_ui_egui::themes::theme(myapp_ui_egui::themes::DEFAULT_LIGHT, myapp_ui_egui::themes::DEFAULT_DARK, &[]).unwrap();
     let appearance = craft::theme::Appearance {
         mode: craft::theme::Mode::Light,
         contrast: craft::theme::Contrast::Standard,
@@ -2592,7 +2592,8 @@ fn delete_with_a_menu_open_and_escape_closing_a_thumbnail_menu_leave_the_pages_p
     click_with(&mut h, page_2, Modifiers::COMMAND);
     let selected = h.state().views[0].selected.clone();
     assert_eq!(selected.items.to_vec(), [0, 1], "⌘-click picked pages 1 and 2");
-    let thumb = h.get_by_label("Page 2").rect().center();
+    // A corner of the thumbnail, clear of the long View menu, so the pointer is over the panel.
+    let thumb = h.get_by_label("Page 2").rect().left_bottom() + egui::vec2(12.0, -12.0);
     crate::support::open_menu(&mut h, "View");
     h.hover_at(thumb);
     h.run_steps(1);

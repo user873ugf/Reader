@@ -408,7 +408,9 @@ impl MyAppApp {
         let right_before = self.right();
         // The reading-colours preference is app-wide: a newly opened document starts with it.
         // Idempotent: the engine returns `false` when the document has the setting already.
-        self.session.set_reading_colors(id, self.reading_colors);
+        // A file whose reading profile was picked before opens with it.
+        let colors = self.reading_colors_for(self.session.get(id).and_then(|d| d.path.as_deref()));
+        self.session.set_reading_colors(id, colors);
         let doc = self.session.get(id).ok_or("the document could not be opened")?;
         let pages = doc.info.pages.len();
         // Acrobat opens straight to the Comments panel when a document has comments.

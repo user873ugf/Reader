@@ -89,17 +89,57 @@ impl MyAppApp {
                 };
                 self.set_theme_preference(preference);
             }
+            // The active document's reading profile (an id or a saved profile's name), remembered for its file.
+            ("reading_profile", _) => self.use_reading_profile(value)?,
+            // Saves the active document's colours as a profile named `value`.
+            ("save_reading_profile", _) => {
+                let colors = self.active_reading_colors().ok_or("open a document first")?;
+                self.save_reading_profile(value, colors)?;
+            }
+            ("reflow", _) => match value {
+                "on" => self.set_reflow(true)?,
+                "off" => self.set_reflow(false)?,
+                _ => return Err("reflow must be on or off".into()),
+            },
+            ("reflow_font", _) => {
+                self.reflow_style.font = crate::reflow::ReflowFont::parse(value).ok_or("reflow_font must be sans, serif or mono")?;
+            }
+            ("reflow_size", _) => {
+                let size: u8 = value.parse().map_err(|_| "reflow_size must be a whole number of points")?;
+                if !(crate::reflow::MIN_SIZE..=crate::reflow::MAX_SIZE).contains(&size) {
+                    return Err(format!("reflow_size must be {} to {}", crate::reflow::MIN_SIZE, crate::reflow::MAX_SIZE));
+                }
+                self.reflow_style.size = size;
+            }
             ("shortcut", _) => {
                 let (command, keys) = value.split_once('=').ok_or("shortcut must be <command>=<keys>, <command>= or <command>=default")?;
                 self.set_shortcut(ctx, command.trim(), keys)?;
             }
             ("light_theme" | "dark_theme", _) => {
                 let dark = key == "dark_theme";
-                let known: Vec<&str> = crate::themes::ids(dark).collect();
-                if !known.contains(&value) {
+                let known: Vec<String> = crate::themes::entries(dark, &self.custom_themes).into_iter().map(|(id, _)| id).collect();
+                if !known.iter().any(|id| id == value) {
                     return Err(format!("{key} must be one of {}", known.join(", ")));
                 }
                 *(if dark { &mut self.dark_theme } else { &mut self.light_theme }) = value.to_string();
+            }
+            ("custom_theme", _) => {
+                // `{"name", "dark", "background", "text", "accent"}` with `#rrggbb` colours: saved, then worn in its mode.
+                let theme = custom_theme_param(value)?;
+                if let Some(reason) = crate::themes::refused(&self.custom_themes, &theme) {
+                    return Err(reason.to_owned());
+                }
+                *(if theme.dark { &mut self.dark_theme } else { &mut self.light_theme }) = theme.id();
+                self.custom_themes.push(theme);
+            }
+            ("delete_custom_theme", _) => {
+                let before = self.custom_themes.len();
+                self.custom_themes.retain(|t| t.name != value);
+                if self.custom_themes.len() == before {
+                    return Err(format!("no theme of yours is named {value}"));
+                }
+                self.light_theme = crate::themes::known(&self.light_theme, false, &self.custom_themes);
+                self.dark_theme = crate::themes::known(&self.dark_theme, true, &self.custom_themes);
             }
             ("show_page_edge_shadows", _) => {
                 self.show_page_edge_shadows = value.parse::<bool>().map_err(|_| "show_page_edge_shadows must be true or false")?;
@@ -655,4 +695,23 @@ fn side_name<'a>(value: &'a str, key: &str) -> Result<&'a str, String> {
         "left" | "right" => Ok(value),
         _ => Err(format!("{key} must be left or right")),
     }
+}
+
+/// The theme a `custom_theme` value describes: JSON with `name`, `dark` and `#rrggbb` `background`, `text` and `accent`.
+fn custom_theme_param(value: &str) -> Result<crate::themes::CustomTheme, String> {
+    let usage = "custom_theme must be JSON: {\"name\", \"dark\", \"background\", \"text\", \"accent\"} with #rrggbb colours";
+    let v: serde_json::Value = serde_json::from_str(value).map_err(|_| usage)?;
+    let colour = |key: &str| -> Result<[u8; 3], String> {
+        let text = v.get(key).and_then(serde_json::Value::as_str).ok_or(usage)?;
+        let hex = text.strip_prefix('#').filter(|h| h.len() == 6 && h.is_ascii()).ok_or(usage)?;
+        let byte = |i: usize| u8::from_str_radix(&hex[i..i + 2], 16).map_err(|_| usage.to_owned());
+        Ok([byte(0)?, byte(2)?, byte(4)?])
+    };
+    Ok(crate::themes::CustomTheme {
+        name: crate::themes::clean_name(v.get("name").and_then(serde_json::Value::as_str).ok_or(usage)?),
+        dark: v.get("dark").and_then(serde_json::Value::as_bool).unwrap_or(false),
+        background: colour("background")?,
+        text: colour("text")?,
+        accent: colour("accent")?,
+    })
 }

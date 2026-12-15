@@ -202,6 +202,21 @@ impl MyAppApp {
         ctx.request_repaint();
     }
 
+    /// View › Reflow text and the reading profiles.
+    fn run_reading_command(&mut self, fired: &Fired) {
+        match fired.command.id.as_str() {
+            crate::menus::REFLOW => self.toggle_reflow(),
+            crate::menus::NEXT_PROFILE => self.next_reading_profile(),
+            _ => {
+                if let Some(id) = crate::menus::reading_profile(&fired.command).map(str::to_owned)
+                    && let Err(e) = self.use_reading_profile(&id)
+                {
+                    self.notify(e);
+                }
+            }
+        }
+    }
+
     /// The handlers of the catalog ids that are not registered engine commands. `false` when
     /// `fired` is not one of them.
     fn run_catalog_command(&mut self, ctx: &egui::Context, fired: &Fired) -> bool {
@@ -268,6 +283,7 @@ impl MyAppApp {
                 self.move_navigation(ctx, active, id);
             }
             crate::menus::SIDEBAR => crate::side_panels::toggle_left_sidebar(self),
+            crate::menus::REFLOW | crate::menus::NEXT_PROFILE | crate::menus::READING_PROFILE => self.run_reading_command(fired),
             "home.unpin_tool" => {
                 // PLAN: assumed params `{ "tool": <group id> }` and `MyAppApp::unpin_tool(&mut self, &str)` (pdf-chrome-w9).
                 if let Some(tool) = fired.command.params.get("tool").and_then(|t| t.as_str()) {

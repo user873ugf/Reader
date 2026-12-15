@@ -138,6 +138,15 @@ impl crate::MyAppApp {
                 crate::QuickTool::Comment(t) => t.command().trim_start_matches("comment.").to_string(),
             },
             "home": self.active.is_none(),
+            // The reading profile the active document shows, and its reflowed text while the reflow view is on.
+            "reading_profile": self.active_reading_colors().map(|c| crate::reading::id_of(&self.reading_profiles, c).unwrap_or_else(|| "custom".into())),
+            "reading_profiles": crate::reading::all(&self.reading_profiles).into_iter().map(|(id, ..)| id).collect::<Vec<_>>(),
+            "reflow": self.reflow_state().map(|(text, top_page)| json!({
+                "text": text,
+                "top_page": top_page,
+                "font": self.reflow_style.font.id(),
+                "size": self.reflow_style.size,
+            })),
             "mode": format!("{:?}", self.mode),
             "default_mode": self.default_mode,
             "show_form_field_reminder": self.show_form_field_reminder,
@@ -166,6 +175,7 @@ impl crate::MyAppApp {
             "theme_id": self.root_env(ctx).theme_id().as_str(),
             "light_theme": self.light_theme,
             "dark_theme": self.dark_theme,
+            "custom_themes": self.custom_themes,
             "show_page_edge_shadows": self.show_page_edge_shadows,
             "shortcuts": self.shortcut_overrides.iter().map(|(command, keys)| (command.to_string(), json!(keys))).collect::<serde_json::Map<_, _>>(),
             "rulers": self.show_rulers,

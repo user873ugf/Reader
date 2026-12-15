@@ -109,6 +109,8 @@ pub(crate) mod icons;
 pub(crate) mod notices;
 mod persist;
 mod platform;
+pub mod reading;
+pub mod reflow;
 #[cfg(not(target_arch = "wasm32"))]
 mod script_dialog;
 mod state;
@@ -371,9 +373,17 @@ pub struct MyAppApp {
     pub light_theme: String,
     /// Settings ▸ Appearance ▸ Dark theme: the id of one of [`themes`]' dark themes.
     pub dark_theme: String,
+    /// Settings ▸ Appearance ▸ Your themes: the interface themes the person made.
+    pub custom_themes: Vec<themes::CustomTheme>,
     /// The reading-colours preference (Preferences ▸ Reading colours): applied to every open
     /// document, and documents open with it (Acrobat's Replace Document Colors).
     pub reading_colors: myapp_render::ReadingColors,
+    /// The reading profiles the person saved (Settings ▸ Reading), after the built-in ones.
+    pub reading_profiles: Vec<reading::ReadingProfile>,
+    /// The profile picked for a file (View ▸ Reading profile), which it opens with again.
+    pub(crate) remembered_profiles: reading::RememberedProfiles,
+    /// How the reflow view sets text (Settings ▸ Reading ▸ Reflow view).
+    pub reflow_style: reflow::ReflowStyle,
     /// App-wide page decoration only; never part of a PDF edit or render request.
     pub show_page_edge_shadows: bool,
     /// View ▸ Show/Hide ▸ Rulers: horizontal and vertical rulers around the page area.
