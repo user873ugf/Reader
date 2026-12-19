@@ -242,7 +242,14 @@ const WINDOW: &[&str] = &["view.next_tab", "view.previous_tab"];
 const SETTINGS: &[&str] = &["app.preferences", "help.shortcuts", SEP, "help.check_updates", "help.about"];
 /// The settings window's tabs the Settings menu opens with `app.preferences` and a `tab`, after General: the page id
 /// and the English label.
-const SETTINGS_TABS: &[(&str, &str)] = &[("appearance", "Appearance"), ("documents", "Documents"), ("comment", "Advanced"), ("about", "About")];
+const SETTINGS_TABS: &[(&str, &str)] = &[
+    ("appearance", "Appearance"),
+    ("reading", "Reading"),
+    ("documents", "Documents"),
+    ("library", "Library"),
+    ("comment", "Advanced"),
+    ("about", "About"),
+];
 
 /// Where the menu bar lists command `id`: the English titles of its menu and submenu, top menu first,
 /// as [`MenuBar`] builds them. The shortcuts window groups its rows by them. `None` for a command

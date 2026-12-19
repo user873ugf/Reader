@@ -176,6 +176,8 @@ impl crate::MyAppApp {
             "light_theme": self.light_theme,
             "dark_theme": self.dark_theme,
             "custom_themes": self.custom_themes,
+            // Settings › Library and the shelf Home shows: its sections, and the books of the section chosen as shown.
+            "library": self.library_state(),
             "show_page_edge_shadows": self.show_page_edge_shadows,
             "shortcuts": self.shortcut_overrides.iter().map(|(command, keys)| (command.to_string(), json!(keys))).collect::<serde_json::Map<_, _>>(),
             "rulers": self.show_rulers,

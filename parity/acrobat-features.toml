@@ -10618,3 +10618,15 @@ commands = []
 tools = []
 evidence = []
 notes = ""
+
+[[feature]]
+id = "home.library"
+title = "A library of the PDFs in a folder, with covers, sections and reading progress"
+area = "B"
+tier = "P2"
+milestone = "M4"
+status = "shipped"
+commands = []
+tools = []
+evidence = ["crates/ui-egui/tests/it/library.rs::choosing_a_library_folder_on_home_shows_its_sections_and_books", "crates/ui-egui/tests/it/library.rs::a_section_shows_its_books_and_those_of_its_subsections", "crates/ui-egui/tests/it/library.rs::search_and_order_change_what_the_shelf_shows", "crates/ui-egui/tests/it/library.rs::opening_a_book_from_the_shelf_shows_how_far_it_was_read", "crates/ui-egui/tests/it/library.rs::the_library_folder_survives_a_restart_and_settings_can_stop_using_it", "crates/ui-egui/src/library/scan.rs::titles_fall_back_to_the_file_name_when_the_pdf_has_none"]
+notes = "Settings › Library, or Choose library folder… on Home: the folder's subfolders are the library's sections (to 8 levels), its PDFs the books. Home then shows the sections and the pinned folders on the side, Continue reading (the recent files with their covers), the pinned tools and the shelf: each book's first page as its cover, its title and author from the PDF's own data or else from a file name like 'Author - Title.pdf', and a bar for how far it was read. Search over title, author and file name; order by title, author, recently added or recently read; a cover size slider; hover shows pages, size, the page reached and when it was added. The folder is read again every few seconds while Home shows; covers and titles are kept in the app's cache folder and the library's files are only read. Automation: ui.set library_root, library_section, library_sort, library_search, library_zoom; ui.state library. Not yet: editing a book's title or author, formats other than PDF."
