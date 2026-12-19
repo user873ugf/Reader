@@ -116,9 +116,9 @@ fn draw(path: &str) -> Result<egui::ColorImage, LoadFailure> {
         return Err(LoadFailure::Unreadable);
     }
     // Premultiplied colour laid over white paper: the cover is opaque.
-    let pixels = out.rgba.chunks_exact(4).map(|p| {
-        let over = 255 - p[3];
-        egui::Color32::from_rgb(p[0].saturating_add(over), p[1].saturating_add(over), p[2].saturating_add(over))
+    let pixels = out.rgba.as_chunks::<4>().0.iter().map(|&[r, g, b, a]| {
+        let over = 255 - a;
+        egui::Color32::from_rgb(r.saturating_add(over), g.saturating_add(over), b.saturating_add(over))
     });
     Ok(egui::ColorImage { size: [w, h], source_size: egui::vec2(w as f32, h as f32), pixels: pixels.collect() })
 }
