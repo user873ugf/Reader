@@ -298,6 +298,8 @@ impl MyAppApp {
         }
         // A workspace from before the page navigation was a panel gets it where its controls were.
         crate::side_panels::add_navigation(self, s.rail_controls_top.unwrap_or(false));
+        // And one from before a side panel existed gets it, so every side panel opens and closes.
+        crate::side_panels::add_missing_side_panels(self);
         // And one from before the left sidebar gets it, once: the person may move the panels back afterwards.
         if s.dock.is_some() && s.left_sidebar != Some(true) {
             crate::side_panels::add_left_sidebar(self);
