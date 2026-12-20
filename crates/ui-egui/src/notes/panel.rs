@@ -158,6 +158,8 @@ struct Asked {
     citations: Option<bool>,
     /// A citation's page link was clicked: go to that page (0-based).
     page: Option<usize>,
+    /// Show the note's file in the file manager.
+    reveal: bool,
 }
 
 /// The selection of the editor as egui keeps it (anchor, caret, in chars).
@@ -595,6 +597,22 @@ pub(crate) fn show(app: &mut MyAppApp, ui: &mut Ui) {
             asked.citations = Some(citations);
         }
     });
+    // Where the note is kept, so the person sees it belongs to this book and can find the file.
+    if let Some(file) = open.file.as_deref() {
+        let name = file.file_name().map_or_else(String::new, |n| n.to_string_lossy().into_owned());
+        ui.horizontal_wrapped(|ui| {
+            if file.exists() {
+                let shown = crate::i18n::fmt(tl!("Note file: {name}"), &[("name", &name)]);
+                Text::new(shown).shade(Shade::Faint).tooltip(file.to_string_lossy().into_owned()).show(ui);
+                if IconButton::new(IconId::new("folder")).label(tl!("Show the note file in its folder")).show(ui).clicked() {
+                    asked.reveal = true;
+                }
+            } else {
+                let shown = crate::i18n::fmt(tl!("{name} is created when you write the first words."), &[("name", &name)]);
+                Text::new(shown).shade(Shade::Faint).tooltip(file.to_string_lossy().into_owned()).show(ui);
+            }
+        });
+    }
     let style = app.notes.style;
     let folder: Option<PathBuf> = open.file.as_ref().and_then(|f| f.parent().map(Path::to_path_buf));
     if !reading_now {
@@ -647,6 +665,12 @@ pub(crate) fn show(app: &mut MyAppApp, ui: &mut Ui) {
         && let Some(view) = app.views.get_mut(index)
     {
         view.go_to_page(page);
+    }
+    #[cfg(not(target_arch = "wasm32"))]
+    if asked.reveal
+        && let Some(file) = app.notes.open.as_ref().and_then(|o| o.file.clone())
+    {
+        crate::menus::tab_context::reveal_on_jobs(app, file);
     }
     if let Some(format) = asked.export {
         app.pick_note_export(format);

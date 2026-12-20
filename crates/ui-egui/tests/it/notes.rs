@@ -94,11 +94,14 @@ fn a_note_is_written_beside_the_library_and_comes_back_with_the_book() {
     let before = std::fs::read(shelf.book()).unwrap();
     let mut s = session(&shelf);
     assert_eq!(s.notes()["text"], "", "a book without a note starts with an empty one");
+    assert!(s.h.query_by_label_contains("Plato.md is created when you write").is_some(), "the panel says where the note will be");
     s.h.set_option("note_text", "# Republic\n\nJustice is **harmony**.").unwrap();
     s.wait_for_save();
     let file = shelf.0.join("_Notes/Essays/Plato.md");
     assert_eq!(std::fs::read_to_string(&file).unwrap(), "# Republic\n\nJustice is **harmony**.");
     assert_eq!(std::fs::read(shelf.book()).unwrap(), before, "the book itself is never changed");
+    s.h.run_steps(2);
+    assert!(s.h.query_by_label_contains("Note file: Plato.md").is_some(), "the panel names the note's file once it exists");
     drop(s);
 
     let s = session(&shelf);
