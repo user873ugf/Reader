@@ -115,7 +115,7 @@ weezl = "0.2"
 # CCITT Group 4 encoding (myapp-filters); already in the tree through tiff.
 fax = "0.2.7"
 # Independent CCITT and JBIG2 codecs, already in the tree through hayro.
-hayro-ccitt = "0.6"
+hayro-ccitt = "0.3"
 hayro-jbig2 = "0.3"
 
 # foundation
