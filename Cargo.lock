@@ -2187,7 +2187,7 @@ version = "0.1.0"
 source = "git+https://github.com/storytold/craft-libs?rev=9888a585552d872ec94734daf064f96a0a25c41e#9888a585552d872ec94734daf064f96a0a25c41e"
 dependencies = [
  "fax",
- "hayro-ccitt 0.3.0",
+ "hayro-ccitt",
  "hayro-jbig2",
  "thiserror 2.0.21",
 ]
@@ -4188,12 +4188,6 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "9f4d0e94ddd48749f06bbe4e5389fb9799a0c45bcaf00495042076ef05e3241a"
 
 [[package]]
-name = "hayro-ccitt"
-version = "0.6.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "7386a71562102ab9cdf8c0d48b30112f0fcd44660539c6b671a1d48a91c58833"
-
-[[package]]
 name = "hayro-cmap"
 version = "0.1.0"
 source = "git+https://github.com/storytold/craft-libs?rev=9888a585552d872ec94734daf064f96a0a25c41e#9888a585552d872ec94734daf064f96a0a25c41e"
@@ -4226,7 +4220,7 @@ version = "0.3.0"
 source = "git+https://github.com/storytold/craft-libs?rev=9888a585552d872ec94734daf064f96a0a25c41e#9888a585552d872ec94734daf064f96a0a25c41e"
 dependencies = [
  "fearless_simd",
- "hayro-ccitt 0.3.0",
+ "hayro-ccitt",
 ]
 
 [[package]]
@@ -4249,7 +4243,7 @@ version = "0.7.2"
 source = "git+https://github.com/storytold/craft-libs?rev=9888a585552d872ec94734daf064f96a0a25c41e#9888a585552d872ec94734daf064f96a0a25c41e"
 dependencies = [
  "flate2",
- "hayro-ccitt 0.3.0",
+ "hayro-ccitt",
  "hayro-jbig2",
  "hayro-jpeg2000",
  "memchr",
@@ -5498,7 +5492,7 @@ dependencies = [
  "craft-jpeg",
  "craft-tiff",
  "encoding_rs",
- "hayro-ccitt 0.6.0",
+ "hayro-ccitt",
  "hayro-syntax",
  "image",
  "myapp-cos",
@@ -5616,9 +5610,9 @@ version = "0.23.1"
 dependencies = [
  "craft-fonts-build",
  "craft-pdf",
- "harfrust 0.13.3",
+ "harfrust 0.12.0",
  "myapp-cos",
- "skrifa 0.47.0",
+ "skrifa 0.44.0",
  "unicode-bidi",
 ]
 
