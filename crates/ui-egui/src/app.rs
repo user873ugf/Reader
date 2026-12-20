@@ -297,6 +297,8 @@ impl MyAppApp {
             dock_shown: Default::default(),
             command_states: Default::default(),
             rail_side: craft::behavior::DockSide::End,
+            navigation_size: crate::chrome::view_rail::NavSize::Normal,
+            navigation_centred: false,
             navigation_rect: None,
             toolbar_clears_navigation: false,
             page_area_left: None,

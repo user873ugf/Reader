@@ -180,6 +180,9 @@ impl crate::MyAppApp {
             "library": self.library_state(),
             // The note the Notes panel shows, and Settings › Notes.
             "notes": self.notes_state(),
+            // Settings › General: the page navigation's size and whether its bar centres its controls.
+            "navigation_size": self.navigation_size.name(),
+            "navigation_centred": self.navigation_centred,
             "show_page_edge_shadows": self.show_page_edge_shadows,
             "shortcuts": self.shortcut_overrides.iter().map(|(command, keys)| (command.to_string(), json!(keys))).collect::<serde_json::Map<_, _>>(),
             "rulers": self.show_rulers,

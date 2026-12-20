@@ -254,6 +254,8 @@ pub const COMMANDS: &[CommandSpec] = &[
     c("comment.paste", "Paste comments", EDIT, None, Annotate, "clipboard-paste"),
     c("edit.column_select", "Column select", EDIT, None, Document, "text-select"),
     c("edit.snapshot", "Take a snapshot", EDIT, None, Copying, "camera"),
+    // The selected text of the page goes into the book's note as a quote linked to its page (the Notes panel).
+    c("notes.quote", "Quote in note", EDIT, None, Copying, "message-square-quote"),
     c("view.full_screen", "Full screen mode", VIEW, Some(Shortcut::cmd("L")), Document, "maximize"),
     // The window fills the screen and keeps its menu bar and panels (#7954): F11, as in browsers
     // and most desktop apps. macOS keeps its own ⌃⌘F and green button, so F11 stays unbound there.

@@ -155,6 +155,8 @@ const EDIT: &[&str] = &[
     "comment.copy",
     "comment.paste",
     SEP,
+    "notes.quote",
+    SEP,
     SELECT_ALL,
     SEP,
     "edit.find",
@@ -437,7 +439,7 @@ impl MyAppApp {
             PANELS
                 .iter()
                 .map(|(_, name, label)| {
-                    Item::new(CommandRef::with_params(PANEL, serde_json::json!({ "panel": name })), tl!(label)).radio(false).into()
+                    Item::new(CommandRef::with_params(PANEL, serde_json::json!({ "panel": name })), tl!(label)).check(false).into()
                 })
                 .collect(),
         ));

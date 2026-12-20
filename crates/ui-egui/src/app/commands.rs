@@ -217,6 +217,14 @@ impl MyAppApp {
         }
     }
 
+    /// View › Side panels: a panel's item opens it, or closes it when it shows.
+    pub(crate) fn toggle_menu_panel(&mut self, panel: Option<RightPanel>) {
+        match panel {
+            Some(panel) if crate::side_panels::panel_shows(self, panel) => crate::side_panels::close_side_panel(self, panel),
+            panel => self.choose_right_panel(panel),
+        }
+    }
+
     /// F4: closes the side panel, or reopens the one open last.
     pub(crate) fn toggle_side_panel(&mut self) {
         self.choose_right_panel(if self.right().is_some() { None } else { Some(self.last_right) });

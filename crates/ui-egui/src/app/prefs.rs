@@ -195,6 +195,8 @@ impl MyAppApp {
             reflow_style: Some(self.reflow_style),
             notes_style: Some(self.notes.style),
             notes_reading: Some(self.notes.reading),
+            navigation_size: Some(self.navigation_size.name().to_owned()),
+            navigation_centred: Some(self.navigation_centred),
             ui_scale: self.ui_scale.map(f64::from),
             date_format: Some(self.session.date_format().to_string()),
             date_language: self.session.date_language().map(str::to_string),
@@ -598,6 +600,12 @@ impl MyAppApp {
         }
         if let Some(reading) = v.notes_reading {
             self.notes.reading = reading;
+        }
+        if let Some(size) = v.navigation_size.as_deref().and_then(crate::chrome::view_rail::NavSize::parse) {
+            self.navigation_size = size;
+        }
+        if let Some(centred) = v.navigation_centred {
+            self.navigation_centred = centred;
         }
         // A size out of range follows the system, and so does none: TOML has no null to save it as.
         self.ui_scale = v.ui_scale.and_then(ui_scale::valid);

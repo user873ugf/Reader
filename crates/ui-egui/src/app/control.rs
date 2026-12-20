@@ -79,6 +79,10 @@ impl MyAppApp {
         let view = self.active.and_then(|i| self.views.get_mut(i));
         match (key, view) {
             ("hotbar-tools", _) => self.hotbar.set_tools(value)?,
+            ("navigation_size", _) => {
+                self.navigation_size = crate::chrome::view_rail::NavSize::parse(value).ok_or("navigation_size must be small or normal")?;
+            }
+            ("navigation_centred", _) => self.navigation_centred = value.parse().map_err(|_| "navigation_centred must be true or false")?,
             ("language", _) => {
                 let language = i18n::normalize_pref(value).ok_or_else(|| {
                     let codes: Vec<&str> = std::iter::once(i18n::AUTO).chain(i18n::Lang::all().map(i18n::Lang::code)).collect();

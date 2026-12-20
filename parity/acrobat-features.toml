@@ -10640,5 +10640,29 @@ milestone = "M4"
 status = "shipped"
 commands = []
 tools = []
-evidence = ["crates/ui-egui/tests/it/notes.rs::a_note_is_written_beside_the_library_and_comes_back_with_the_book", "crates/ui-egui/tests/it/notes.rs::enter_in_a_list_starts_the_next_item", "crates/ui-egui/tests/it/notes.rs::a_block_from_the_menu_goes_on_a_line_of_its_own", "crates/ui-egui/tests/it/notes.rs::settings_change_how_notes_look_and_keep_it", "crates/ui-egui/src/notes/mod.rs::a_moved_book_finds_its_note_by_its_fingerprint", "crates/ui-egui/src/notes/markdown.rs::wrapping_twice_takes_the_marks_off"]
-notes = "View › Notes or the Notes button on the side rail opens the active book's note beside the page. The editor writes Markdown with its formatting shown as you type (headings, bold, italic, underline, strikethrough, highlight, text colour, code, links, bulleted, numbered and to-do lists, quotes, callouts, code blocks, tables, dividers, pictures from a file), a toolbar, a \"/\" menu at the start of a line, Ctrl/Cmd+B, I, U and K, and Enter continuing a list; Read shows the note without its marks and ticks to-dos. Each note is a .md file in a _Notes folder inside the library (mirroring its sections) or in the app's notes folder, found again by the file's fingerprint after a rename or move; pictures go in a folder beside it; it is saved a second after typing stops and when the app closes; the PDF is never changed. Settings › Library sets text size, line spacing, widest line and a typewriter font. Automation: ui.set panel notes, note_text, note_block, note_reading, note_size, note_spacing, note_width, note_mono; ui.state notes. Not yet: pasting or dragging pictures in, a format bar over the selection, citations from the page and export."
+evidence = ["crates/ui-egui/tests/it/notes.rs::a_note_is_written_beside_the_library_and_comes_back_with_the_book", "crates/ui-egui/tests/it/notes.rs::enter_in_a_list_starts_the_next_item", "crates/ui-egui/tests/it/notes.rs::a_block_from_the_menu_goes_on_a_line_of_its_own", "crates/ui-egui/tests/it/notes.rs::settings_change_how_notes_look_and_keep_it", "crates/ui-egui/src/notes/mod.rs::a_moved_book_finds_its_note_by_its_fingerprint", "crates/ui-egui/src/notes/markdown.rs::wrapping_twice_takes_the_marks_off", "crates/ui-egui/src/notes/mod.rs::a_document_without_a_file_keeps_a_note_by_its_contents"]
+notes = "View › Notes or the Notes button on the side rail opens the active book's note beside the page. The editor writes Markdown with its formatting shown as you type (headings, bold, italic, underline, strikethrough, highlight, text colour, code, links, bulleted, numbered and to-do lists, quotes, callouts, code blocks, tables, dividers, pictures from a file), a toolbar, a \"/\" menu at the start of a line, Ctrl/Cmd+B, I, U and K, and Enter continuing a list; Read shows the note without its marks and ticks to-dos. Each note is a .md file in a _Notes folder inside the library (mirroring its sections) or in the app's notes folder (for a book on any disk, network share or cloud drive folder), found again by the file's fingerprint after a rename or move; a document with no file on this computer gets a note by the fingerprint of its contents, kept when it is saved; pictures go in a folder beside it; it is saved a second after typing stops and when the app closes; the PDF is never changed. Settings › Library sets text size, line spacing, widest line and a typewriter font. Automation: ui.set panel notes, note_text, note_block, note_reading, note_size, note_spacing, note_width, note_mono; ui.state notes. Not yet: pasting or dragging pictures in, a format bar over the selection."
+
+[[feature]]
+id = "notes.citations-export"
+title = "Quote the page in a note with a link back to it, and export notes as Markdown, HTML, Word or PDF"
+area = "B"
+tier = "P2"
+milestone = "M4"
+status = "shipped"
+commands = ["notes.quote"]
+tools = []
+evidence = ["crates/ui-egui/tests/it/notes.rs::a_quoted_passage_links_its_page_and_the_note_exports", "crates/ui-egui/tests/it/notes.rs::quote_in_note_needs_selected_text", "crates/ui-egui/src/notes/export.rs::a_quote_links_to_its_page", "crates/ui-egui/src/notes/export.rs::citations_go_out_as_their_page_or_not_at_all", "crates/ui-egui/src/notes/export.rs::the_web_page_has_the_notes_formatting", "crates/export/src/notes.rs::a_note_becomes_a_word_document_with_its_text"]
+notes = "Edit › Quote in note, or Quote in note on the page's right-click menu with text selected, puts the text at the end of the book's note as a quote ending in a link to its page (p. and the page's label); in the note's Read view a click on the quote goes to that page. The Notes panel's Export button writes the note as Markdown, a web page (pictures inside it), a Word document or a PDF (its text without formatting); Quotes in export leaves the quotes out when off, and kept quotes read as their page number. Automation: ui.set note_quote, note_citations, note_export (a path ending in .md, .html, .docx or .pdf). Not yet: a mark in the page's margin where a passage was quoted, exporting every note of a library section at once, formatting in the PDF."
+
+[[feature]]
+id = "view.page-navigation-size"
+title = "Page navigation controls at a smaller size, and centred in the bar above or below the page"
+area = "A"
+tier = "P2"
+milestone = "M4"
+status = "shipped"
+commands = []
+tools = []
+evidence = ["crates/ui-egui/tests/it/ui.rs::the_page_navigation_bar_centres_and_shrinks"]
+notes = "Settings › General › Page navigation size (Small or Normal) and Centre the page navigation bar; both persist. Automation: ui.set navigation_size, navigation_centred; ui.state navigation_size, navigation_centred. Not yet: controls larger than the interface's standard size, which the framework does not offer."
