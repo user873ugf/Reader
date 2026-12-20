@@ -73,6 +73,9 @@ impl MyAppApp {
         if key.starts_with("library_") {
             return self.set_library_option(key, value);
         }
+        if key.starts_with("note_") {
+            return self.set_notes_option(key, value, ctx.input(|i| i.time));
+        }
         let view = self.active.and_then(|i| self.views.get_mut(i));
         match (key, view) {
             ("hotbar-tools", _) => self.hotbar.set_tools(value)?,
@@ -182,6 +185,7 @@ impl MyAppApp {
                     "tags" => Some(RightPanel::Tags),
                     "search" => Some(RightPanel::Search),
                     "compare" => Some(RightPanel::Compare),
+                    "notes" => Some(RightPanel::Notes),
                     "none" => None,
                     other => return Err(format!("unknown panel {other}")),
                 };

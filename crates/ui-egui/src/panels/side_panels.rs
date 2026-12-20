@@ -65,6 +65,8 @@ pub enum PanelId {
     Search,
     /// [`RightPanel::Compare`].
     Compare,
+    /// [`RightPanel::Notes`].
+    Notes,
 }
 
 /// The side panels of the left sidebar, in its tab order: the page thumbnails and the outline (bookmarks). The rest
@@ -72,7 +74,7 @@ pub enum PanelId {
 const SIDEBAR: [PanelId; 2] = [PanelId::Pages, PanelId::Bookmarks];
 
 /// The side panels, in the order the rail lists them.
-const SIDE: [PanelId; 11] = [
+const SIDE: [PanelId; 12] = [
     PanelId::Comments,
     PanelId::Bookmarks,
     PanelId::Pages,
@@ -84,6 +86,7 @@ const SIDE: [PanelId; 11] = [
     PanelId::Tags,
     PanelId::Search,
     PanelId::Compare,
+    PanelId::Notes,
 ];
 
 impl PanelId {
@@ -105,6 +108,7 @@ impl PanelId {
             Self::Tags => "tags",
             Self::Search => "search",
             Self::Compare => "compare",
+            Self::Notes => "notes",
         }
     }
 
@@ -127,6 +131,7 @@ impl PanelId {
             Self::Tags => RightPanel::Tags,
             Self::Search => RightPanel::Search,
             Self::Compare => RightPanel::Compare,
+            Self::Notes => RightPanel::Notes,
             Self::Tools | Self::Toolbar | Self::Navigation | Self::Document => return None,
         })
     }
@@ -147,6 +152,7 @@ impl From<RightPanel> for PanelId {
             RightPanel::Tags => Self::Tags,
             RightPanel::Search => Self::Search,
             RightPanel::Compare => Self::Compare,
+            RightPanel::Notes => Self::Notes,
         }
     }
 }
@@ -402,6 +408,7 @@ fn side_label(panel: RightPanel) -> String {
         RightPanel::Tags => "Tags",
         RightPanel::Search => "Search",
         RightPanel::Compare => "Compare",
+        RightPanel::Notes => "Notes",
     };
     crate::i18n::t(title).to_owned()
 }
@@ -420,6 +427,7 @@ fn side_icon(panel: RightPanel) -> &'static str {
         RightPanel::Tags => "tag",
         RightPanel::Search => "search",
         RightPanel::Compare => "git-compare",
+        RightPanel::Notes => "sticky-note",
     }
 }
 

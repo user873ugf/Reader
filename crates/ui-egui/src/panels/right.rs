@@ -36,6 +36,11 @@ pub fn panel_body(app: &mut MyAppApp, ui: &mut egui::Ui, cx: &mut BodyCx<'_>, pa
         RightPanel::Attachments => super::attachments::show(app, ui, cx),
         RightPanel::Fields => super::fields::show(app, ui),
         RightPanel::Search => super::search_ui::show(app, ui),
+        #[cfg(not(target_arch = "wasm32"))]
+        RightPanel::Notes => {
+            crate::notes::panel::show(app, ui);
+            PanelResult::default()
+        }
         _ => PanelResult::default(),
     };
     let mut sig_action: Option<crate::sign_ui::PanelAction> = None;
