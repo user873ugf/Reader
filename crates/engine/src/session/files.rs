@@ -54,6 +54,12 @@ impl Session {
         self.write_new(&myapp_create::from_text(title, text, myapp_create::LETTER, 11.0)?)
     }
 
+    /// A PDF of a note's text, as the Notes panel exports it: set like a report ([`Self::create_report`]), so a note
+    /// in any language is written whole.
+    pub fn create_note_pdf(&self, title: &str, text: &str) -> Result<Arc<Vec<u8>>, EditError> {
+        self.create_report(title, text)
+    }
+
     /// [`Self::create_from_text`] for a report MyApp writes from documents (comment summaries,
     /// compare reports), which can quote any language: when the bundled Inter face can't draw it
     /// all, characters Helvetica can't draw are written as `[U+XXXX]`, and the report's first line

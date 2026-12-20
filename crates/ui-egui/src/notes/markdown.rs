@@ -669,6 +669,26 @@ pub fn pictures(text: &str) -> Vec<String> {
     out
 }
 
+/// `%20` and the like in a picture's path, decoded.
+pub fn decode_target(target: &str) -> String {
+    let target = target.trim_start_matches('<').trim_end_matches('>');
+    let bytes = target.as_bytes();
+    let mut out = Vec::with_capacity(bytes.len());
+    let mut i = 0;
+    while i < bytes.len() {
+        if bytes[i] == b'%'
+            && let Some(byte) = target.get(i + 1..i + 3).and_then(|h| u8::from_str_radix(h, 16).ok())
+        {
+            out.push(byte);
+            i += 3;
+        } else {
+            out.push(bytes[i]);
+            i += 1;
+        }
+    }
+    String::from_utf8_lossy(&out).into_owned()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

@@ -94,11 +94,14 @@ fn a_note_is_written_beside_the_library_and_comes_back_with_the_book() {
     let before = std::fs::read(shelf.book()).unwrap();
     let mut s = session(&shelf);
     assert_eq!(s.notes()["text"], "", "a book without a note starts with an empty one");
+    assert!(s.h.query_by_label_contains("Plato.md is created when you write").is_some(), "the panel says where the note will be");
     s.h.set_option("note_text", "# Republic\n\nJustice is **harmony**.").unwrap();
     s.wait_for_save();
     let file = shelf.0.join("_Notes/Essays/Plato.md");
     assert_eq!(std::fs::read_to_string(&file).unwrap(), "# Republic\n\nJustice is **harmony**.");
     assert_eq!(std::fs::read(shelf.book()).unwrap(), before, "the book itself is never changed");
+    s.h.run_steps(2);
+    assert!(s.h.query_by_label_contains("Note file: Plato.md").is_some(), "the panel names the note's file once it exists");
     drop(s);
 
     let s = session(&shelf);
@@ -152,4 +155,55 @@ fn settings_change_how_notes_look_and_keep_it() {
     s.h.run_steps(3);
     crate::support::settings_tab(&mut s.h, "Library");
     s.h.get_by_role_and_label(Role::SpinButton, "Widest line (pt)");
+}
+
+/// Text selected on a page goes into the note as a quote linked to its page; the note then goes out as Markdown, a web
+/// page, Word and PDF, with its quotes or without them.
+#[test]
+fn a_quoted_passage_links_its_page_and_the_note_exports() {
+    let shelf = Shelf::new("quote");
+    let mut s = session(&shelf);
+    s.h.set_option("note_text", "# Fox\n\nMy own thought.").unwrap();
+    s.h.set_option("page", "2").unwrap();
+    s.settle();
+    s.h.set_option("select-text", "2:4-8").unwrap();
+    s.settle();
+    s.h.set_option("note_quote", "").unwrap();
+    s.settle();
+    let text = s.notes()["text"].as_str().unwrap().to_owned();
+    assert!(text.starts_with("# Fox\n\nMy own thought."), "the note keeps what it had: {text:?}");
+    let quote: Vec<&str> = text.lines().filter(|l| l.starts_with("> ")).collect();
+    assert!(quote.iter().any(|l| l.contains("quick")), "the selected words are quoted: {text:?}");
+    assert!(quote.iter().any(|l| l.contains("(#page=2)")), "the quote links to its page: {text:?}");
+
+    let out = shelf.0.join("out");
+    std::fs::create_dir_all(&out).unwrap();
+    for name in ["note.md", "note.html", "note.docx", "note.pdf"] {
+        s.h.set_option("note_export", &out.join(name).to_string_lossy()).unwrap();
+        assert!(std::fs::metadata(out.join(name)).is_ok_and(|m| m.len() > 0), "{name} is written");
+    }
+    let md = std::fs::read_to_string(out.join("note.md")).unwrap();
+    assert!(md.contains("quick") && md.contains("p. 2") && !md.contains("#page="), "the citation reads as its page: {md:?}");
+    let html = std::fs::read_to_string(out.join("note.html")).unwrap();
+    assert!(html.contains("<h1>Fox</h1>") && html.contains("<blockquote>"));
+    assert!(std::fs::read(out.join("note.pdf")).unwrap().starts_with(b"%PDF"));
+
+    s.h.set_option("note_citations", "false").unwrap();
+    s.h.set_option("note_export", &out.join("bare.md").to_string_lossy()).unwrap();
+    let bare = std::fs::read_to_string(out.join("bare.md")).unwrap();
+    assert!(bare.contains("My own thought.") && !bare.contains("quick"), "without citations the quote stays out: {bare:?}");
+    assert!(s.h.set_option("note_export", &out.join("note.txt").to_string_lossy()).is_err(), "an unknown format is refused");
+}
+
+/// With text selected, the Edit menu's Quote in note runs; without, it is off.
+#[test]
+fn quote_in_note_needs_selected_text() {
+    let shelf = Shelf::new("quote-command");
+    let mut s = session(&shelf);
+    assert!(s.h.set_option("note_quote", "").is_err(), "nothing selected, nothing to quote");
+    s.h.set_option("select-text", "1:4-8").unwrap();
+    s.settle();
+    assert!(s.h.execute("notes.quote"));
+    s.settle();
+    assert!(s.notes()["text"].as_str().is_some_and(|t| t.contains("(#page=1)")));
 }

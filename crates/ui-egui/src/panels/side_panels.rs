@@ -552,7 +552,7 @@ fn refresh_specs(app: &mut MyAppApp, ui: &Ui) {
         specs.toolbar_body_height = Some((measured + sizes.grip - sizes.strip).max(0.0));
     }
     if across_the_page(&app.dock, PanelId::Navigation) {
-        specs.navigation_body_height = Some(crate::chrome::view_rail::bar_height(ui));
+        specs.navigation_body_height = Some(crate::chrome::view_rail::bar_height(ui, app.navigation_size));
     }
     if *app.dock_specs != specs {
         *app.dock_specs = specs;
@@ -607,7 +607,9 @@ impl DockPanels<PanelId> for Panels<'_> {
                 crate::hotbar::show_rail(self.app, ui);
                 Some(rect.height())
             }
-            GroupAt::Measure(width) if panels.contains(&PanelId::Navigation) => Some(crate::chrome::view_rail::column_height(ui, width)),
+            GroupAt::Measure(width) if panels.contains(&PanelId::Navigation) => {
+                Some(crate::chrome::view_rail::column_height(ui, width, self.app.navigation_size))
+            }
             GroupAt::Show(rect) if panels.contains(&PanelId::Navigation) => {
                 self.app.navigation_rect = Some(rect);
                 crate::chrome::view_rail::show_in(self.app, ui, rect);
@@ -811,13 +813,12 @@ pub fn dock(app: &mut MyAppApp, ui: &mut Ui) {
     app.dock_specs = specs;
     app.dock_shown = shown;
     let before = right_of(&app.dock);
-    let actions: Vec<_> = output.actions.into_iter().chain(output.requested).filter_map(keep_rail_icons).collect();
+    let actions: Vec<_> = output.actions.into_iter().chain(output.requested).collect();
     if !actions.is_empty() {
         let open_before = open_sides(&app.dock);
         let dock = Arc::make_mut(&mut app.dock);
         for action in actions {
-            // The area drops what the workspace refuses; one refused here is stale, not the user's mistake.
-            drop(dock.apply(action, false, permissions));
+            apply_action(dock, action);
         }
         // A panel opened from its icon or tab folds the other side column, as one opened by command does.
         if let Some(opened) = open_sides(dock).into_iter().find(|panel| !open_before.contains(panel)) {
@@ -853,13 +854,18 @@ fn toolbar_clear_of_navigation(app: &mut MyAppApp) {
     move_toolbar(app, rect.translate(egui::vec2(0.0, dy)));
 }
 
-/// A side panel's close collapses the rail to its icons instead of taking panels out of the layout, which would drop
-/// their rail icons and leave no way back to them; Close Others in the rail's group closes nothing.
-fn keep_rail_icons(action: Action<PanelId>) -> Option<Action<PanelId>> {
+/// Applies one of the dock area's actions. A side panel's close keeps its icon wherever the person put the panel
+/// ([`hide_side`]) instead of taking it out of the layout, which would drop its rail icon and leave no way back to it;
+/// Close Others in a side panel's group closes nothing.
+fn apply_action(dock: &mut Workspace<PanelId>, action: Action<PanelId>) {
     match action {
-        Action::Close { panel, .. } | Action::CloseGroup { panel, .. } if SIDE.contains(&panel) => Some(Action::set_iconic(panel, true)),
-        Action::CloseOthers { panel, .. } if SIDE.contains(&panel) => None,
-        action => Some(action),
+        Action::Close { panel, .. } | Action::CloseGroup { panel, .. } if SIDE.contains(&panel) => {
+            // A refused close leaves the panel open, as the area showed it.
+            hide_side(dock, panel).ok();
+        }
+        Action::CloseOthers { panel, .. } if SIDE.contains(&panel) => {}
+        // The area drops what the workspace refuses; one refused here is stale, not the user's mistake.
+        action => drop(dock.apply(action, false, permissions)),
     }
 }
 
@@ -889,21 +895,60 @@ fn show_panel(app: &mut MyAppApp, panel: PanelId, visible: bool) -> Result<(), S
 
 /// Shows or hides `panel` in `workspace`. A side panel stays in the layout as an icon of its column: showing it
 /// expands the column with it in front, hiding it collapses the column to its icons. One closed from its tab comes
-/// back to its recorded place first.
+/// back to its recorded place first. A side panel the person moved somewhere that does not fold (beside Tools, among
+/// the page tabs) opens and closes there too.
 fn set_shown(workspace: &mut Workspace<PanelId>, panel: PanelId, visible: bool) -> Result<(), DockError> {
-    let fallback = (panel != PanelId::Toolbar && workspace.layout().contains(&PanelId::Toolbar)).then_some(PanelId::Toolbar);
     if panel.side().is_none() {
+        let fallback = (panel != PanelId::Toolbar && workspace.layout().contains(&PanelId::Toolbar)).then_some(PanelId::Toolbar);
         return workspace.set_visible(panel, visible, fallback, false, permissions);
     }
     if visible {
-        workspace.set_visible(panel, true, fallback, false, permissions)?;
-        workspace.apply(Action::set_iconic(panel, false), false, permissions)?;
+        if !workspace.layout().contains(&panel) {
+            // Back beside the other side panels; the floating toolbar takes no tabs.
+            let anchor = SIDE.into_iter().find(|p| *p != panel && workspace.layout().contains(p));
+            workspace.set_visible(panel, true, anchor, false, permissions)?;
+        } else {
+            workspace.apply(Action::activate(panel), false, permissions)?;
+        }
+        if column_panels(workspace, panel).is_some() {
+            workspace.apply(Action::set_iconic(panel, false), false, permissions)?;
+        }
         return fold_other_side_columns(workspace, panel);
     }
     if workspace.layout().panel_state(&panel) != PanelState::Front {
         return Ok(());
     }
-    workspace.apply(Action::set_iconic(panel, true), false, permissions).map(drop)
+    hide_side(workspace, panel)
+}
+
+/// The panels of the column holding `panel`, `None` for a panel outside every column (among the page tabs).
+fn column_panels(workspace: &Workspace<PanelId>, panel: PanelId) -> Option<Vec<PanelId>> {
+    let layout = workspace.layout();
+    layout.place(&panel).and_then(|place| layout.column(&place).map(|column| column.panels().copied().collect()))
+}
+
+/// Closes the side panel `panel`, keeping its icon: a column of side panels folds to its icons; a panel sharing a
+/// column that does not fold, or among the page tabs, goes back to the folded rail as an icon; with no folded rail to
+/// go to it leaves the layout, and opening it brings it back beside the other side panels.
+fn hide_side(workspace: &mut Workspace<PanelId>, panel: PanelId) -> Result<(), DockError> {
+    let folds = column_panels(workspace, panel).is_some_and(|column| column.iter().all(|p| SIDE.contains(p)));
+    if folds && workspace.apply(Action::set_iconic(panel, true), false, permissions).is_ok() {
+        return Ok(());
+    }
+    let rail = SIDE
+        .into_iter()
+        .filter(|p| *p != panel)
+        .find(|p| workspace.layout().panel_state(p) == PanelState::Open && column_panels(workspace, *p).is_some_and(|c| !c.contains(&panel)));
+    if let Some(anchor) = rail {
+        let mut moved = workspace.clone();
+        if moved.apply(Action::move_beside(panel, anchor, DockPlacement::tab(None)), false, permissions).is_ok()
+            && moved.layout().panel_state(&panel) != PanelState::Front
+        {
+            *workspace = moved;
+            return Ok(());
+        }
+    }
+    workspace.apply(Action::close(panel), false, permissions).map(drop)
 }
 
 /// Folds every other column whose side panel is open to its icons, so one side panel shows at a time: the left
@@ -926,6 +971,21 @@ fn fold_other_side_columns(workspace: &mut Workspace<PanelId>, panel: PanelId) -
 /// The side panel `workspace` has open, `None` when every side panel is closed.
 pub(crate) fn right_of(workspace: &Workspace<PanelId>) -> Option<RightPanel> {
     open_side(workspace).and_then(PanelId::side)
+}
+
+/// Whether the side panel `panel` shows: in front of an expanded column, a window or the page tabs.
+pub(crate) fn panel_shows(app: &MyAppApp, panel: RightPanel) -> bool {
+    app.dock.layout().panel_state(&PanelId::from(panel)) == PanelState::Front
+}
+
+/// Closes the side panel `panel` wherever it shows, keeping its icon, and remembers the choice as the dock's close does.
+pub(crate) fn close_side_panel(app: &mut MyAppApp, panel: RightPanel) {
+    let before = app.right();
+    set_panel_visible(app, PanelId::from(panel), false);
+    let after = app.right();
+    if after != before {
+        app.right_panel_chosen(before, after);
+    }
 }
 
 /// Opens or closes `panel`, telling the user when the dock refuses.
@@ -1691,9 +1751,7 @@ mod tests {
         for close in [Action::close(PanelId::Bookmarks), Action::close_group(PanelId::Bookmarks), Action::close_others(PanelId::Bookmarks)] {
             let mut workspace = default_workspace(DockSide::End);
             set_shown(&mut workspace, PanelId::Bookmarks, true).unwrap();
-            if let Some(action) = keep_rail_icons(close.clone()) {
-                workspace.apply(action, false, permissions).unwrap();
-            }
+            apply_action(&mut workspace, close.clone());
             assert!(SIDE.iter().all(|panel| workspace.layout().contains(panel)), "{close:?} dropped a rail icon");
         }
     }
@@ -1715,5 +1773,49 @@ mod tests {
             show_panel(app, panel, false).unwrap_or_else(|e| panic!("{panel:?} closes: {e}"));
             assert_eq!(open_side(&app.dock), None, "{panel:?} closed");
         }
+    }
+
+    /// A side panel the person moved beside Tools, into a window of its own or beside the pages opens and closes
+    /// there, from the menu and from its tab's close button, and comes back every time.
+    #[test]
+    fn a_moved_side_panel_still_opens_and_closes() {
+        let moves: [(&str, Action<PanelId>); 3] = [
+            ("beside Tools", Action::move_beside(PanelId::Bookmarks, PanelId::Tools, DockPlacement::group(true, None))),
+            ("floating", Action::float(PanelId::Bookmarks, egui::Rect::from_min_size(egui::pos2(300.0, 200.0), egui::vec2(240.0, 320.0)))),
+            ("beside the pages", Action::move_beside(PanelId::Bookmarks, PanelId::Document, DockPlacement::Split(DockSide::End))),
+        ];
+        for (place, moved) in moves {
+            let mut workspace = default_workspace(DockSide::End);
+            set_shown(&mut workspace, PanelId::Bookmarks, true).unwrap();
+            if workspace.apply(moved, false, permissions).is_err() {
+                continue;
+            }
+            for round in 0..2 {
+                set_shown(&mut workspace, PanelId::Bookmarks, true).unwrap_or_else(|e| panic!("{place}: opens: {e:?}"));
+                assert_eq!(workspace.layout().panel_state(&PanelId::Bookmarks), PanelState::Front, "{place}: open");
+                if round == 0 {
+                    set_shown(&mut workspace, PanelId::Bookmarks, false).unwrap_or_else(|e| panic!("{place}: closes: {e:?}"));
+                } else {
+                    apply_action(&mut workspace, Action::close(PanelId::Bookmarks));
+                }
+                assert_ne!(workspace.layout().panel_state(&PanelId::Bookmarks), PanelState::Front, "{place}: closed ({round})");
+                assert!(workspace.layout().contains(&PanelId::Tools), "{place}: Tools stays");
+            }
+        }
+    }
+
+    /// View › Side panels: a panel's item opens it, shows it checked, and closes it when chosen again.
+    #[test]
+    fn a_side_panels_menu_item_opens_and_closes_it() {
+        use craft::ui::runtime::commands::{FireSource, fire};
+        let mut h = harness(|_| {});
+        let item = CommandRef::with_params(crate::menus::PANEL, json!({ "panel": "bookmarks" }));
+        fire(&h.ctx, item.clone(), FireSource::Menu);
+        h.run_steps(2);
+        assert!(panel_shows(h.state(), RightPanel::Bookmarks), "the item opens its panel");
+        fire(&h.ctx, item, FireSource::Menu);
+        h.run_steps(2);
+        assert!(!panel_shows(h.state(), RightPanel::Bookmarks), "chosen again, it closes");
+        assert!(h.state().dock.layout().contains(&PanelId::Bookmarks), "and keeps its rail icon");
     }
 }

@@ -24,6 +24,7 @@ mod as_word;
 mod clip;
 mod flow;
 mod layout;
+mod notes;
 mod reflow;
 
 #[cfg(test)]
@@ -45,6 +46,7 @@ pub use layout::{Block, Cell, Image, Page, Table};
 #[cfg(test)]
 use layout::{LOOKUP_STEPS, MAX_COLS, body_size};
 pub(crate) use layout::{Run, flowing_paragraphs, reading_order, tables};
+pub use notes::note_docx;
 pub use reflow::{Flow, FlowRun, reflow};
 
 #[cfg(test)]

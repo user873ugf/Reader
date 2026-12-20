@@ -36,6 +36,8 @@ pub(crate) enum PageMenuAction {
     Find,
     DocProperties,
     FlattenComments,
+    /// Quote the selected text in the book's note.
+    QuoteInNote,
 }
 
 pub(crate) struct PageMenuPerms {
@@ -49,6 +51,8 @@ pub(crate) struct PageMenuPerms {
     /// Copied comments wait to be pasted, and comments may be added.
     pub can_paste_comments: bool,
     pub has_annotations: bool,
+    /// Text is selected and may be copied: it can be quoted in the note.
+    pub can_quote: bool,
 }
 
 /// The prepare-mode field menu's choices.
@@ -160,6 +164,14 @@ pub(crate) fn default_rows(perms: &PageMenuPerms, page: usize, at: [f64; 2], pic
         rows.push(item(tl!("Flatten comments").to_string(), perms.can_modify, A::FlattenComments));
     }
     rows.push(item(tl!("Add bookmark").to_string(), perms.can_assemble, A::AddBookmark));
+    if perms.can_quote {
+        rows.push(PageMenuRow::Item {
+            label: tl!("Quote in note").to_string(),
+            enabled: true,
+            pick: RowPick::Page(A::QuoteInNote),
+            chord_of: Some("notes.quote"),
+        });
+    }
     rows.push(item(tl!("Take a snapshot").to_string(), perms.can_copy, A::TakeSnapshot));
     rows.push(PageMenuRow::Separator);
     // PLAN: `MenuItem` has no emphasis prop, so "Edit this PDF" (the primary row) shows in the normal weight.
@@ -382,6 +394,7 @@ fn rows(ui: &mut egui::Ui, view: &mut DocView, cx: &PageMenuCx<'_>, menu_for: Op
         can_paste: cx.can_paste_image && can_modify,
         can_paste_comments: cx.rights.allowed && cx.can_paste_comments,
         has_annotations: !cx.info.annotations.is_empty(),
+        can_quote: cx.can_copy && view.selected_text().is_some_and(|t| !t.trim().is_empty()),
     };
     show_rows(ui, default_rows(&perms, page, at, picture_under), pick);
 }

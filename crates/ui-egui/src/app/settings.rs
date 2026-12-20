@@ -142,6 +142,10 @@ pub struct View {
     pub notes_style: Option<crate::notes::NotesStyle>,
     /// The Notes panel shows the reading view.
     pub notes_reading: Option<bool>,
+    /// How large the page navigation controls are: `small` or `normal`.
+    pub navigation_size: Option<String>,
+    /// The page navigation bar across the page holds its controls in its middle.
+    pub navigation_centred: Option<bool>,
     /// Absent follows the system: TOML has no null.
     pub ui_scale: Option<f64>,
     pub date_format: Option<String>,
@@ -746,6 +750,8 @@ pub fn import_json(text: &str) -> (MyAppSettings, Vec<SectionError>) {
             reflow_style: r.typed("reflow_style"),
             notes_style: r.typed("notes_style"),
             notes_reading: r.bool("notes_reading"),
+            navigation_size: r.string("navigation_size"),
+            navigation_centred: r.bool("navigation_centred"),
             ui_scale: r.f64("ui_scale"),
             date_format: r.string("date_format"),
             date_language: r.string("date_language"),

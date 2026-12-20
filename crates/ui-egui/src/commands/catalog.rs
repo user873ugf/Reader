@@ -249,6 +249,8 @@ fn enabled(app: &MyAppApp, ctx: &egui::Context, command: &CommandRef) -> bool {
         // On the pages Paste takes what the clipboard holds (a picture, comments), which only the paste itself reads:
         // ⌘V and the platform's delivered paste are this command.
         PASTE => has_doc,
+        // A quote takes the selected text, as Copy does.
+        "notes.quote" => view.is_some_and(|v| v.selected_text().is_some_and(|t| !t.trim().is_empty())) && doc.is_some_and(|d| d.allows_copying()),
         SELECT_ALL | DELETE => has_doc || app.combine_showing() && !app.combine_draft.is_empty(),
         id if id.starts_with("view.zoom.") || id.starts_with("view.rotate.") => has_doc,
         menus::SIDEBAR | menus::REFLOW | menus::NEXT_PROFILE | menus::READING_PROFILE => has_doc,
@@ -282,7 +284,8 @@ fn checked(app: &MyAppApp, command: &CommandRef) -> Option<bool> {
         "view.theme.system" => app.theme_preference == ModeChoice::System,
         "view.theme.light" => app.theme_preference == ModeChoice::Light,
         "view.theme.dark" => app.theme_preference == ModeChoice::Dark,
-        PANEL => menus::panel(command).is_some_and(|p| app.right() == Some(p)),
+        // Every side panel showing is checked, wherever the person put it.
+        PANEL => menus::panel(command).is_some_and(|p| crate::side_panels::panel_shows(app, p)),
         _ => return None,
     })
 }

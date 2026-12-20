@@ -274,6 +274,10 @@ pub struct MyAppApp {
     pub(crate) dock_shown: craft::ui::contract::Tracked<std::collections::BTreeSet<craft::ui::docking::PanelKey>>,
     /// The side the rail of panel buttons sits on.
     pub rail_side: craft::behavior::DockSide,
+    /// How large the page navigation controls are.
+    pub(crate) navigation_size: chrome::view_rail::NavSize,
+    /// The page navigation bar across the page holds its controls in its middle, not at its start.
+    pub(crate) navigation_centred: bool,
     /// Where the page navigation panel was drawn this pass, while it shows.
     pub(crate) navigation_rect: Option<egui::Rect>,
     /// The page navigation bar was just put across the page: a floating toolbar behind it moves clear once it shows.

@@ -2120,8 +2120,8 @@ fn long_view_menu_fits_a_short_window() {
     assert!(after <= 400.0, "the menu scrolls Side panels into view: {after}");
     crate::support::menu_row(&h, "Side panels").hover();
     h.run_steps(4);
-    // The navigation rail has a Bookmarks button too; click the submenu's radio item.
-    let bookmarks = h.get_by(|n| n.role() == egui::accesskit::Role::MenuItemRadio && n.label().as_deref() == Some("Bookmarks"));
+    // The navigation rail has a Bookmarks button too; click the submenu's check item (each open panel is checked).
+    let bookmarks = h.get_by(|n| n.role() == egui::accesskit::Role::MenuItemCheckBox && n.label().as_deref() == Some("Bookmarks"));
     let row = bookmarks.rect();
     assert!(row.top() >= 0.0 && row.bottom() <= 400.0, "the Bookmarks submenu row is onscreen: {row:?}");
     bookmarks.click();

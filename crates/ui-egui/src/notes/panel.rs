@@ -8,8 +8,9 @@ use craft::host::PickRequest;
 use craft::theme::variant::Tone;
 use craft::ui::buttons::{Button, IconButton};
 use craft::ui::choice::Checkbox;
-use craft::ui::contract::{Bind, Props as _, Show as _};
+use craft::ui::contract::{Bind, PopupKind, Props as _, Show as _, ShowContainer as _, Trigger};
 use craft::ui::display::{Shade, Text};
+use craft::ui::menu::{Menu, MenuItem};
 use craft::ui::notices::Notice;
 use egui::text::{ByteIndex, CCursor, CCursorRange, LayoutJob, TextFormat};
 use egui::text_edit::TextEditState;
@@ -152,6 +153,13 @@ struct Asked {
     edit: Option<markdown::Edited>,
     picture: bool,
     reading: Option<bool>,
+    /// Export the note in this format (a save picker first).
+    export: Option<super::export::Format>,
+    citations: Option<bool>,
+    /// A citation's page link was clicked: go to that page (0-based).
+    page: Option<usize>,
+    /// Show the note's file in the file manager.
+    reveal: bool,
 }
 
 /// The selection of the editor as egui keeps it (anchor, caret, in chars).
@@ -341,7 +349,9 @@ fn editor(
 }
 
 /// The reading view: the note's formatting with its marks hidden; a task's box checks it, a picture shows.
-fn reading(ui: &mut Ui, text: &str, style: &NotesStyle, folder: Option<&Path>) -> Option<String> {
+/// The note shown without its marks: ticking a to-do gives the new text, clicking a citation's page link its page.
+fn reading(ui: &mut Ui, text: &str, style: &NotesStyle, folder: Option<&Path>) -> (Option<String>, Option<usize>) {
+    let mut page = None;
     let inks = Inks::of(ui);
     let width = ui.available_width().min(style.width);
     let mut toggled = None;
@@ -376,7 +386,7 @@ fn reading(ui: &mut Ui, text: &str, style: &NotesStyle, folder: Option<&Path>) -
             _ => {}
         }
         if let Some(target) = markdown::pictures(line).first()
-            && let Some(file) = folder.map(|f| f.join(decode(target)))
+            && let Some(file) = folder.map(|f| f.join(markdown::decode_target(target)))
         {
             picture(ui, &file, width);
             continue;
@@ -385,7 +395,17 @@ fn reading(ui: &mut Ui, text: &str, style: &NotesStyle, folder: Option<&Path>) -
         let shown = if matches!(kind, markdown::Line::Callout) { callout_text(line) } else { line.to_owned() };
         let job = layout(&shown, style, inks, width, true);
         let galley = ui.fonts_mut(|f| f.layout_job(job));
-        let rect = ui.allocate_exact_size(egui::vec2(width, galley.size().y.max(style.size * 0.6)), egui::Sense::hover()).0;
+        // A line with a citation's page link goes to that page when clicked.
+        let linked = super::export::linked_page(line);
+        let sense = if linked.is_some() { egui::Sense::click() } else { egui::Sense::hover() };
+        let (rect, response) = ui.allocate_exact_size(egui::vec2(width, galley.size().y.max(style.size * 0.6)), sense);
+        if let Some(target) = linked {
+            let response = response.on_hover_cursor(egui::CursorIcon::PointingHand);
+            response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Link, true, tl!("Go to the quoted page")));
+            if response.clicked() {
+                page = Some(target);
+            }
+        }
         if matches!(kind, markdown::Line::Quote | markdown::Line::Callout) {
             ui.painter().line_segment([rect.left_top(), rect.left_bottom()], Stroke::new(3.0, inks.accent));
         }
@@ -394,7 +414,7 @@ fn reading(ui: &mut Ui, text: &str, style: &NotesStyle, folder: Option<&Path>) -
         }
         ui.painter().galley(rect.left_top(), galley, inks.text);
     }
-    toggled
+    (toggled, page)
 }
 
 /// A callout line without its `[!KIND]` tag: `> [!NOTE] Text` reads `> Text`.
@@ -429,26 +449,6 @@ fn table<'a>(ui: &mut Ui, rows: impl Iterator<Item = &'a str>, style: &NotesStyl
             ui.end_row();
         }
     });
-}
-
-/// `%20` and the like in a picture's path, decoded.
-fn decode(target: &str) -> String {
-    let target = target.trim_start_matches('<').trim_end_matches('>');
-    let bytes = target.as_bytes();
-    let mut out = Vec::with_capacity(bytes.len());
-    let mut i = 0;
-    while i < bytes.len() {
-        if bytes[i] == b'%'
-            && let Some(byte) = target.get(i + 1..i + 3).and_then(|h| u8::from_str_radix(h, 16).ok())
-        {
-            out.push(byte);
-            i += 3;
-        } else {
-            out.push(bytes[i]);
-            i += 1;
-        }
-    }
-    String::from_utf8_lossy(&out).into_owned()
 }
 
 /// A picture of the note, `file`, at most `width` wide; a picture that can't be read says so.
@@ -517,6 +517,24 @@ fn copy_picture(note: &Path, from: &Path) -> Result<String, String> {
 
 impl MyAppApp {
     /// "Insert picture…": a picture copied beside the note and put at the caret.
+    /// Asks where to write the open note as `format`, then writes it there.
+    fn pick_note_export(&mut self, format: super::export::Format) {
+        let ext = format.extension();
+        let stem = self
+            .notes
+            .open
+            .as_ref()
+            .and_then(|o| o.file.as_deref())
+            .and_then(Path::file_stem)
+            .map_or_else(|| "Note".to_owned(), |s| s.to_string_lossy().into_owned());
+        let request =
+            PickRequest::save("note-export").file_name(format!("{stem}.{ext}")).suggested_extension(ext).filter(tl!(format.label()), &[ext]);
+        self.pick_first(request, None, move |app, _, path| match app.export_note(&path, format) {
+            Ok(()) => app.notify(crate::i18n::fmt(tl!("The note was exported to {file}."), &[("file", &path.to_string_lossy())])),
+            Err(problem) => app.notify(problem),
+        });
+    }
+
     fn insert_picture(&mut self, caret: usize) {
         let request = PickRequest::open("note-picture")
             .title(tl!("Insert a picture").to_string())
@@ -543,9 +561,7 @@ pub(crate) fn show(app: &mut MyAppApp, ui: &mut Ui) {
     let now = ui.input(|i| i.time);
     app.notes_tick(now);
     let Some(open) = app.notes.open.as_ref() else {
-        let _ =
-            Notice::new(Tone::Neutral, tl!("Notes belong to a book saved on this computer. Save this document to write notes about it.").to_string())
-                .show(ui);
+        let _ = Notice::new(Tone::Neutral, tl!("Open a document to write notes about it.").to_string()).show(ui);
         return;
     };
     if let Some(problem) = open.problem.clone() {
@@ -568,7 +584,35 @@ pub(crate) fn show(app: &mut MyAppApp, ui: &mut Ui) {
         }
         let status = if open.unsaved() { tl!("Saving…") } else { tl!("Saved") };
         Text::new(status).shade(Shade::Faint).show(ui);
+        let export = IconButton::new(IconId::new("file-down")).label(tl!("Export note")).popup(PopupKind::Menu).show(ui);
+        Menu::new(tl!("Export note")).opened_by(&export.response, Trigger::Press).show(ui, |ui, _| {
+            for format in super::export::Format::ALL {
+                if MenuItem::new(tl!(format.label())).show(ui).ran {
+                    asked.export = Some(format);
+                }
+            }
+        });
+        let mut citations = app.notes.export_citations;
+        if Checkbox::new(Bind::bound(&mut citations)).label(tl!("Quotes in export")).id_salt("notes-citations").show(ui).value().is_some() {
+            asked.citations = Some(citations);
+        }
     });
+    // Where the note is kept, so the person sees it belongs to this book and can find the file.
+    if let Some(file) = open.file.as_deref() {
+        let name = file.file_name().map_or_else(String::new, |n| n.to_string_lossy().into_owned());
+        ui.horizontal_wrapped(|ui| {
+            if file.exists() {
+                let shown = crate::i18n::fmt(tl!("Note file: {name}"), &[("name", &name)]);
+                Text::new(shown).shade(Shade::Faint).tooltip(file.to_string_lossy().into_owned()).show(ui);
+                if IconButton::new(IconId::new("folder")).label(tl!("Show the note file in its folder")).show(ui).clicked() {
+                    asked.reveal = true;
+                }
+            } else {
+                let shown = crate::i18n::fmt(tl!("{name} is created when you write the first words."), &[("name", &name)]);
+                Text::new(shown).shade(Shade::Faint).tooltip(file.to_string_lossy().into_owned()).show(ui);
+            }
+        });
+    }
     let style = app.notes.style;
     let folder: Option<PathBuf> = open.file.as_ref().and_then(|f| f.parent().map(Path::to_path_buf));
     if !reading_now {
@@ -579,9 +623,11 @@ pub(crate) fn show(app: &mut MyAppApp, ui: &mut Ui) {
     egui::ScrollArea::vertical().id_salt("notes-scroll").auto_shrink([false, false]).show(ui, |ui| {
         let Some(open) = app.notes.open.as_mut() else { return };
         if reading_now {
-            if let Some(text) = reading(ui, &open.text, &style, folder.as_deref()) {
+            let (toggled, page) = reading(ui, &open.text, &style, folder.as_deref());
+            if let Some(text) = toggled {
                 asked.edit = Some(markdown::Edited { text, anchor: 0, caret: 0 });
             }
+            asked.page = page;
             return;
         }
         let mut menu = menu_for(&ctx, &open.text);
@@ -610,6 +656,24 @@ pub(crate) fn show(app: &mut MyAppApp, ui: &mut Ui) {
         if !app.notes.reading {
             select(&ctx, edit.anchor, edit.caret);
         }
+    }
+    if let Some(citations) = asked.citations {
+        app.notes.export_citations = citations;
+    }
+    if let Some(page) = asked.page
+        && let Some(index) = app.active
+        && let Some(view) = app.views.get_mut(index)
+    {
+        view.go_to_page(page);
+    }
+    #[cfg(not(target_arch = "wasm32"))]
+    if asked.reveal
+        && let Some(file) = app.notes.open.as_ref().and_then(|o| o.file.clone())
+    {
+        crate::menus::tab_context::reveal_on_jobs(app, file);
+    }
+    if let Some(format) = asked.export {
+        app.pick_note_export(format);
     }
     if asked.picture {
         let caret = selection(&ctx).map_or(usize::MAX, |(_, c)| c);

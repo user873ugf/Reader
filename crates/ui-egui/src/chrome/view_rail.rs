@@ -8,27 +8,79 @@ use craft::theme::TypeRole;
 use craft::ui::buttons::{IconButton, ToggleButton};
 use craft::ui::contract::{Bind, PopupKind, Props as _, Show as _, ShowContainer as _, Trigger};
 use craft::ui::display::Text;
+use craft::ui::layout_components::Stack;
 use craft::ui::menu::{Menu, MenuItem};
+use craft::ui::runtime::env::{Overrides, ThemeScope, with_env};
 use craft::ui::runtime::{env::Env, focus};
 use craft::ui::text::{TextField, ZoomField, ZoomScale};
 use egui::Ui;
 
 use crate::MyAppApp;
 
+/// How large the page navigation controls are (Settings › General › Page navigation size). The interface has no
+/// control size above its standard one, so the controls are the standard size or smaller.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum NavSize {
+    /// Small controls in the interface's dense spacing.
+    Small,
+    /// The interface's own size.
+    #[default]
+    Normal,
+}
+
+impl NavSize {
+    pub const ALL: [Self; 2] = [Self::Small, Self::Normal];
+
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::Small => "small",
+            Self::Normal => "normal",
+        }
+    }
+
+    pub fn parse(name: &str) -> Option<Self> {
+        Self::ALL.into_iter().find(|s| s.name() == name)
+    }
+
+    /// The bar's height against the normal one: the dense small control against the standard one.
+    fn factor(self) -> f32 {
+        match self {
+            Self::Small => 0.75,
+            Self::Normal => 1.0,
+        }
+    }
+}
+
+/// Shows `body` at the page navigation's size.
+fn sized(size: NavSize, ui: &mut Ui, body: impl FnOnce(&mut Ui)) {
+    match size {
+        NavSize::Normal => body(ui),
+        NavSize::Small => {
+            let mut body = Some(body);
+            Stack::new().theme(ThemeScope::new().density(craft::theme::Size::Compact)).show(ui, |ui, _| {
+                if let Some(body) = body.take() {
+                    with_env(ui, |o: &mut Overrides| o.size = Some(craft::theme::ControlSize::Sm), body);
+                }
+            });
+        }
+    }
+}
+
 /// The controls a column lists, top to bottom: the page box, the page position, four stepping buttons, the zoom field,
 /// zoom in and out, full screen, fit, rotate, the page display menu and the row of placement buttons.
 const COLUMN_CONTROLS: f32 = 14.0;
 
-/// The body height of the bar across the page: one row of controls and the room around it.
-pub(crate) fn bar_height(ui: &Ui) -> f32 {
+/// The body height of the bar across the page: one row of controls at `size` and the room around it.
+pub(crate) fn bar_height(ui: &Ui, size: NavSize) -> f32 {
     let env = Env::of(ui);
-    env.tokens.size.rail.button.max(env.tokens.size.control.md) + 2.0 * ui.spacing().item_spacing.y
+    env.tokens.size.rail.button.max(env.tokens.size.control.md) * size.factor() + 2.0 * ui.spacing().item_spacing.y
 }
 
-/// The height a column of the controls `width` wide takes, for the dock to size its group.
-pub(crate) fn column_height(ui: &Ui, _width: f32) -> f32 {
+/// The height a column of the controls `width` wide takes at `size`, for the dock to size its group.
+pub(crate) fn column_height(ui: &Ui, _width: f32, size: NavSize) -> f32 {
     let env = Env::of(ui);
-    let row = env.tokens.size.rail.button.max(env.tokens.size.control.md);
+    let row = env.tokens.size.rail.button.max(env.tokens.size.control.md) * size.factor();
     COLUMN_CONTROLS * (row + ui.spacing().item_spacing.y) + env.tokens.typography.caption.size
 }
 
@@ -40,15 +92,38 @@ pub(crate) fn show_column(app: &mut MyAppApp, ui: &mut Ui) {
 /// Shows the page navigation panel in `rect`: a column when the panel is taller than wide (docked at a side), else a
 /// row (docked above or below the page, or floating wide). Either scrolls when the room is short, so every control
 /// stays reachable. Nothing without an active document or a current page to view.
+/// A bar's controls start at its start, or sit in its middle when Settings › General › Centre the page navigation bar
+/// is on.
 pub(crate) fn show_in(app: &mut MyAppApp, ui: &mut Ui, rect: egui::Rect) {
     let mut ui = ui.new_child(egui::UiBuilder::new().max_rect(rect).layout(egui::Layout::top_down(egui::Align::Center)));
+    let size = app.navigation_size;
     if rect.width() > rect.height() {
+        let centred = app.navigation_centred;
+        let width_id = ui.make_persistent_id("page-navigation-bar-width");
         egui::ScrollArea::horizontal().id_salt("page-navigation-bar").auto_shrink([false, true]).show(&mut ui, |ui| {
-            ui.horizontal_centered(|ui| controls(app, ui, true));
+            ui.horizontal_centered(|ui| {
+                // The controls' width from the last pass sets the room before them that centres them.
+                let last: f32 = ui.ctx().data(|d| d.get_temp(width_id)).unwrap_or(0.0);
+                let room = if centred { ((rect.width() - last) / 2.0).max(0.0) } else { 0.0 };
+                if room > 0.0 {
+                    ui.add_space(room);
+                }
+                let start = ui.cursor().left();
+                sized(size, ui, |ui| {
+                    ui.horizontal_centered(|ui| controls(app, ui, true));
+                });
+                let width = ui.min_rect().right() - start;
+                if (width - last).abs() > 0.5 {
+                    ui.ctx().data_mut(|d| d.insert_temp(width_id, width));
+                    ui.ctx().request_repaint();
+                }
+            });
         });
     } else {
         egui::ScrollArea::vertical().id_salt("page-navigation-column").auto_shrink([false, true]).show(&mut ui, |ui| {
-            ui.with_layout(egui::Layout::top_down(egui::Align::Center), |ui| controls(app, ui, false));
+            sized(size, ui, |ui| {
+                ui.with_layout(egui::Layout::top_down(egui::Align::Center), |ui| controls(app, ui, false));
+            });
         });
     }
 }

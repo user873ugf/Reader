@@ -2354,6 +2354,9 @@ fn apply_frame_requests(app: &mut MyAppApp, ctx: &egui::Context, index: usize, r
         Some(PageMenuAction::AddBookmark) => {
             app.bookmark_action(ctx, crate::panels::BmAction::New);
         }
+        Some(PageMenuAction::QuoteInNote) => {
+            app.execute(ctx, "notes.quote");
+        }
         Some(PageMenuAction::TakeSnapshot) => {
             app.quick_tool = QuickTool::Snapshot;
         }

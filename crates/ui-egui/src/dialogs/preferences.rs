@@ -246,6 +246,10 @@ struct PrefsDraft {
     rail_right: bool,
     /// Where the page navigation panel is (a bar above or below the page, or a column at a side).
     navigation: NavPlace,
+    /// How large the page navigation controls are.
+    navigation_size: crate::chrome::view_rail::NavSize,
+    /// The page navigation bar holds its controls in its middle.
+    navigation_centred: bool,
     animation: MotionChoice,
     reopen_last_session: bool,
     restore_last_view: bool,
@@ -301,6 +305,8 @@ impl PrefsDraft {
             tools_right: crate::side_panels::tools_on_right(app),
             rail_right: app.rail_side != DockSide::Start,
             navigation: crate::side_panels::navigation_place(&app.dock),
+            navigation_size: app.navigation_size,
+            navigation_centred: app.navigation_centred,
             animation: app.animation_effects,
             reopen_last_session: app.reopen_last_session,
             restore_last_view: app.restore_last_view,
@@ -355,6 +361,8 @@ impl PrefsDraft {
             tools_right: false,
             rail_right: true,
             navigation: NavPlace::Right,
+            navigation_size: crate::chrome::view_rail::NavSize::Normal,
+            navigation_centred: false,
             animation: MotionChoice::System,
             reopen_last_session: false,
             restore_last_view: true,
@@ -773,6 +781,12 @@ fn navigation_table<'a>() -> Table<'a, NavPlace> {
     ]
 }
 
+/// Settings › General › Page navigation size.
+fn nav_size_table<'a>() -> Table<'a, crate::chrome::view_rail::NavSize> {
+    use crate::chrome::view_rail::NavSize;
+    vec![(NavSize::Small, "small", tl_ctx!("page navigation size", "Small")), (NavSize::Normal, "normal", tl_ctx!("page navigation size", "Normal"))]
+}
+
 fn animation_table<'a>() -> Table<'a, MotionChoice> {
     vec![
         (MotionChoice::System, "system", tl_ctx!("animation effects", "Use system setting")),
@@ -890,6 +904,8 @@ impl PreferencesModel for Prefs<'_> {
             ("general.tools_side", PrefValue::Choice(id)) => d.tools_right = lookup(&side_table(), &id).unwrap_or(d.tools_right),
             ("general.rail_side", PrefValue::Choice(id)) => d.rail_right = lookup(&side_table(), &id).unwrap_or(d.rail_right),
             ("general.navigation", PrefValue::Choice(id)) => d.navigation = NavPlace::parse(&id).unwrap_or(d.navigation),
+            ("general.navigation_size", PrefValue::Choice(id)) => d.navigation_size = lookup(&nav_size_table(), &id).unwrap_or(d.navigation_size),
+            ("general.navigation_centred", PrefValue::Bool(v)) => d.navigation_centred = v,
             ("general.animation", PrefValue::Choice(id)) => d.animation = lookup(&animation_table(), &id).unwrap_or(d.animation),
             ("general.reopen", PrefValue::Bool(v)) => d.reopen_last_session = v,
             ("general.restore_view", PrefValue::Bool(v)) => d.restore_last_view = v,
@@ -1067,6 +1083,8 @@ impl PreferencesModel for Prefs<'_> {
                 d.tools_right = fresh.tools_right;
                 d.rail_right = fresh.rail_right;
                 d.navigation = fresh.navigation;
+                d.navigation_size = fresh.navigation_size;
+                d.navigation_centred = fresh.navigation_centred;
                 d.animation = fresh.animation;
                 d.reopen_last_session = fresh.reopen_last_session;
                 d.restore_last_view = fresh.restore_last_view;
@@ -1199,6 +1217,8 @@ impl PreferencesDraft for Prefs<'_> {
         self.app.reading_profiles = d.reading_profiles;
         self.app.reflow_style = d.reflow.clamped();
         self.app.notes.style = d.notes.clamped();
+        self.app.navigation_size = d.navigation_size;
+        self.app.navigation_centred = d.navigation_centred;
         self.app.set_reading_colors(d.reading_colors);
         self.app.default_mode = d.default_mode;
         self.app.view_defaults = d.view_defaults;
@@ -1297,6 +1317,9 @@ impl Prefs<'_> {
             choice_row("general.tools_side", tl!("Tools panel side"), d.tools_right, &side_table()),
             choice_row("general.rail_side", tl!("Navigation rail side"), d.rail_right, &side_table()),
             choice_row("general.navigation", tl!("Page navigation"), d.navigation, &navigation_table()),
+            choice_row("general.navigation_size", tl!("Page navigation size"), d.navigation_size, &nav_size_table()),
+            RowSpec::new("general.navigation_centred", tl!("Centre the page navigation bar"), RowKind::Bool(d.navigation_centred))
+                .help(tl!("Puts the page number, zoom and other controls in the middle of the bar above or below the page.")),
             choice_row("general.animation", tl!("Animation effects"), d.animation, &animation_table()),
         ];
         #[cfg(not(target_arch = "wasm32"))]

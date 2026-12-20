@@ -335,7 +335,7 @@ impl MyAppApp {
                     }
                 }
             }
-            crate::menus::PANEL => self.choose_right_panel(crate::menus::panel(&fired.command)),
+            crate::menus::PANEL => self.toggle_menu_panel(crate::menus::panel(&fired.command)),
             crate::menus::DOCUMENT => {
                 if let Some(i) = crate::menus::param_index(&fired.command).filter(|&i| i < self.views.len()) {
                     self.active = Some(i);
@@ -918,6 +918,11 @@ impl MyAppApp {
             "comment.export" => self.export_data_dialog(ctx, true, false),
             "comment.summarize" => self.open_summarize(ctx),
             "edit.column_select" => self.quick_tool = crate::QuickTool::ColumnSelect,
+            "notes.quote" => {
+                if let Err(problem) = self.quote_in_note() {
+                    self.notify(problem);
+                }
+            }
             "edit.snapshot" => {
                 self.quick_tool = crate::QuickTool::Snapshot;
                 self.notify_tr("Drag a rectangle around the area to copy");

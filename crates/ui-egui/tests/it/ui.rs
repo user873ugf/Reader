@@ -787,6 +787,34 @@ fn page_navigation_moves_to_each_side_and_persists() {
     assert_eq!(side(&mut h2, "navigation"), "top");
 }
 
+/// Settings › General centres the page navigation bar's controls and makes them smaller, and both settings persist.
+#[test]
+fn the_page_navigation_bar_centres_and_shrinks() {
+    let mut h = harness(|app| app.open_bytes(&egui::Context::default(), "fixture.pdf", None, FIXTURE.to_vec()).expect("fixture opens"));
+    h.get_by_label("Page navigation at the Top").click();
+    h.run_steps(4);
+    let page_box = |h: &Harness<'static, MyAppApp>| h.get_by_label("Current page").rect();
+    let start = page_box(&h);
+    h.set_option("dialog", "preferences").unwrap();
+    h.run_steps(3);
+    h.get_by_label("Centre the page navigation bar").click();
+    h.run_steps(2);
+    pick_preference(&mut h, None, "Page navigation size", "Small");
+    h.get_by_label("OK").click();
+    h.run_steps(6);
+    let centred = page_box(&h);
+    assert!(centred.left() > start.left() + 100.0, "the controls moved into the bar's middle");
+    assert!(centred.height() < start.height(), "the controls are smaller");
+    let saved = h.state().settings_snapshot();
+    let mut h2 = harness(move |app| {
+        app.apply_settings(&saved);
+        app.open_bytes(&egui::Context::default(), "fixture.pdf", None, FIXTURE.to_vec()).expect("fixture opens");
+    });
+    h2.run_steps(6);
+    let again = page_box(&h2);
+    assert!(again.left() > start.left() + 100.0 && again.height() < start.height(), "both came back after a restart");
+}
+
 /// A layout saved before the page navigation was a panel gets it where its controls were: in the rail's column, or in
 /// the bar above the page.
 #[test]

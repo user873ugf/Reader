@@ -2,8 +2,10 @@
 //! a plain Markdown file.
 //!
 //! A book's note lives next to the library: `<library>/_Notes/<section>/<book>.md` for a book in the library folder,
-//! else in the app's notes folder. An index in the notes folder remembers each note by the book's path and by a
-//! fingerprint of its file, so a book renamed or moved keeps its note. The PDF is never changed.
+//! else in the app's notes folder, wherever the book is (another disk, a network share, a cloud drive's folder). An
+//! index in the notes folder remembers each note by the book's path and by a fingerprint of its file, so a book renamed
+//! or moved keeps its note. A document with no file on this computer (opened from bytes, not yet saved) gets a note by
+//! the fingerprint of its contents, and keeps it once saved. The PDF is never changed.
 //!
 //! Notes are read and written on background jobs; a change is written a moment after typing stops, when another book
 //! takes the panel, and when the app closes.
@@ -15,6 +17,7 @@ use craft::host::queue::{JobQueue, Priority};
 
 use crate::MyAppApp;
 
+pub mod export;
 pub mod markdown;
 #[cfg(not(target_arch = "wasm32"))]
 pub mod panel;
@@ -69,8 +72,10 @@ impl NotesStyle {
 /// The note of the book the panel shows.
 #[derive(Clone, Debug)]
 pub struct OpenNote {
-    /// The book's file.
+    /// The book: its file, or `doc:<id>` for a document with none ([`book_key`]).
     pub book: String,
+    /// The open document the note is for.
+    doc: Option<myapp_engine::DocId>,
     /// The note's file, once found; `None` while it is being looked for.
     pub file: Option<PathBuf>,
     /// The book's fingerprint, once read.
@@ -116,13 +121,26 @@ pub struct Notes {
     /// The reading view (formatting shown, marks hidden) in place of the editor.
     pub reading: bool,
     pub open: Option<OpenNote>,
+    /// A quote waiting for its book's note to be read: the book, and the block to add.
+    pub(crate) pending_quote: Option<(String, String)>,
+    /// Export takes the quoted passages along (as quotes with their page).
+    pub export_citations: bool,
     pub(crate) find_jobs: JobQueue<(), Found>,
     pub(crate) save_jobs: JobQueue<(), Written>,
 }
 
 impl Notes {
     pub(crate) fn new(find_jobs: JobQueue<(), Found>, save_jobs: JobQueue<(), Written>) -> Self {
-        Self { dir: None, style: NotesStyle::default(), reading: false, open: None, find_jobs, save_jobs }
+        Self {
+            dir: None,
+            style: NotesStyle::default(),
+            reading: false,
+            open: None,
+            pending_quote: None,
+            export_citations: true,
+            find_jobs,
+            save_jobs,
+        }
     }
 }
 
@@ -149,6 +167,23 @@ pub const LIBRARY_NOTES: &str = "_Notes";
 
 /// A fingerprint of the file at `path`: its size and its first and last bytes, so renaming or moving it keeps it.
 pub fn fingerprint(path: &Path) -> Option<u64> {
+    fingerprint_file(path)
+}
+
+/// [`fingerprint`] of a file's bytes held in memory: the same value the file gives.
+pub fn fingerprint_bytes(bytes: &[u8]) -> u64 {
+    let size = bytes.len() as u64;
+    let head = &bytes[..usize::try_from(PRINT_BYTES.min(size)).unwrap_or(bytes.len()).min(bytes.len())];
+    let tail: &[u8] = if size > PRINT_BYTES {
+        let take = usize::try_from(PRINT_BYTES.min(size - PRINT_BYTES)).unwrap_or(0);
+        &bytes[bytes.len() - take..]
+    } else {
+        &[]
+    };
+    crate::library::scan::stable_hash(&[&size.to_le_bytes(), head, tail])
+}
+
+fn fingerprint_file(path: &Path) -> Option<u64> {
     use std::io::{Read, Seek, SeekFrom};
     let mut file = std::fs::File::open(path).ok()?;
     let size = file.metadata().ok()?.len();
@@ -216,18 +251,56 @@ fn write_atomic(file: &Path, bytes: &[u8]) -> std::io::Result<()> {
     })
 }
 
-/// Finds and reads the note of `book`.
-fn find(book: &str, library: Option<&Path>, dir: Option<&Path>) -> Found {
-    let path = Path::new(book);
-    let print = fingerprint(path);
+/// The book a document is: its file's absolute path, or `doc:<id>` for a document with no file.
+pub fn book_key(path: Option<&str>, doc: myapp_engine::DocId) -> String {
+    match path {
+        Some(path) => crate::persist::last_view::absolute(path),
+        None => format!("doc:{}", doc.0),
+    }
+}
+
+/// The book whose note is wanted: its key ([`book_key`]), its file if it has one, its name, and, for one with no
+/// file, its bytes (for the fingerprint).
+pub(crate) struct Wanted {
+    pub book: String,
+    pub path: Option<PathBuf>,
+    pub name: String,
+    pub bytes: Option<std::sync::Arc<Vec<u8>>>,
+}
+
+/// A name for a new note in the notes folder: `<stem>.md`, or `<stem> (2).md` and on when another book's note has it.
+fn free_name(dir: &Path, stem: &str, index: &Index) -> PathBuf {
+    let taken = |f: &Path| f.exists() || index.by_path.values().chain(index.by_print.values()).any(|known| known == f);
+    let first = dir.join(format!("{stem}.md"));
+    if !taken(&first) {
+        return first;
+    }
+    (2..1000).map(|n| dir.join(format!("{stem} ({n}).md"))).find(|f| !taken(f)).unwrap_or(first)
+}
+
+/// Finds and reads the note of `wanted`.
+fn find(wanted: &Wanted, library: Option<&Path>, dir: Option<&Path>) -> Found {
+    let book = wanted.book.as_str();
+    let print = match &wanted.path {
+        Some(path) => fingerprint(path),
+        None => wanted.bytes.as_deref().map(|b| fingerprint_bytes(b)),
+    };
     let index = Index::read(dir);
-    let known = index
-        .by_path
-        .get(book)
+    let known = wanted
+        .path
+        .as_ref()
+        .and_then(|_| index.by_path.get(book))
         .filter(|f| f.is_file())
         .or_else(|| print.and_then(|p| index.by_print.get(&format!("{p:016x}"))).filter(|f| f.is_file()))
         .cloned();
-    let Some(file) = known.or_else(|| default_file(path, library, dir)) else {
+    let fresh = || {
+        let in_library = wanted.path.as_deref().and_then(|path| library.filter(|root| path.starts_with(root)).and(default_file(path, library, dir)));
+        in_library.or_else(|| {
+            let stem = Path::new(&wanted.name).file_stem().map(|s| safe_name(&s.to_string_lossy())).unwrap_or_else(|| safe_name(""));
+            dir.map(|dir| free_name(dir, &stem, &index))
+        })
+    };
+    let Some(file) = known.or_else(fresh) else {
         return Found {
             book: book.to_owned(),
             file: Err(tl!("Notes need a notes folder, which this computer doesn't have.").to_owned()),
@@ -251,6 +324,8 @@ fn find(book: &str, library: Option<&Path>, dir: Option<&Path>) -> Found {
 /// Writes `text` to `file` and records it in the index under `book` and `print`. An empty note never written before
 /// makes no file.
 fn write(file: &Path, text: &str, book: &str, print: Option<u64>, dir: Option<&Path>) -> Option<String> {
+    // A document with no file is remembered by its fingerprint alone: its `doc:` key lasts one session.
+    let by_path = !book.starts_with("doc:");
     if text.trim().is_empty() && !file.exists() {
         return None;
     }
@@ -259,7 +334,9 @@ fn write(file: &Path, text: &str, book: &str, print: Option<u64>, dir: Option<&P
     }
     if let Some(dir) = dir {
         let mut index = Index::read(Some(dir));
-        index.by_path.insert(book.to_owned(), file.to_owned());
+        if by_path {
+            index.by_path.insert(book.to_owned(), file.to_owned());
+        }
         if let Some(p) = print {
             index.by_print.insert(format!("{p:016x}"), file.to_owned());
         }
@@ -271,11 +348,10 @@ fn write(file: &Path, text: &str, book: &str, print: Option<u64>, dir: Option<&P
 }
 
 impl MyAppApp {
-    /// The file of the active document, absolute; `None` for a document without one.
+    /// The active document's book key ([`book_key`]); `None` with no document open.
     pub(crate) fn active_book(&self) -> Option<String> {
         let (_, id) = self.active_ids()?;
-        let path = self.session.get(id)?.path.clone()?;
-        Some(crate::persist::last_view::absolute(&path))
+        Some(book_key(self.session.get(id)?.path.as_deref(), id))
     }
 
     /// Each frame: brings in finished reads and writes, writes a note a moment after typing stops, and, while the
@@ -294,6 +370,17 @@ impl MyAppApp {
                     }
                     Err(problem) => open.problem = Some(problem),
                 }
+            }
+        }
+        if let Some((book, block)) = self.notes.pending_quote.take() {
+            match self.notes.open.as_mut() {
+                Some(open) if open.book == book && open.ready() => {
+                    open.text = export::appended(&open.text, &block);
+                    open.changed_at = Some(now);
+                }
+                // Still being read, or failed to read (its problem shows): the quote waits while the note is that book's.
+                Some(open) if open.book == book && open.problem.is_none() => self.notes.pending_quote = Some((book, block)),
+                _ => {}
             }
         }
         while let Some(done) = self.notes.save_jobs.try_recv() {
@@ -315,8 +402,20 @@ impl MyAppApp {
         }
         if self.right() == Some(crate::RightPanel::Notes) {
             let book = self.active_book();
-            if book.as_deref() != self.notes.open.as_ref().map(|o| o.book.as_str()) {
-                self.open_note(book);
+            let doc = self.active_ids().map(|(_, id)| id);
+            let open = self.notes.open.as_mut();
+            if book.as_deref() != open.as_ref().map(|o| o.book.as_str()) {
+                match open {
+                    // The same document saved to a file keeps its note, now remembered by the file too.
+                    Some(open) if open.doc.is_some() && open.doc == doc && open.book.starts_with("doc:") && open.ready() => {
+                        if let Some(book) = book {
+                            open.book = book;
+                            open.saved.clear();
+                            open.changed_at = None;
+                        }
+                    }
+                    _ => self.open_note(book),
+                }
             }
         }
     }
@@ -328,8 +427,22 @@ impl MyAppApp {
             self.notes.open = None;
             return;
         };
+        let doc = self.active_ids().map(|(_, id)| id).filter(|_| self.active_book().as_deref() == Some(book.as_str()));
+        let document = doc.and_then(|id| self.session.get(id));
+        let wanted = Wanted {
+            book: book.clone(),
+            path: document.and_then(|d| d.path.as_deref()).map(|p| PathBuf::from(crate::persist::last_view::absolute(p))),
+            name: document.map_or_else(|| book.clone(), |d| d.name.clone()),
+            bytes: document.filter(|d| d.path.is_none()).map(|d| d.saved_bytes()),
+        };
+        let wanted = if document.is_none() && !book.starts_with("doc:") {
+            Wanted { path: Some(PathBuf::from(&book)), name: book.clone(), ..wanted }
+        } else {
+            wanted
+        };
         self.notes.open = Some(OpenNote {
             book: book.clone(),
+            doc,
             file: None,
             print: None,
             text: String::new(),
@@ -339,7 +452,7 @@ impl MyAppApp {
         });
         let library = self.library.root.clone().map(PathBuf::from);
         let dir = self.notes.dir.clone();
-        self.notes.find_jobs.submit((), Priority::VISIBLE, move |_| find(&book, library.as_deref(), dir.as_deref()));
+        self.notes.find_jobs.submit((), Priority::VISIBLE, move |_| find(&wanted, library.as_deref(), dir.as_deref()));
     }
 
     /// Writes the open note if it changed (on a job).
@@ -377,6 +490,51 @@ impl MyAppApp {
         }
     }
 
+    /// Edit › Quote in note: the selected text of the page goes at the end of the book's note as a quote with a link
+    /// to its page, and the Notes panel opens on it.
+    pub(crate) fn quote_in_note(&mut self) -> Result<(), String> {
+        let (index, id) = self.active_ids().ok_or("Open a document and select text to quote.")?;
+        let view = self.views.get(index).ok_or("Open a document and select text to quote.")?;
+        let selected = view
+            .selected_text()
+            .filter(|t| !t.trim().is_empty())
+            .ok_or_else(|| tl!("Select text on the page to quote it in the note.").to_owned())?;
+        let page = view.session.text.selection.map_or(view.current(), |s| *s.pages().start());
+        let label = self.session.get(id).and_then(|d| d.info.pages.get(page)).map(|p| p.label.clone()).unwrap_or_default();
+        let block = export::quote(&selected, &label, page);
+        let book = self.active_book().ok_or("Open a document and select text to quote.")?;
+        if self.right() != Some(crate::RightPanel::Notes) {
+            self.choose_right_panel(Some(crate::RightPanel::Notes));
+        }
+        if self.notes.open.as_ref().map(|o| o.book.as_str()) != Some(book.as_str()) {
+            self.open_note(Some(book.clone()));
+        }
+        self.notes.pending_quote = Some((book, block));
+        Ok(())
+    }
+
+    /// Writes the open note to `path` as `format`: Markdown, a web page, Word or PDF, with or without its citations
+    /// ([`Notes::export_citations`]).
+    pub(crate) fn export_note(&mut self, path: &Path, format: export::Format) -> Result<(), String> {
+        let open = self.notes.open.as_ref().filter(|o| o.ready()).ok_or("Open the Notes panel on a book's note first.")?;
+        let text = export::prepared(&open.text, self.notes.export_citations);
+        let title = open.file.as_deref().and_then(Path::file_stem).map_or_else(|| tl!("Note").to_owned(), |s| s.to_string_lossy().into_owned());
+        let folder = open.file.as_deref().and_then(Path::parent).map(Path::to_path_buf);
+        let bytes = match format {
+            export::Format::Markdown => text.into_bytes(),
+            export::Format::Html => export::html(&text, &title, folder.as_deref()).into_bytes(),
+            export::Format::Word => {
+                let bytes = myapp_engine::note_docx(&export::for_word(&text), &title);
+                if bytes.is_empty() {
+                    return Err(tl!("The note could not be written as a Word document.").to_owned());
+                }
+                bytes
+            }
+            export::Format::Pdf => self.session.create_note_pdf(&title, &export::plain(&text)).map_err(|e| e.to_string())?.to_vec(),
+        };
+        write_atomic(path, &bytes).map_err(|e| e.to_string())
+    }
+
     /// `ui.state`'s `notes`.
     pub fn notes_state(&self) -> serde_json::Value {
         let open = self.notes.open.as_ref();
@@ -387,12 +545,16 @@ impl MyAppApp {
             "saved": open.is_some_and(|o| o.ready() && !o.unsaved()),
             "problem": open.and_then(|o| o.problem.clone()),
             "reading": self.notes.reading,
+            "export_citations": self.notes.export_citations,
+            "quote_waiting": self.notes.pending_quote.is_some(),
             "style": self.notes.style,
         })
     }
 
     /// `ui.set`'s notes keys: `note_text` (the whole note), `note_block` (a "/" block put at the end), `note_reading`
-    /// (true or false), `note_size`, `note_spacing`, `note_width` and `note_mono`.
+    /// (true or false), `note_size`, `note_spacing`, `note_width`, `note_mono`, `note_quote` (the selected text, quoted),
+    /// `note_citations` (export takes citations along) and `note_export` (a file path ending in .md, .html, .docx or
+    /// .pdf).
     pub(crate) fn set_notes_option(&mut self, key: &str, value: &str, now: f64) -> Result<(), String> {
         let number = |v: &str| v.parse::<f32>().ok().filter(|n| n.is_finite()).ok_or(format!("{key} must be a number"));
         let flag = |v: &str| v.parse::<bool>().map_err(|_| format!("{key} must be true or false"));
@@ -417,6 +579,13 @@ impl MyAppApp {
                 self.note_changed(now);
             }
             "note_reading" => self.notes.reading = flag(value)?,
+            "note_quote" => self.quote_in_note()?,
+            "note_citations" => self.notes.export_citations = flag(value)?,
+            "note_export" => {
+                let path = PathBuf::from(value);
+                let format = export::Format::of(&path).ok_or("note_export: the file must end in .md, .html, .docx or .pdf")?;
+                self.export_note(&path, format)?;
+            }
             "note_size" => self.notes.style.size = in_range(number(value)?, NotesStyle::SIZES)?,
             "note_spacing" => self.notes.style.spacing = in_range(number(value)?, NotesStyle::SPACINGS)?,
             "note_width" => self.notes.style.width = in_range(number(value)?, NotesStyle::WIDTHS)?,
@@ -449,13 +618,41 @@ mod tests {
         std::fs::create_dir_all(&base).unwrap();
         let book = base.join("first.pdf");
         std::fs::write(&book, b"%PDF-1.7 some book").unwrap();
-        let found = find(&book.to_string_lossy(), None, Some(&dir));
+        let wanted =
+            |path: &Path| Wanted { book: path.to_string_lossy().into_owned(), path: Some(path.to_owned()), name: "first.pdf".into(), bytes: None };
+        let found = find(&wanted(&book), None, Some(&dir));
         let file = found.file.unwrap();
         assert!(write(&file, "# My note", &book.to_string_lossy(), found.print, Some(&dir)).is_none());
         let moved = base.join("renamed.pdf");
         std::fs::rename(&book, &moved).unwrap();
-        let again = find(&moved.to_string_lossy(), None, Some(&dir));
+        let again = find(&wanted(&moved), None, Some(&dir));
         assert_eq!(again.text, "# My note");
+        let _ = std::fs::remove_dir_all(&base);
+    }
+
+    /// A document with no file on this computer gets a note by its contents, which the same file opened from a disk
+    /// finds; two books of one name keep two notes.
+    #[test]
+    fn a_document_without_a_file_keeps_a_note_by_its_contents() {
+        let base = std::env::temp_dir().join(format!("myapp-notes-bytes-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&base);
+        let dir = base.join("notes");
+        std::fs::create_dir_all(base.join("a")).unwrap();
+        std::fs::create_dir_all(base.join("b")).unwrap();
+        let bytes: Vec<u8> = (0..200_000u32).map(|i| (i % 251) as u8).collect();
+        let unsaved = Wanted { book: "doc:7".into(), path: None, name: "Report.pdf".into(), bytes: Some(std::sync::Arc::new(bytes.clone())) };
+        let found = find(&unsaved, None, Some(&dir));
+        let file = found.file.unwrap();
+        assert!(write(&file, "from memory", "doc:7", found.print, Some(&dir)).is_none());
+        let on_disk = base.join("a").join("Report.pdf");
+        std::fs::write(&on_disk, &bytes).unwrap();
+        let from_disk = Wanted { book: on_disk.to_string_lossy().into_owned(), path: Some(on_disk.clone()), name: "Report.pdf".into(), bytes: None };
+        assert_eq!(find(&from_disk, None, Some(&dir)).text, "from memory", "the file finds the note by its contents");
+        let other = base.join("b").join("Report.pdf");
+        std::fs::write(&other, b"%PDF another book").unwrap();
+        let other = Wanted { book: other.to_string_lossy().into_owned(), path: Some(other), name: "Report.pdf".into(), bytes: None };
+        let second = find(&other, None, Some(&dir));
+        assert_ne!(second.file.unwrap(), file, "another book of the same name gets its own note");
         let _ = std::fs::remove_dir_all(&base);
     }
 }
