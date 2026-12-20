@@ -65,6 +65,8 @@ pub enum PanelId {
     Search,
     /// [`RightPanel::Compare`].
     Compare,
+    /// [`RightPanel::Notes`].
+    Notes,
 }
 
 /// The side panels of the left sidebar, in its tab order: the page thumbnails and the outline (bookmarks). The rest
@@ -72,7 +74,7 @@ pub enum PanelId {
 const SIDEBAR: [PanelId; 2] = [PanelId::Pages, PanelId::Bookmarks];
 
 /// The side panels, in the order the rail lists them.
-const SIDE: [PanelId; 11] = [
+const SIDE: [PanelId; 12] = [
     PanelId::Comments,
     PanelId::Bookmarks,
     PanelId::Pages,
@@ -84,6 +86,7 @@ const SIDE: [PanelId; 11] = [
     PanelId::Tags,
     PanelId::Search,
     PanelId::Compare,
+    PanelId::Notes,
 ];
 
 impl PanelId {
@@ -105,6 +108,7 @@ impl PanelId {
             Self::Tags => "tags",
             Self::Search => "search",
             Self::Compare => "compare",
+            Self::Notes => "notes",
         }
     }
 
@@ -127,6 +131,7 @@ impl PanelId {
             Self::Tags => RightPanel::Tags,
             Self::Search => RightPanel::Search,
             Self::Compare => RightPanel::Compare,
+            Self::Notes => RightPanel::Notes,
             Self::Tools | Self::Toolbar | Self::Navigation | Self::Document => return None,
         })
     }
@@ -147,6 +152,7 @@ impl From<RightPanel> for PanelId {
             RightPanel::Tags => Self::Tags,
             RightPanel::Search => Self::Search,
             RightPanel::Compare => Self::Compare,
+            RightPanel::Notes => Self::Notes,
         }
     }
 }
@@ -402,6 +408,7 @@ fn side_label(panel: RightPanel) -> String {
         RightPanel::Tags => "Tags",
         RightPanel::Search => "Search",
         RightPanel::Compare => "Compare",
+        RightPanel::Notes => "Notes",
     };
     crate::i18n::t(title).to_owned()
 }
@@ -420,6 +427,7 @@ fn side_icon(panel: RightPanel) -> &'static str {
         RightPanel::Tags => "tag",
         RightPanel::Search => "search",
         RightPanel::Compare => "git-compare",
+        RightPanel::Notes => "sticky-note",
     }
 }
 
@@ -1081,6 +1089,32 @@ pub(crate) fn add_navigation(app: &mut MyAppApp, controls_top: bool) {
     drop(place_navigation(app, place));
 }
 
+/// Gives a workspace saved before a side panel existed (Notes, for one) that panel, as an icon beside the other side
+/// panels: a side panel missing from the layout can be neither opened nor closed, and the dock refuses the change.
+pub(crate) fn add_missing_side_panels(app: &mut MyAppApp) {
+    let workspace = Arc::make_mut(&mut app.dock);
+    for panel in SIDE {
+        if workspace.layout().contains(&panel) {
+            continue;
+        }
+        // Beside a rail panel the layout has, else beside any side panel; a layout with none keeps its shape.
+        let rail = SIDE.into_iter().filter(|p| !SIDEBAR.contains(p)).find(|p| workspace.layout().contains(p));
+        let Some(anchor) = rail.or_else(|| SIDE.into_iter().find(|p| workspace.layout().contains(p))) else { return };
+        let folded = workspace.layout().panel_state(&anchor) != PanelState::Front;
+        let front = open_side(workspace);
+        if workspace.set_visible(panel, true, Some(anchor), false, permissions).is_err() {
+            continue;
+        }
+        // It joins as an icon: what showed before still shows.
+        if folded {
+            drop(workspace.apply(Action::set_iconic(panel, true), false, permissions));
+        }
+        if let Some(front) = front.filter(|front| *front != panel) {
+            workspace.set_visible(front, true, None, false, permissions).ok();
+        }
+    }
+}
+
 /// Moves the page thumbnails and the outline out of the rail into the left sidebar, a column of their own at the start
 /// edge, folded to its icons: for a layout saved before the sidebar. Panels already elsewhere stay.
 pub(crate) fn add_left_sidebar(app: &mut MyAppApp) {
@@ -1661,6 +1695,25 @@ mod tests {
                 workspace.apply(action, false, permissions).unwrap();
             }
             assert!(SIDE.iter().all(|panel| workspace.layout().contains(panel)), "{close:?} dropped a rail icon");
+        }
+    }
+
+    /// A workspace saved before a side panel existed gets it back on restore, and every side panel then opens and closes.
+    #[test]
+    fn a_workspace_saved_before_a_side_panel_existed_gets_it() {
+        // The layout as saved before Notes existed: no place and no record of it.
+        let text = serde_json::to_string(&default_workspace(DockSide::End)).unwrap().replace(",\"notes\"", "");
+        let old: Workspace<PanelId> = serde_json::from_str(&text).unwrap();
+        assert!(!old.layout().contains(&PanelId::Notes));
+        let saved = harness(move |app| *Arc::make_mut(&mut app.dock) = old).state().settings_snapshot();
+        let mut restored = harness(move |app| app.apply_settings(&saved));
+        let app = restored.state_mut();
+        assert!(app.dock.layout().contains(&PanelId::Notes), "the new panel joins the saved layout");
+        for panel in SIDE {
+            show_panel(app, panel, true).unwrap_or_else(|e| panic!("{panel:?} opens: {e}"));
+            assert_eq!(open_side(&app.dock), Some(panel));
+            show_panel(app, panel, false).unwrap_or_else(|e| panic!("{panel:?} closes: {e}"));
+            assert_eq!(open_side(&app.dock), None, "{panel:?} closed");
         }
     }
 }

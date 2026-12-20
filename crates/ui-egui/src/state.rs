@@ -54,6 +54,8 @@ pub enum RightPanel {
     Search,
     /// Compare files: the differences.
     Compare,
+    /// The person's notes on the book.
+    Notes,
 }
 
 /// Quick-action bar tools (the vertical floating strip).

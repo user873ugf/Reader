@@ -265,6 +265,7 @@ impl MyAppApp {
                 queue(&host, &wake, "myapp-library-books"),
                 queue(&host, &wake, "myapp-library-index"),
             ),
+            notes: crate::notes::Notes::new(queue(&host, &wake, "myapp-notes-find"), queue(&host, &wake, "myapp-notes-save")),
             recent_check: persist::recent_check::RecentCheck::new(queue(&host, &wake, "myapp-recent-check")),
             text_copies: queue(&host, &wake, "myapp-copy-text"),
             reveal_jobs: queue(&host, &wake, "myapp-reveal"),
@@ -804,6 +805,7 @@ impl eframe::App for MyAppApp {
         if let Some(save) = &self.save_window_placement {
             save(_storage);
         }
+        self.flush_note();
         self.save_settings();
     }
 
@@ -939,6 +941,7 @@ impl MyAppApp {
         self.poll_optimize();
         self.poll_scan_clean();
         self.poll_action();
+        self.notes_tick(ctx.input(|i| i.time));
         // The OCR Verify screen's runs and re-reads may have finished while no frame was drawn.
         let verify = self.verify_jobs.counts();
         if verify.queued + verify.running + verify.finished > 0 {

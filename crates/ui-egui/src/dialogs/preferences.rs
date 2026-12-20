@@ -271,6 +271,7 @@ struct PrefsDraft {
     /// The name typed for a new profile; not a setting.
     new_profile_name: String,
     reflow: crate::reflow::ReflowStyle,
+    notes: crate::notes::NotesStyle,
     default_mode: Mode,
     view_defaults: ViewDefaults,
     full_screen_fill: bool,
@@ -319,6 +320,7 @@ impl PrefsDraft {
             reading_profiles: app.reading_profiles.clone(),
             new_profile_name: String::new(),
             reflow: app.reflow_style,
+            notes: app.notes.style,
             default_mode: app.default_mode,
             view_defaults: app.view_defaults,
             full_screen_fill: app.full_screen_fill,
@@ -372,6 +374,7 @@ impl PrefsDraft {
             reading_profiles: Vec::new(),
             new_profile_name: String::new(),
             reflow: crate::reflow::ReflowStyle::default(),
+            notes: crate::notes::NotesStyle::default(),
             default_mode: Mode::AllTools,
             view_defaults: ViewDefaults::default(),
             full_screen_fill: true,
@@ -528,7 +531,8 @@ impl SettingsTab {
             "appearance" | THEME_MAKER_PAGE | CUSTOM_THEMES_PAGE => Self::Appearance,
             READING_PAGE | PROFILES_PAGE | REFLOW_PAGE => Self::Reading,
             "documents" => Self::Documents,
-            LIBRARY_PAGE => Self::Library,
+            // Notes are kept beside the library's books, so their look is set on the Library tab too.
+            LIBRARY_PAGE | NOTES_PAGE => Self::Library,
             "comment" | "fill" | "javascript" => Self::Advanced,
             ABOUT_PAGE => Self::About,
             crate::dialogs::shortcuts::PAGE => Self::Shortcuts,
@@ -541,6 +545,8 @@ impl SettingsTab {
 
 /// The id of the Library tab's page.
 pub(crate) const LIBRARY_PAGE: &str = "library";
+/// The id of the notes page, on the Library tab.
+pub(crate) const NOTES_PAGE: &str = "notes";
 /// The id of the About tab's page.
 const ABOUT_PAGE: &str = "about";
 /// The Appearance tab's pages for the person's own themes: making one, and the saved ones.
@@ -858,6 +864,7 @@ impl PreferencesModel for Prefs<'_> {
         pages.push(self.reflow_page());
         pages.push(self.documents_page());
         pages.push(PageSpec::custom(LIBRARY_PAGE, tl!("Library")).keywords("library books folder shelf covers sections"));
+        pages.push(self.notes_page().keywords("notes annotations markdown editor font size"));
         pages.extend([self.comment_page(), self.fill_sign_page(), self.javascript_page()]);
         #[cfg(not(target_arch = "wasm32"))]
         if self.agents.is_some() {
@@ -942,6 +949,10 @@ impl PreferencesModel for Prefs<'_> {
             ("reflow.size", PrefValue::Int(v)) => d.reflow.size = u8::try_from(v).unwrap_or(d.reflow.size),
             ("reflow.spacing", PrefValue::Choice(id)) => d.reflow.spacing = id.parse().unwrap_or(d.reflow.spacing),
             ("reflow.width", PrefValue::Choice(id)) => d.reflow.width = id.parse().unwrap_or(d.reflow.width),
+            ("notes.size", PrefValue::Int(v)) => d.notes.size = v as f32,
+            ("notes.spacing", PrefValue::Float(v)) => d.notes.spacing = v as f32,
+            ("notes.width", PrefValue::Int(v)) => d.notes.width = v as f32,
+            ("notes.mono", PrefValue::Bool(on)) => d.notes.mono = on,
             ("view.mode", PrefValue::Choice(id)) => d.default_mode = lookup(&mode_table(), &id).unwrap_or(d.default_mode),
             ("view.layout", PrefValue::Choice(id)) => d.view_defaults.display = lookup(&layout_table(), &id).unwrap_or(d.view_defaults.display),
             ("view.continuous", PrefValue::Bool(v)) => d.view_defaults.continuous = v,
@@ -1077,6 +1088,7 @@ impl PreferencesModel for Prefs<'_> {
                 d.custom_reading_colors = fresh.custom_reading_colors;
             }
             REFLOW_PAGE => d.reflow = fresh.reflow,
+            NOTES_PAGE => d.notes = fresh.notes,
             THEME_MAKER_PAGE => d.new_theme = fresh.new_theme,
             "documents" => {
                 d.default_mode = fresh.default_mode;
@@ -1186,6 +1198,7 @@ impl PreferencesDraft for Prefs<'_> {
         self.app.show_page_edge_shadows = d.show_page_edge_shadows;
         self.app.reading_profiles = d.reading_profiles;
         self.app.reflow_style = d.reflow.clamped();
+        self.app.notes.style = d.notes.clamped();
         self.app.set_reading_colors(d.reading_colors);
         self.app.default_mode = d.default_mode;
         self.app.view_defaults = d.view_defaults;
@@ -1366,6 +1379,25 @@ impl Prefs<'_> {
         ];
         PageSpec::new(REFLOW_PAGE, tl!("Reflow view"), rows).footnote(tl!(
             "View › Reflow text (Ctrl+4) shows the document's text in one flowing column, in these settings and the document's reading colours. It works best on books and articles; pages without text, such as scans, need text recognition first."
+        ))
+    }
+
+    /// The notes page of Settings › Library: how the notes editor shows text.
+    fn notes_page(&self) -> PageSpec<'_> {
+        let n = self.draft.notes;
+        let (sizes, spacings, widths) = (crate::notes::NotesStyle::SIZES, crate::notes::NotesStyle::SPACINGS, crate::notes::NotesStyle::WIDTHS);
+        let rows = vec![
+            RowSpec::new("notes.size", tl!("Text size (pt)"), RowKind::int(n.size.round() as i64, *sizes.start() as i64..=*sizes.end() as i64)),
+            RowSpec::new(
+                "notes.spacing",
+                tl!("Line spacing"),
+                RowKind::float(f64::from(n.spacing), f64::from(*spacings.start())..=f64::from(*spacings.end()), 2),
+            ),
+            RowSpec::new("notes.width", tl!("Widest line (pt)"), RowKind::int(n.width.round() as i64, *widths.start() as i64..=*widths.end() as i64)),
+            RowSpec::new("notes.mono", tl!("Typewriter font"), RowKind::Bool(n.mono)),
+        ];
+        PageSpec::new(NOTES_PAGE, tl!("Notes"), rows).footnote(tl!(
+            "View › Notes opens a page of notes for the book you are reading, beside the page. Each note is a Markdown file, in a _Notes folder inside the library for a book in the library, else in MyApp's notes folder. The PDF is never changed."
         ))
     }
 

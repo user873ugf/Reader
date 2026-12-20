@@ -61,6 +61,7 @@ mod library;
 mod links;
 mod marks;
 mod min_window;
+mod notes;
 mod object_selection;
 mod ocr;
 mod open_action;

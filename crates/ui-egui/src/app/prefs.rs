@@ -193,6 +193,8 @@ impl MyAppApp {
             reading_profiles: Some(self.reading_profiles.clone()),
             remembered_profiles: Some(self.remembered_profiles.clone()),
             reflow_style: Some(self.reflow_style),
+            notes_style: Some(self.notes.style),
+            notes_reading: Some(self.notes.reading),
             ui_scale: self.ui_scale.map(f64::from),
             date_format: Some(self.session.date_format().to_string()),
             date_language: self.session.date_language().map(str::to_string),
@@ -296,6 +298,8 @@ impl MyAppApp {
         }
         // A workspace from before the page navigation was a panel gets it where its controls were.
         crate::side_panels::add_navigation(self, s.rail_controls_top.unwrap_or(false));
+        // And one from before a side panel existed gets it, so every side panel opens and closes.
+        crate::side_panels::add_missing_side_panels(self);
         // And one from before the left sidebar gets it, once: the person may move the panels back afterwards.
         if s.dock.is_some() && s.left_sidebar != Some(true) {
             crate::side_panels::add_left_sidebar(self);
@@ -588,6 +592,12 @@ impl MyAppApp {
         }
         if let Some(style) = v.reflow_style {
             self.reflow_style = style.clamped();
+        }
+        if let Some(style) = v.notes_style {
+            self.notes.style = style.clamped();
+        }
+        if let Some(reading) = v.notes_reading {
+            self.notes.reading = reading;
         }
         // A size out of range follows the system, and so does none: TOML has no null to save it as.
         self.ui_scale = v.ui_scale.and_then(ui_scale::valid);

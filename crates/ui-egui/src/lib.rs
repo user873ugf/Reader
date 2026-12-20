@@ -107,6 +107,7 @@ mod frame_guard;
 mod hooks;
 pub(crate) mod icons;
 pub mod library;
+pub mod notes;
 pub(crate) mod notices;
 mod persist;
 mod platform;
@@ -563,6 +564,8 @@ pub struct MyAppApp {
     pub(crate) pinned_jobs: Queue<(), Vec<folders_ui::FolderListing>>,
     /// The library folder chosen in Settings › Library, what it holds, and the jobs that read it.
     pub library: library::Library,
+    /// The notes on the books: Settings › Notes and the note the Notes panel shows.
+    pub notes: notes::Notes,
     /// The recent files restored from settings, checked off the UI thread (#5682).
     recent_check: persist::recent_check::RecentCheck,
     /// Tools pinned to Home, in user-defined order.

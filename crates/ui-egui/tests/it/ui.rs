@@ -185,6 +185,7 @@ pub(crate) fn right(app: &MyAppApp) -> Option<RightPanel> {
         RightPanel::Tags,
         RightPanel::Search,
         RightPanel::Compare,
+        RightPanel::Notes,
     ]
     .into_iter()
     .find(|panel| format!("{panel:?}") == open)

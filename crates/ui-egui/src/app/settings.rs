@@ -138,6 +138,10 @@ pub struct View {
     pub remembered_profiles: Option<crate::reading::RememberedProfiles>,
     /// How the reflow view sets text.
     pub reflow_style: Option<crate::reflow::ReflowStyle>,
+    /// How the notes editor shows text (Settings › Notes).
+    pub notes_style: Option<crate::notes::NotesStyle>,
+    /// The Notes panel shows the reading view.
+    pub notes_reading: Option<bool>,
     /// Absent follows the system: TOML has no null.
     pub ui_scale: Option<f64>,
     pub date_format: Option<String>,
@@ -740,6 +744,8 @@ pub fn import_json(text: &str) -> (MyAppSettings, Vec<SectionError>) {
             reading_profiles: r.typed("reading_profiles"),
             remembered_profiles: r.typed("remembered_profiles"),
             reflow_style: r.typed("reflow_style"),
+            notes_style: r.typed("notes_style"),
+            notes_reading: r.bool("notes_reading"),
             ui_scale: r.f64("ui_scale"),
             date_format: r.string("date_format"),
             date_language: r.string("date_language"),
