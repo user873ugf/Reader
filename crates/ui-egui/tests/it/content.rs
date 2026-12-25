@@ -897,42 +897,37 @@ fn the_text_editor_aligns_a_narrow_box_whose_lines_share_an_alignment() {
     );
 }
 
-/// Where a mode bar tab is, by its label.
-fn mode_tab(h: &Harness<'static, MyAppApp>, label: &str) -> egui::Rect {
-    h.get_all_by_role_and_label(egui::accesskit::Role::Tab, label).map(|n| n.rect()).find(|r| r.bottom() < 120.0).expect("a mode tab")
-}
-
-/// Scroll `what` across the mode bar, then hover each tab it lies under.
-fn hover_mode_tabs(h: &mut Harness<'static, MyAppApp>, what: impl Fn(&Harness<'static, MyAppApp>) -> egui::Rect) {
+/// Scroll `what` across the page bar, then hover each button it lies under.
+fn hover_page_bar_buttons(h: &mut Harness<'static, MyAppApp>, what: impl Fn(&Harness<'static, MyAppApp>) -> egui::Rect) {
     let page = |h: &Harness<'static, MyAppApp>| h.state().views[0].page_screen_rect(0).expect("on screen");
     let y = what(h).center().y - page(h).top();
-    let tabs = mode_tab(h, "Convert").center().y;
+    let tabs = crate::support::page_bar_buttons(h)[0].1.center().y;
     h.state_mut().views[0].view.go_to = Some(GoTo::Top { page: 0, fraction: 0.0 });
     h.run_steps(4);
     let top = page(h).top();
     h.state_mut().views[0].view.go_to = Some(GoTo::Top { page: 0, fraction: ((top - (tabs - y)) / page(h).height()).into() });
     h.run_steps(4);
     let under = what(h);
-    for label in ["All tools", "Edit", "Convert", "E-Sign"] {
-        let at = mode_tab(h, label).center();
-        assert!(under.contains(at), "{under:?} lies under {label} at {at:?}");
+    let over: Vec<_> = crate::support::page_bar_buttons(h).into_iter().map(|(_, rect)| rect.center()).filter(|at| under.contains(*at)).collect();
+    assert!(!over.is_empty(), "{under:?} lies under buttons of the page bar");
+    for at in over {
         h.hover_at(at);
         h.run_steps(2);
     }
 }
 
-/// Add text scrolled under the mode bar must not take the tabs' clicks (#2755).
+/// Add text scrolled under the page bar must not take the buttons' clicks (#2755).
 #[test]
-fn mode_tabs_keep_clicks_over_added_text_scrolled_under_them() {
+fn page_bar_buttons_keep_clicks_over_added_text_scrolled_under_them() {
     let mut h = harness();
     assert!(h.execute("edit.text"));
     h.set_option("left", "closed").unwrap();
-    // The page across the window, so text placed at its left edge reaches under the tabs.
+    // The page across the window, so text placed at its left edge reaches under the buttons.
     h.state_mut().views[0].view.fit = myapp_ui_egui::canvas::Fit::Width;
     h.run_steps(4);
     assert_eq!(h.state().quick_tool, QuickTool::AddText);
     // The empty page, ready for text.
-    hover_mode_tabs(&mut h, |h| item_on_screen(h, [10.0, 290.0, 210.0, 305.0]));
+    hover_page_bar_buttons(&mut h, |h| item_on_screen(h, [10.0, 290.0, 210.0, 305.0]));
     // Text kept by a click lower down, which starts a second box (#74).
     h.state_mut().views[0].view.go_to = Some(GoTo::Top { page: 0, fraction: 0.0 });
     h.run_steps(4);
@@ -946,13 +941,16 @@ fn mode_tabs_keep_clicks_over_added_text_scrolled_under_them() {
     h.run_steps(2);
     assert_eq!(texts(&h), ["Reviewed"]);
     let kept = added(&h)[0].content.rect();
-    hover_mode_tabs(&mut h, |h| item_on_screen(h, kept));
+    hover_page_bar_buttons(&mut h, |h| item_on_screen(h, kept));
     // The second box, still being typed.
     let draft = |h: &Harness<'static, MyAppApp>| item_on_screen(h, h.state().views[0].session.content.draft.as_ref().expect("the open box").rect);
-    hover_mode_tabs(&mut h, draft);
-    let convert = mode_tab(&h, "Convert").center();
-    click(&mut h, convert);
-    assert_eq!(h.state().mode, myapp_ui_egui::Mode::Convert, "the tab takes the click, not the box");
+    hover_page_bar_buttons(&mut h, draft);
+    let edit = h.get_by_role_and_label(egui::accesskit::Role::Button, "Edit").rect().center();
+    click(&mut h, edit);
+    assert!(
+        h.query_by_label("Expand all tools").is_some() || h.state().left == myapp_ui_egui::LeftPanel::Tool("edit"),
+        "the button takes the click, not the box"
+    );
 }
 
 /// Red pixels in `r`: the test picture.
@@ -1023,6 +1021,8 @@ fn a_resized_added_picture_shows_only_at_its_new_size() {
 fn added_picture_resizes_repeatedly_and_drags_back_from_out_of_bounds_without_smear() {
     let _gpu = gpu();
     let mut h = harness();
+    // A blue outline, told from the red picture.
+    h.set_option("accent", "blue").unwrap();
     assert!(h.execute("edit.edit_text"));
     h.run_steps(2);
     let img = craft_image_codecs::Image::from_u8(60, 60, craft_image_codecs::ChannelLayout::Rgb, [200u8, 30, 30].repeat(3600)).unwrap();

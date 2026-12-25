@@ -3,8 +3,8 @@
 > **Last updated:** 2026-10-18 · Viewer: optional page gaps.
 
 To read pages as a continuous strip, open **View → Page display**, choose **Single page**,
-turn **Continuous scrolling** on, and turn **Show gaps between pages** off. The Page display
-button on the viewer rail opens the same choices. The command palette also offers
+turn **Continuous scrolling** on, and turn **Show gaps between pages** off. The **Layout**
+button of the page bar opens the same choices. The command palette also offers
 **Show gaps between pages** as a toggle.
 
 Hiding gaps joins the displayed page edges and removes page shadows. It does not crop or

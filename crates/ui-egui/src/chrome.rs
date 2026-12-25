@@ -1,27 +1,29 @@
-//! Window composition: the shell's title bar, mode bar, dock and page area.
+//! Window composition: the title bar, the page bar, the icon rail and the columns around the page area.
 
 use craft::behavior::IconId;
 use craft::keymap::CommandRef;
 use craft::menu::ThemeChoice;
 use craft::theme::ModeChoice;
-use craft::ui::buttons::IconButton;
-use craft::ui::contract::{Bind, Outcome as _, Props as _, Show as _, ShowContainer as _};
-use craft::ui::menu::{Menu, MenuItem};
+use craft::ui::buttons::{CommandSearch, IconButton};
+use craft::ui::contract::{Bind, Gap, Outcome as _, Props as _, Show as _, ShowContainer as _};
+use craft::ui::layout_components::Stack;
+use craft::ui::menu::{HelpEntry, Menu, MenuItem};
+use craft::ui::patterns::panels::CommandPalette;
 use craft::ui::popover::DropVeil;
-use craft::ui::runtime::env::WindowKey;
+use craft::ui::runtime::env::{Env, WindowKey};
 use craft::ui::shell::{AppShell, Slot, TitleBar};
+use myapp_engine::catalog::{Availability, TOOL_GROUPS};
 
 use crate::panes::Place;
 use crate::{MyAppApp, side_panels};
 
 pub(crate) mod doc_tabs;
-mod mode_bar;
-pub(crate) mod view_rail;
+mod page_bar;
+mod rail;
 
-pub(crate) const HOME_ICON: &str = "home";
+pub(crate) const HOME_ICON: &str = "library";
 
-/// Compose the window: title bar, mode bar and the dock (which holds the page navigation panel), whose document panel holds the
-/// pages.
+/// Compose the window: the title bar, the page bar, the icon rail, and the columns with the pages between them.
 ///
 /// The shell carries out every screen-mode change; the mode it ends the pass with goes back to the
 /// app, which does the presentation work in one place.
@@ -29,7 +31,11 @@ pub(crate) fn shell(app: &mut MyAppApp, ui: &mut egui::Ui) {
     // Production's dialogs end with their buttons: no close x in the title row.
     craft::ui::dialog::set_close_button(ui.ctx(), false);
     let hidden = app.hidden_interface();
-    let modes_visible = !hidden.mode_bar(app.native_menu.is_some());
+    let page_bar = app.active.is_some()
+        && app.columns.is_open(side_panels::PanelId::Navigation)
+        && !hidden.window_ui
+        && !(app.mode == crate::Mode::AllTools && app.all_tools_full);
+    let rail = rail::visible(app);
     let out = AppShell::new(WindowKey::main())
         .toast_alignment(egui::Align2::CENTER_BOTTOM)
         .screen_mode(Bind::given(app.screen_mode))
@@ -39,18 +45,19 @@ pub(crate) fn shell(app: &mut MyAppApp, ui: &mut egui::Ui) {
         // with them, Home beside the lights and the tabs reading from the right (production 4448ee940).
         .title_follows_lights(true)
         .title_bar(|ui, _, app: &mut MyAppApp| title_bar(app, ui))
-        .top(Slot::new("modes").visible(modes_visible), |ui, _, app: &mut MyAppApp| mode_bar::show(app, ui))
+        .top(Slot::new("page-bar").visible(page_bar).label(tl!("Page bar")), |ui, _, app: &mut MyAppApp| page_bar::show(app, ui))
+        .start(Slot::new("rail").visible(rail).label(tl!("Icon rail")), |ui, _, app: &mut MyAppApp| rail::show(app, ui))
         .body(|ui, _, app: &mut MyAppApp| window_body(app, ui))
         .show(ui, app);
     // PLAN: assumed `set_screen_mode(&mut self, ScreenMode)` (pdf-shell-w8)
     app.set_screen_mode(out.screen_mode);
 }
 
-/// The dock, under the veil that shows files held over the window. Files dropped on the window open as
+/// The columns and the pages, under the veil that shows files held over the window. Files dropped on the window open as
 /// documents; the Combine files tab takes its own through its veil.
 fn window_body(app: &mut MyAppApp, ui: &mut egui::Ui) {
     let mut dropped = None;
-    let pages = app.dock.layout().panel_state(&side_panels::PanelId::Pages) == craft::behavior::dock::PanelState::Front
+    let pages = side_panels::panel_shows(app, crate::RightPanel::Pages)
         && !app.modal_open()
         && !app.palette_open
         && !app.full_screen_document()
@@ -70,6 +77,10 @@ fn window_body(app: &mut MyAppApp, ui: &mut egui::Ui) {
         }
         side_panels::dock(app, ui);
     });
+    if app.palette_open {
+        let entries = palette_entries(app, &ui.ctx().clone());
+        CommandPalette::new(tl!("Find tools and commands"), &entries, Bind::bound(&mut app.palette_open)).show(ui);
+    }
     if let Some(files) = dropped
         && !app.combine_showing()
     {
@@ -86,7 +97,10 @@ fn window_body(app: &mut MyAppApp, ui: &mut egui::Ui) {
     }
 }
 
-/// The title bar: Home, the document tabs and Open, then the shortcuts, theme and Settings buttons.
+/// The window width from which the title bar has room for the search field.
+const SEARCH_FIELD_FROM: f32 = 900.0;
+
+/// The title bar: the Menu, the library, the document tabs and Open, then the command search, the theme and Settings.
 /// The window's caption buttons are the bar's own.
 fn title_bar(app: &mut MyAppApp, ui: &mut egui::Ui) {
     let ctx = ui.ctx().clone();
@@ -97,8 +111,19 @@ fn title_bar(app: &mut MyAppApp, ui: &mut egui::Ui) {
     };
     // The button names the choice it shows; a click steps to the next one.
     let theme_label = format!("{}: {theme_label}", tl!("Display theme"));
+    let hidden = app.hidden_interface();
+    let menus = app.native_menu.is_none() && !hidden.menubar;
+    // The search is a field with room for it, else its icon.
+    let search_field = ui.available_width() >= SEARCH_FIELD_FROM;
     let out = TitleBar::new()
         .trailing(|ui, _| {
+            if !hidden.toolbar {
+                if search_field {
+                    CommandSearch::new("view.palette", tl!("Find tools and commands")).show(ui);
+                } else {
+                    IconButton::command(IconId::new("search"), "view.palette").label(tl!("Find tools and commands")).show(ui);
+                }
+            }
             IconButton::command(IconId::new("circle-help"), "help.shortcuts").show(ui);
             let theme_button = IconButton::command(IconId::new(theme_icon), ThemeChoice::NextMode.command()).label(theme_label.clone()).show(ui);
             let opener = theme_button.response().clone();
@@ -109,8 +134,17 @@ fn title_bar(app: &mut MyAppApp, ui: &mut egui::Ui) {
             IconButton::command(IconId::new("settings"), "app.preferences").show(ui);
         })
         .show(ui, |ui, _| {
+            if menus {
+                // The menu bar has no text line of its own for the row to centre, so it takes the room above it here.
+                let tokens = &Env::of(ui).tokens;
+                let above = (tokens.size.bar.title - tokens.size.control.md) / 2.0;
+                Stack::new().gap(Gap::None).show(ui, |ui, _| {
+                    ui.add_space(above);
+                    app.menu_bar_ui(ui);
+                });
+            }
             let home = app.active.is_none() && !app.combine_showing();
-            if IconButton::new(IconId::new(HOME_ICON)).label(tl!("Home")).selected(home).show(ui).clicked() {
+            if IconButton::new(IconId::new(HOME_ICON)).label(tl!("Library")).selected(home).show(ui).clicked() {
                 app.active = None;
                 app.combine_tab.focused = false;
             }
@@ -122,7 +156,27 @@ fn title_bar(app: &mut MyAppApp, ui: &mut egui::Ui) {
     }
 }
 
-/// What the rail shows under the page box: the page count, or, when the current page's label is
+/// What the palette searches: the menus' commands, each ready tool group, and the catalogue items
+/// that are not commands of their own.
+fn palette_entries(app: &MyAppApp, ctx: &egui::Context) -> Vec<HelpEntry> {
+    let mut entries = app.menu_bar(ctx).help_entries(crate::menus::shell_target(ctx), &crate::menus::layout_options());
+    for group in TOOL_GROUPS {
+        if group.availability == Availability::Ready {
+            let select = CommandRef::with_params("tool.group", serde_json::json!({ "group": group.id }));
+            entries.push(HelpEntry::new(select, tl!(group.label)).with_path([tl!("Tool")]));
+        }
+        for section in group.sections {
+            for item in section.items {
+                if item.availability == Availability::Ready && myapp_engine::commands::command(item.command).is_none() {
+                    entries.push(HelpEntry::new(item.command, tl!(item.label)).with_path([tl!(group.label)]));
+                }
+            }
+        }
+    }
+    entries
+}
+
+/// What the page bar shows after the page box: the page count, or, when the current page's label is
 /// not its physical number (front matter numbered i, ii, …), its position as "3/180" (#2834).
 fn page_position(current: usize, count: usize, label: &str) -> String {
     let number = current.saturating_add(1).to_string();

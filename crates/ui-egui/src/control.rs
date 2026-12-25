@@ -24,7 +24,8 @@
 //! - `ui.dialog.*`: read and answer the open dialogs.
 //! - `ui.pick {files | folder | save | cancel}`: answer the next file pick.
 //! - `ui.window {maximized}`: maximize or restore the window.
-//! - `ui.dock.apply {action}`: apply one dock action; `ui.dock.reset` and `ui.panel` drive the side panels.
+//! - `ui.panel {panel, open}`: open or close a panel; `ui.dock.apply` and `ui.dock.reset` moved panels in earlier versions
+//!   and answer that panels have a fixed place.
 //! - `ui.resize {width, height}`: request a native window size (320–8192 logical points per dimension).
 //!   The window manager may constrain it; `ui.state.window` reports the observed result.
 //! - `ui.quit {}`: normal native exit, or `quitting: false, needs_confirmation: true` and the
@@ -38,7 +39,8 @@
 //!   `theme=light|dark|system` changes the saved theme preference; `ui.state.theme_preference`
 //!   reports the choice and `ui.state.theme` reports the resolved light/dark colours.
 //!   `light_theme=<id>` and `dark_theme=<id>` pick the theme each mode wears (`myapp_ui_egui::themes::ids`);
-//!   `ui.state.light_theme` and `ui.state.dark_theme` report them.
+//!   `ui.state.light_theme` and `ui.state.dark_theme` report them. `accent=<id>` picks the accent the neutral themes wear
+//!   (`theme` for each theme's own); `ui.state.accent` reports it.
 //!   `form-reminder=on|off` persists ordinary form reminders. `ui.state.show_form_field_reminder` reports the setting.
 //!   `show_page_edge_shadows=true|false` controls page decoration app-wide.
 //!   `shortcut=<command>=<keys>` gives a command other keys, as Settings ▸ Keyboard shortcuts does (`Cmd+Alt+D`; `,`
@@ -160,7 +162,7 @@ impl MyAppApp {
         match method {
             "ui.inspect" => Reply::from_result(access::inspect(&host, ViewportId::ROOT, params).map(|mut found| {
                 if let Value::Object(fields) = &mut found {
-                    fields.insert("dock".into(), crate::side_panels::dock_inspect(self));
+                    fields.insert("dock".into(), crate::side_panels::state(self));
                 }
                 found
             })),

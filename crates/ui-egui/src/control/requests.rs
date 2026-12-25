@@ -9,13 +9,10 @@ use serde_json::{Value, json};
 
 use crate::MyAppApp;
 
-/// Validate and dispatch one of the app's own control methods (and the dock, window and pick tables),
+/// Validate and dispatch one of the app's own control methods (and the window and pick tables),
 /// rejecting unknown methods and malformed parameters with actionable errors.
 pub(super) fn handle(app: &mut MyAppApp, ctx: &egui::Context, method: &str, p: &Value) -> Reply {
     let host = WindowHost::of(ctx);
-    if let Some(result) = crate::side_panels::dock_method(app, method, p) {
-        return Reply::from_result(result);
-    }
     // The window table (size, position, minimise) is the desktop's: the page owns the web build's window.
     #[cfg(not(target_arch = "wasm32"))]
     if let Some(result) = window_method(&host, ViewportId::ROOT, method, p) {
@@ -40,8 +37,9 @@ pub(super) fn handle(app: &mut MyAppApp, ctx: &egui::Context, method: &str, p: &
             Ok(state)
         }
         "ui.commands" => Ok(app.commands()),
-        "ui.panel" | "ui.dock.reset" => app.panel(method == "ui.dock.reset", p),
-        "ui.command" if str_param("id")? == "ui.panel" => app.panel(false, p.get("params").unwrap_or(p)),
+        "ui.panel" => app.panel(p),
+        "ui.dock.apply" | "ui.dock.reset" => Err(crate::side_panels::FIXED.into()),
+        "ui.command" if str_param("id")? == "ui.panel" => app.panel(p.get("params").unwrap_or(p)),
         "ui.command" => app.command(ctx, str_param("id")?),
         "ui.set" => {
             let value = match p.get("value") {

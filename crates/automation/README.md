@@ -322,8 +322,8 @@ with an error, and the annotation's own views, lighting and render modes are not
 A running MyApp instance launched with `--control PORT` exposes its per-tab history through
 `myapp-cli ui --control PORT --control-token-file FILE command id=view.previous_view` and
 `myapp-cli ui --control PORT --control-token-file FILE command id=view.next_view`. `commands` reports whether each action
-is enabled for the active document. These are the same actions as the rail buttons, View → Page
-navigation, and Ctrl+[ / Ctrl+] (⌘[ / ⌘] on macOS).
+is enabled for the active document. These are the same actions as View → Page
+navigation and Ctrl+[ / Ctrl+] (⌘[ / ⌘] on macOS).
 
 Explicit page jumps, including search-result selection and Next/Previous match, enter history
 when the page changes. Automatic search refresh, continuous scrolling, and within-page scroll

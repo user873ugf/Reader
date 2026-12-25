@@ -133,6 +133,7 @@ impl MyAppApp {
             theme: Some(self.theme_preference),
             light_theme: Some(self.light_theme.clone()),
             dark_theme: Some(self.dark_theme.clone()),
+            accent: Some(self.accent.clone()),
             custom_themes: Some(self.custom_themes.clone()),
             scroll_speed: Some(self.scroll_speed),
             invert_middle_drag: Some(self.invert_middle_drag),
@@ -195,8 +196,6 @@ impl MyAppApp {
             reflow_style: Some(self.reflow_style),
             notes_style: Some(self.notes.style),
             notes_reading: Some(self.notes.reading),
-            navigation_size: Some(self.navigation_size.name().to_owned()),
-            navigation_centred: Some(self.navigation_centred),
             ui_scale: self.ui_scale.map(f64::from),
             date_format: Some(self.session.date_format().to_string()),
             date_language: self.session.date_language().map(str::to_string),
@@ -242,13 +241,7 @@ impl MyAppApp {
             actions: json_text(&actions_ui::encode(&self.custom_actions)),
             javascript: Some(self.session.javascript()),
         };
-        // PLAN: assumed app fields `dock`, `rail_side`, `recent_view`, `recent_sort` (chrome-w13, chrome-w16)
-        let dock = settings::Dock {
-            dock: json_text(&*self.dock),
-            rail_side: name_of(&self.rail_side),
-            rail_controls_top: Some(crate::side_panels::navigation_place(&self.dock) == crate::side_panels::NavPlace::Top),
-            left_sidebar: Some(true),
-        };
+        let panels = settings::Panels { columns: Some(self.columns.clone()) };
         let recent = settings::Recent {
             recent: json_text(&self.recent.iter().take(self.recent_limit).collect::<Vec<_>>()),
             recent_limit: u32::try_from(self.recent_limit).ok(),
@@ -259,7 +252,7 @@ impl MyAppApp {
         // Kept only while the preference is on.
         let session = settings::Session { last_session: self.reopen_last_session.then(|| json_text(&self.session_to_save())).flatten() };
         let shortcuts = settings::Shortcuts { overrides: (*self.shortcut_overrides).clone() };
-        MyAppSettings { layout, print, behavior, view, comment, signature, dock, recent, hotbar, session, shortcuts }
+        MyAppSettings { layout, print, behavior, view, comment, signature, panels, recent, hotbar, session, shortcuts }
     }
 
     /// Hands the app the settings store it saves the preferences to from now on (the launch opens it).
@@ -274,7 +267,9 @@ impl MyAppApp {
         // that has them still finds them; the keymap leaves them out.
         self.shortcut_overrides = std::sync::Arc::new(s.shortcuts.overrides.clone());
         self.apply_hotbar(&s.hotbar);
-        self.apply_dock(&s.dock);
+        if let Some(columns) = &s.panels.columns {
+            self.columns = columns.clone().checked();
+        }
         self.apply_recent(&s.recent);
         self.apply_layout(&s.layout);
         self.apply_behavior(&s.behavior);
@@ -288,23 +283,6 @@ impl MyAppApp {
     fn apply_hotbar(&mut self, s: &settings::Hotbar) {
         if let Some(tools) = &s.tools {
             self.hotbar.tools = tools.clone();
-        }
-    }
-
-    fn apply_dock(&mut self, s: &settings::Dock) {
-        if let Some(workspace) = parsed(&s.dock).and_then(|v| serde_json::from_value(v).ok()) {
-            std::sync::Arc::make_mut(&mut self.dock).replace(workspace);
-        }
-        if let Some(side) = s.rail_side.as_deref().and_then(from_name) {
-            self.rail_side = side;
-        }
-        // A workspace from before the page navigation was a panel gets it where its controls were.
-        crate::side_panels::add_navigation(self, s.rail_controls_top.unwrap_or(false));
-        // And one from before a side panel existed gets it, so every side panel opens and closes.
-        crate::side_panels::add_missing_side_panels(self);
-        // And one from before the left sidebar gets it, once: the person may move the panels back afterwards.
-        if s.dock.is_some() && s.left_sidebar != Some(true) {
-            crate::side_panels::add_left_sidebar(self);
         }
     }
 
@@ -381,8 +359,18 @@ impl MyAppApp {
             }
             self.pinned_tools = tools;
         }
-        if let Some(preference) = s.theme {
+        // Every version writes its whole appearance, chosen or not. Settings from before the neutral themes that still hold
+        // that version's defaults were never changed, so they take this version's; anything else is the person's choice.
+        let (light, dark) = crate::themes::EARLIER_DEFAULTS;
+        let untouched = s.accent.is_none()
+            && s.theme.is_none_or(|mode| mode == ModeChoice::System)
+            && s.light_theme.as_deref().is_none_or(|id| id == light)
+            && s.dark_theme.as_deref().is_none_or(|id| id == dark);
+        if let Some(preference) = s.theme.filter(|_| !untouched) {
             self.set_theme_preference(preference);
+        }
+        if let Some(accent) = &s.accent {
+            self.accent = crate::themes::known_accent(accent).to_owned();
         }
         // The person's themes first, so a chosen one is known; a hand-edited one that can't be read well is dropped.
         if let Some(themes) = &s.custom_themes {
@@ -395,10 +383,10 @@ impl MyAppApp {
             }
         }
         // An id this release has no theme for (a hand edit, a later release's theme) keeps the default.
-        if let Some(id) = &s.light_theme {
+        if let Some(id) = s.light_theme.as_ref().filter(|_| !untouched) {
             self.light_theme = crate::themes::known(id, false, &self.custom_themes);
         }
-        if let Some(id) = &s.dark_theme {
+        if let Some(id) = s.dark_theme.as_ref().filter(|_| !untouched) {
             self.dark_theme = crate::themes::known(id, true, &self.custom_themes);
         }
         if let Some(speed) = s.scroll_speed {
@@ -600,12 +588,6 @@ impl MyAppApp {
         }
         if let Some(reading) = v.notes_reading {
             self.notes.reading = reading;
-        }
-        if let Some(size) = v.navigation_size.as_deref().and_then(crate::chrome::view_rail::NavSize::parse) {
-            self.navigation_size = size;
-        }
-        if let Some(centred) = v.navigation_centred {
-            self.navigation_centred = centred;
         }
         // A size out of range follows the system, and so does none: TOML has no null to save it as.
         self.ui_scale = v.ui_scale.and_then(ui_scale::valid);

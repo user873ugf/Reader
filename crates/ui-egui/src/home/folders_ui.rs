@@ -267,6 +267,9 @@ impl MyAppApp {
         self.pinned.listings.retain(|l| l.folder != folder);
         self.pinned.expanded.retain(|f| f != folder);
         self.pinned.collapsed.retain(|f| f != folder);
+        if self.library.section.strip_prefix(crate::library::PINNED_PREFIX) == Some(folder) {
+            self.library.section.clear();
+        }
     }
 
     /// `ui.set folder-collapsed <folder>=on|off` (CodeRabbit on #5341): the control channel's

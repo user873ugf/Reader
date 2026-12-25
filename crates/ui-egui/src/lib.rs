@@ -263,29 +263,14 @@ pub struct MyAppApp {
     pub(crate) shortcuts: Option<dialogs::shortcuts::ShortcutsSession>,
     /// Split view (`panes`); which pane shows each tab is its view's.
     pub panes: panes::Panes,
-    /// Where the side panels are docked, their sizes and which are open. One `Arc` across frames: the dock area keys
-    /// what it derives on the workspace's revision, so edits go through `Arc::make_mut`.
-    pub dock: std::sync::Arc<craft::behavior::dock::Workspace<side_panels::PanelId>>,
+    /// The columns beside the page: which panels are open and how wide they are.
+    pub columns: side_panels::Columns,
+    /// The frames drawn for the columns.
+    pub(crate) frames: side_panels::Frames,
     /// The app-scope command states the runtime reads, written each frame only when a command's state changed.
     pub(crate) command_states: craft::ui::contract::Tracked<craft::ui::runtime::commands::CommandStates>,
-    /// What the dock reads of the panels' specs, refreshed before each dock pass.
+    /// What the columns' frames read of the panels, refreshed before each pass.
     pub(crate) dock_specs: craft::ui::contract::Tracked<side_panels::DockSpecs>,
-    /// The dock panels shown this pass (the rest hidden), moved only when the set changes.
-    pub(crate) dock_shown: craft::ui::contract::Tracked<std::collections::BTreeSet<craft::ui::docking::PanelKey>>,
-    /// The side the rail of panel buttons sits on.
-    pub rail_side: craft::behavior::DockSide,
-    /// How large the page navigation controls are.
-    pub(crate) navigation_size: chrome::view_rail::NavSize,
-    /// The page navigation bar across the page holds its controls in its middle, not at its start.
-    pub(crate) navigation_centred: bool,
-    /// Where the page navigation panel was drawn this pass, while it shows.
-    pub(crate) navigation_rect: Option<egui::Rect>,
-    /// The page navigation bar was just put across the page: a floating toolbar behind it moves clear once it shows.
-    pub(crate) toolbar_clears_navigation: bool,
-    /// The left edge of the page area when last drawn, which the floating toolbar follows while it sits in its margin.
-    pub(crate) page_area_left: Option<f32>,
-    /// The left edge of the page area drawn this pass.
-    pub(crate) page_area_shown: Option<f32>,
     pub session: Session,
     /// The interface language signature status captions were last drawn in.
     pub(crate) status_captions_lang: Option<i18n::Lang>,
@@ -331,18 +316,14 @@ pub struct MyAppApp {
     pub left: LeftPanel,
     /// The side panel F4 reopens: the one open last.
     pub(crate) last_right: RightPanel,
-    /// The height of the notice bars over the document, as the last pass drew them: the dock keeps the floating
-    /// toolbar below them.
+    /// The height of the notice bars over the document, as the last pass drew them.
     pub(crate) notice_inset: f32,
-    /// Whether the Tools pane was in the dock when the floating toolbar was last placed: the toolbar follows the page area's
-    /// left edge as the pane closes and opens.
-    pub(crate) toolbar_tools_open: bool,
-    /// The last automatic Tools width, for preserving a user-resized dock.
-    pub(crate) default_tools_width: f32,
     /// The right panel that was open when the user switched to Read mode, which starts with the
     /// panes closed; leaving Read mode brings it back unless the user opened or closed a pane in
     /// Read mode meanwhile.
     right_before_read: Option<RightPanel>,
+    /// Whether Notes was open then too, beside a left panel.
+    notes_before_read: bool,
     /// The user closed the Comments panel, so picking a comment tool leaves it closed until they
     /// open it again (#225). Remembered across restarts.
     pub comments_panel_closed: bool,
@@ -379,6 +360,8 @@ pub struct MyAppApp {
     pub light_theme: String,
     /// Settings ▸ Appearance ▸ Dark theme: the id of one of [`themes`]' dark themes.
     pub dark_theme: String,
+    /// Settings ▸ Appearance ▸ Accent colour: the accent the neutral themes wear, an id of [`themes::accents`].
+    pub accent: String,
     /// Settings ▸ Appearance ▸ Your themes: the interface themes the person made.
     pub custom_themes: Vec<themes::CustomTheme>,
     /// The reading-colours preference (Preferences ▸ Reading colours): applied to every open
@@ -469,7 +452,8 @@ pub struct MyAppApp {
     #[cfg_attr(target_arch = "wasm32", allow(dead_code))]
     pub(crate) print_tasks: print_ui::PrintTasks,
     pub palette_open: bool,
-    pub all_tools_expanded: bool,
+    /// What the Tools list is searched for.
+    pub(crate) tools_query: String,
     /// The All tools view fills the workspace (its sidebar's expand button).
     pub all_tools_full: bool,
     pub all_tools_query: String,

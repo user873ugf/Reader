@@ -48,6 +48,7 @@ fn harness(bytes: Vec<u8>) -> Harness<'static, MyAppApp> {
             let mut app = crate::editing::clipboard_app(&cc.egui_ctx, &copies);
             app.set_option(&egui::Context::default(), "language", "en").unwrap();
             app.open_bytes(&egui::Context::default(), "ownership.pdf", None, bytes.clone()).unwrap();
+            app.set_option(&egui::Context::default(), "zoom", "100").unwrap();
             app
         }
     });
@@ -253,6 +254,7 @@ fn whole_page_actions_still_require_copy_permission() {
 fn legacy_text_delete_survives_switching_out_of_the_image_tool() {
     let mut h = harness(fixture(0, false, false));
     h.execute("edit.edit_text");
+    h.run_steps(4);
     right_click(&mut h, [35.0, 35.0]);
     h.get_by_label("Copy Image").click();
     h.run_steps(2);

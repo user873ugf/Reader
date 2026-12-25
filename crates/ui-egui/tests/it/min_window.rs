@@ -21,7 +21,9 @@ fn harness(size: egui::Vec2) -> Harness<'static, MyAppApp> {
 
 #[test]
 fn the_all_tools_heading_aligns_with_its_list_on_home() {
-    let h = harness(egui::vec2(1400.0, 900.0));
+    let mut h = harness(egui::vec2(1400.0, 900.0));
+    h.key_press_modifiers(egui::Modifiers::SHIFT, egui::Key::F4);
+    h.run_steps(4);
     let panel = h.get_by_role_and_label(Role::TabPanel, "All tools").rect();
     let title = h.get_by_role_and_label(Role::Label, "All tools").rect();
     let list = h.get_by_role_and_label(Role::List, "All tools").rect();
@@ -30,28 +32,16 @@ fn the_all_tools_heading_aligns_with_its_list_on_home() {
 }
 
 #[test]
-fn at_the_minimum_width_the_menus_the_modes_and_search_stay_reachable() {
+fn at_the_minimum_width_the_menu_the_library_and_search_stay_reachable() {
     let h = harness(egui::vec2(MIN_WINDOW_SIZE[0], MIN_WINDOW_SIZE[1]));
     let window = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(MIN_WINDOW_SIZE[0], MIN_WINDOW_SIZE[1]));
     let search = h.get_by_label("Find tools and commands").rect();
-    assert!(window.contains_rect(search), "command search is inside the window: {search:?}");
-    // The strip shows the current mode whatever the room; the rest fit or fold into its overflow.
-    // The tool panel is headed by a tab of the same name ("All tools"), so take the strip's: the topmost.
-    let mode = h
-        .get_all_by_role_and_label(Role::Tab, "All tools")
-        .map(|t| t.rect())
-        .min_by(|a, b| a.top().total_cmp(&b.top()))
-        .expect("the mode strip's current tab");
-    assert!(window.contains_rect(mode), "the current mode is inside the window: {mode:?}");
-    assert!(!mode.intersects(search), "the mode strip and the search do not overlap: {mode:?} {search:?}");
-    // The menu bar folds the titles that don't fit into "⋯", or all of them into one "Menu" when not
-    // even the first fits (craft-menu's `MenuBarUi`). macOS's system font is wider, and at this width
-    // the bar is the "Menu" button there; a real macOS window has the native menu bar instead.
-    let menus = |label| h.query_by_role_and_label(Role::MenuItem, label);
-    let bar = menus("File").or_else(|| if cfg!(target_os = "macos") { menus("Menu") } else { None });
-    let bar = bar.expect("main menu reachable").rect();
-    assert!(window.contains_rect(bar), "the menus are inside the window: {bar:?}");
-    assert!(!bar.intersects(search), "the menus and the search do not overlap: {bar:?} {search:?}");
+    let library = h.get_by_role_and_label(Role::Button, "Library").rect();
+    let menu = h.get_by_role_and_label(Role::MenuItem, "Menu").rect();
+    for (name, rect) in [("search", search), ("library", library), ("menu", menu)] {
+        assert!(window.contains_rect(rect), "{name} is inside the window: {rect:?}");
+    }
+    assert!(!menu.intersects(library) && !library.intersects(search), "they do not overlap: {menu:?} {library:?} {search:?}");
 }
 
 fn fixture(n: usize) -> Vec<u8> {

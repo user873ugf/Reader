@@ -6,20 +6,19 @@ use craft::theme::{
 use craft::ui::buttons::Button;
 use craft::ui::choice::{Checkbox, Segmented};
 use craft::ui::contract::{
-    ActivateOn, Bind, CollectionEvent, Entry, Outcome as _, Props as _, Scroll, SelectMode, Show as _, ShowCollection as _, ShowContainer as _,
-    Sizing, clicked,
+    ActivateOn, Bind, CollectionEvent, Entry, Props as _, Scroll, SelectMode, Show as _, ShowCollection as _, ShowContainer as _, Sizing,
 };
 use craft::ui::display::Badge;
 use craft::ui::layout_components::Stack;
 use craft::ui::list::{HueTarget, List, ListRow, RowEvent, RowInk, TrailingFace, TrailingPart};
 use craft::ui::primitives::IconSpec;
 use craft::ui::style::DataColor;
+use craft::ui::text::TextField;
 use egui::Color32;
+use myapp_engine::catalog::TOOL_CATEGORIES;
 
 use super::edit::{actions_menu, edit_panel, stamp_palette};
 use super::{Availability, LeftPanel, MyAppApp, TOOL_GROUPS, ToolGroup, ToolItem, catalog};
-
-const COLLAPSED_TOOLS: usize = 14;
 
 /// The pin part of a tool row.
 const PIN: TrailingPart = TrailingPart::new(0);
@@ -100,62 +99,77 @@ fn tool_row(g: &'static ToolGroup, pinned: bool) -> ListRow<'static> {
     row.tooltip(tip)
 }
 
-fn visible_tools(expanded: bool) -> &'static [ToolGroup] {
-    if expanded { TOOL_GROUPS } else { &TOOL_GROUPS[..COLLAPSED_TOOLS.min(TOOL_GROUPS.len())] }
-}
-
-/// The natural sidebar width of all localized rows, including icons, badges, pins and the dock body's two insets.
-pub(super) fn all_tools_width(ui: &egui::Ui, expanded: bool) -> f32 {
+/// The natural sidebar width of all localized rows, including icons, badges, pins and the column body's two insets.
+pub(super) fn all_tools_width(ui: &egui::Ui) -> f32 {
     let env = craft::ui::runtime::env::Env::of(ui);
-    let cache = egui::Id::unique(("all-tools-width", crate::i18n::current().code(), expanded));
+    let cache = egui::Id::unique(("all-tools-width", crate::i18n::current().code()));
     if let Some((tokens, width)) = ui.data(|data| data.get_temp::<(std::sync::Arc<_>, f32)>(cache))
         && std::sync::Arc::ptr_eq(&tokens, &env.tokens)
     {
         return width;
     }
-    let rows = visible_tools(expanded).iter().map(|group| tool_row(group, true).measure_in(ui, craft::behavior::Proposal::Ideal).x);
+    let rows = TOOL_GROUPS.iter().map(|group| tool_row(group, true).measure_in(ui, craft::behavior::Proposal::Ideal).x);
     let width = (rows.fold(0.0, f32::max) + 2.0 * env.tokens.space.pad.regular).ceil();
     ui.data_mut(|data| data.insert_temp(cache, (std::sync::Arc::clone(&env.tokens), width)));
     width
 }
 
-/// The All tools sidebar body: the tool list, the first few tools until View more shows them all. Its Expand and
-/// Close belong to the dock's group header.
+/// The All tools sidebar body: a search over the tools, then the list under its headings. Its Expand and Close belong to
+/// the column's header.
 fn all_tools(app: &mut MyAppApp, ui: &mut egui::Ui) {
+    TextField::search(tl!("Search tools").to_owned(), Bind::bound(&mut app.tools_query)).placeholder(tl!("Search tools")).show(ui);
     // The natural-height list reveals its focused row through the scroll owner around it.
     Stack::new().fill().scroll(Scroll::vertical()).show(ui, |ui, _| all_tools_body(app, ui));
 }
 
+/// A line of the All tools list.
+#[derive(Clone, Copy)]
+enum ToolLine {
+    Heading(&'static str),
+    Tool(&'static ToolGroup, bool),
+}
+
 fn all_tools_body(app: &mut MyAppApp, ui: &mut egui::Ui) {
-    let shown = visible_tools(app.all_tools_expanded);
-    let pins: Vec<bool> = shown.iter().map(|g| app.is_tool_pinned(g.id)).collect();
+    let query = app.tools_query.trim();
+    let matcher = (!query.is_empty()).then(|| craft::i18n::matcher::Matcher::new(&craft::i18n::Folder::new(crate::i18n::current().code()), query));
+    let listed = |g: &&ToolGroup| matcher.as_ref().is_none_or(|matcher| super::all_tools_ui::matches(matcher, g).is_some());
+    let mut lines = Vec::new();
+    for category in TOOL_CATEGORIES {
+        let found = category.groups.iter().filter_map(|id| catalog::group(id)).filter(|g| listed(g));
+        let tools: Vec<ToolLine> = found.map(|g| ToolLine::Tool(g, app.is_tool_pinned(g.id))).collect();
+        if !tools.is_empty() {
+            lines.push(ToolLine::Heading(category.label));
+            lines.extend(tools);
+        }
+    }
+    if lines.is_empty() {
+        caption_row(ui, tl!("No tools match your search."), false);
+        return;
+    }
     let out = List::<usize>::new(tl!("All tools").to_owned())
         .natural_height(true)
         .select(SelectMode::Single)
         .activate(ActivateOn::Click)
         .selection(Bind::given(Selection::default()))
-        .show_items(ui, &Rows(shown.len()), &mut |at, _| match (shown.get(*at), pins.get(*at)) {
-            (Some(g), Some(pinned)) => tool_row(g, *pinned),
-            _ => ListRow::spacer(),
+        .show_items(ui, &Rows(lines.len()), &mut |at, _| match lines.get(*at) {
+            Some(ToolLine::Heading(title)) => ListRow::new(tl!(title).to_owned()).heading().ink(RowInk::Dimmed),
+            Some(ToolLine::Tool(g, pinned)) => tool_row(g, *pinned),
+            None => ListRow::spacer(),
         });
     for event in out.events {
         match event {
             CollectionEvent::Activate(at) => {
-                if let Some(g) = TOOL_GROUPS.get(at) {
+                if let Some(ToolLine::Tool(g, _)) = lines.get(at) {
                     app.select_tool(ui.ctx(), g.id);
                 }
             }
             CollectionEvent::Item(at, RowEvent::Trailing { part, .. }) if part == PIN => {
-                if let Some(g) = TOOL_GROUPS.get(at) {
+                if let Some(ToolLine::Tool(g, _)) = lines.get(at) {
                     app.toggle_pin_tool(g.id);
                 }
             }
             _ => {}
         }
-    }
-    let more = if app.all_tools_expanded { "View less" } else { "View more" };
-    if clicked(craft::ui::buttons::Link::new(tl!(more).to_owned()).show(ui).response()) {
-        app.all_tools_expanded = !app.all_tools_expanded;
     }
 }
 

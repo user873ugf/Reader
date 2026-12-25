@@ -721,7 +721,7 @@ fn a_late_startup_url_preserves_home_even_after_all_other_tabs_are_closed() {
         if close {
             h.state_mut().close_tab(0);
         } else {
-            h.get_by_label("Home").click();
+            h.get_by_role_and_label(egui::accesskit::Role::Button, "Library").click();
             h.steps(2);
         }
         assert_eq!(h.state().active, None);

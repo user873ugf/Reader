@@ -83,29 +83,32 @@ fn persistence_round_trip_and_sanitization() {
 }
 
 #[test]
-fn clicking_pinned_tool_card_selects_it() {
+fn a_pinned_tool_opens_from_the_library_page_and_its_pin_takes_it_off() {
+    use egui::accesskit::Role;
     let mut h = harness(|app| {
         app.pin_tool("redact");
     });
+    let row = |h: &Harness<'static, MyAppApp>| {
+        h.query_by(|n| n.role() == Role::ListItem && n.label().is_some_and(|l| l.starts_with("Redact a PDF"))).map(|n| n.rect())
+    };
+    // The pin shows on the row under the pointer.
+    let over = row(&h).expect("the pinned tool's row").center();
+    h.hover_at(over);
     h.run_steps(2);
-
-    // The tile's hover action takes the tool off Home, and the empty list shows its placeholder instead of a tile.
-    // PLAN: assumed the action is named "Unpin from Home" (catalog id `home.unpin_tool`, pdf-chrome-w9).
     h.get_by_label("Unpin from Home").click();
     h.run_steps(3);
     assert!(h.state().pinned_tools.is_empty());
-    assert!(h.query_by_role_and_label(egui::accesskit::Role::ListBox, "Pinned Tools").is_none());
-    // The heading is a section named for the list, so more than one node carries the name.
-    assert!(h.query_all_by_label_contains("Pinned Tools").count() >= 1);
+    assert!(row(&h).is_none());
 
-    // Pinned again, a click on the tile selects the tool.
+    // Pinned again, a click on its row opens the tool.
     h.state_mut().pin_tool("redact");
     h.run_steps(3);
-    h.get_by_role_and_label(egui::accesskit::Role::ListBox, "Pinned Tools").get_by_label("Redact a PDF").click();
+    h.get_by_role_and_label(Role::List, "Pinned Tools")
+        .get_by(|n| n.role() == Role::ListItem && n.label().is_some_and(|l| l.starts_with("Redact a PDF")))
+        .click();
     h.run_steps(3);
-
-    // Redact tool panel is now active
     assert_eq!(h.state().left, LeftPanel::Tool("redact"));
+    assert!(h.state().left_open(), "its options show in the Tools column");
 }
 
 #[test]
@@ -132,19 +135,14 @@ fn pin_tool_dialog_workflow() {
 }
 
 #[test]
-fn sidebar_pin_toggle_unpins_and_pins() {
+fn the_tools_list_pin_unpins_and_pins() {
     let mut h = harness(|app| {
         app.pin_tool("redact");
+        app.set_option(&egui::Context::default(), "left", "open").unwrap();
     });
-    h.run_steps(2);
-    assert!(h.state().is_tool_pinned("redact"));
-
-    // Since redact is pinned, the pin toggle is rendered in the sidebar with "Unpin from Home"
-    let unpin_btn = h.get_by_label("Unpin from Home");
-    unpin_btn.click();
+    h.get_by_role_and_label(egui::accesskit::Role::List, "All tools").get_by_label("Unpin from Home").click();
     h.run_steps(3);
-
     assert!(!h.state().is_tool_pinned("redact"));
-    // Left panel did not navigate away (still AllTools)
+    // The pin does not open the tool.
     assert_eq!(h.state().left, LeftPanel::AllTools);
 }

@@ -50,8 +50,10 @@ pub(crate) const EXTRA: &[(&str, &str, Option<Shortcut>)] = &[
     (SELECT_ALL, "Select all", Some(crate::commands::SELECT_ALL)),
     (NO_RECENT, "No recent files", None),
     (FIT_HEIGHT, "Fit to height", None),
-    // The left sidebar (page thumbnails and the outline), folded to its icons or open.
+    // The left column, on the page thumbnails unless it is open.
     (SIDEBAR, "Left sidebar", None),
+    (RAIL, "Icon rail", None),
+    (PAGE_BAR, "Page bar", None),
     // The document's text reflowed in the reader's font and size, or its pages again.
     (REFLOW, "Reflow text", Some(Shortcut::cmd("4"))),
     (NEXT_PROFILE, "Next reading profile", Some(Shortcut::cmd_shift("Y"))),
@@ -69,8 +71,12 @@ pub(crate) fn reading_profile(command: &CommandRef) -> Option<&str> {
     command.params.get("id").and_then(serde_json::Value::as_str)
 }
 
-/// View ▸ Left sidebar: opens the page thumbnails and outline sidebar, or folds it to its icons.
+/// View ▸ Left sidebar: opens the page thumbnails, or closes the left column.
 pub(crate) const SIDEBAR: &str = "view.sidebar";
+/// View ▸ Icon rail: the panel buttons and tools at the window's left edge.
+pub(crate) const RAIL: &str = "view.icon_rail";
+/// View ▸ Page bar: the page number, zoom and reading buttons above the document.
+pub(crate) const PAGE_BAR: &str = "view.page_bar";
 
 /// View ▸ Side panels: the panel, its id in [`PANEL`] commands and its English label.
 pub(crate) const PANELS: &[(RightPanel, &str, &str)] = &[
@@ -184,8 +190,8 @@ const DISPLAY: &[&str] = &[
 ];
 const THEMES: &[&str] = &["view.theme.system", "view.theme.light", "view.theme.dark"];
 const SHOW_HIDE: &[&str] = &["view.rulers"];
-const PANES: &[&str] = &["view.side_panel", SIDEBAR, "view.tools_pane", "view.split"];
-const PANE_COMMANDS: &[&str] = &["comment.list", "form.fields", "ui.dock.reset"];
+const PANES: &[&str] = &["view.side_panel", SIDEBAR, "view.tools_pane", RAIL, PAGE_BAR, "view.split"];
+const PANE_COMMANDS: &[&str] = &["comment.list", "form.fields"];
 const MODES: &[&str] = &["view.full_screen", "view.full_screen_with_menu_bar", "view.read_mode", crate::viewer_prefs::TOGGLE];
 const PAGES: &[&str] = &[
     "page.organize",
@@ -579,12 +585,12 @@ impl MyAppApp {
         layout
     }
 
-    /// The menu bar drawn in the window (Windows, Linux, the web, and macOS when the native one
-    /// couldn't be installed), where the top bar starts. A chosen command fires through the board.
+    /// The menus drawn in the window (Windows, Linux, the web, and macOS when the native one
+    /// couldn't be installed): one Menu button where the title bar starts. A chosen command fires through the board.
     pub(crate) fn menu_bar_ui(&mut self, ui: &mut egui::Ui) {
         let ctx = ui.ctx().clone();
         let target = shell_target(&ctx);
-        let bar = craft::menu::layout(&self.menu_bar(&ctx), target, &layout_options()).bar;
+        let bar = one_menu(craft::menu::layout(&self.menu_bar(&ctx), target, &layout_options()).bar);
         let modal = gated(self);
         if *self.window_menu_bar != bar {
             *self.window_menu_bar = bar;
@@ -602,6 +608,24 @@ impl MyAppApp {
         self.native_menu = craft::menu::mac::install_with(ctx, &bar, craft::menu::mac::MacOptions::default().window_list(false));
         self.native_menu.is_some()
     }
+}
+
+/// `bar`'s menus as the submenus of one menu, for the title bar's Menu button.
+fn one_menu(bar: MenuBar) -> MenuBar {
+    let menus = bar
+        .menus
+        .into_iter()
+        .map(|menu| {
+            let mut node = Node::submenu(menu.title, menu.children);
+            if let Node::Submenu { english, .. } = &mut node {
+                *english = menu.english;
+            }
+            node
+        })
+        .collect();
+    let mut menu = Menu::new(tl!("Menu"), menus);
+    menu.english = Some("Menu".to_owned());
+    MenuBar::new(vec![menu])
 }
 
 /// The native menu's per-frame turn: its gate, its clicks fired as commands, then its bar brought in

@@ -400,7 +400,7 @@ impl MyAppApp {
         {
             self.save_note();
         }
-        if self.right() == Some(crate::RightPanel::Notes) {
+        if crate::side_panels::panel_shows(self, crate::RightPanel::Notes) {
             let book = self.active_book();
             let doc = self.active_ids().map(|(_, id)| id);
             let open = self.notes.open.as_mut();
@@ -503,7 +503,7 @@ impl MyAppApp {
         let label = self.session.get(id).and_then(|d| d.info.pages.get(page)).map(|p| p.label.clone()).unwrap_or_default();
         let block = export::quote(&selected, &label, page);
         let book = self.active_book().ok_or("Open a document and select text to quote.")?;
-        if self.right() != Some(crate::RightPanel::Notes) {
+        if !crate::side_panels::panel_shows(self, crate::RightPanel::Notes) {
             self.choose_right_panel(Some(crate::RightPanel::Notes));
         }
         if self.notes.open.as_ref().map(|o| o.book.as_str()) != Some(book.as_str()) {

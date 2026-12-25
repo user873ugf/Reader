@@ -1,3 +1,4 @@
+use super::side_panels;
 use super::{DocId, LeftPanel, Mode, MyAppApp, QuickTool, RightPanel, edit_text_ui};
 
 impl MyAppApp {
@@ -173,7 +174,10 @@ impl MyAppApp {
         }
         if mode == Mode::Read && !was_read {
             self.right_before_read = self.right();
-            self.set_right(None);
+            self.notes_before_read = side_panels::panel_shows(self, RightPanel::Notes);
+            for panel in [self.right_before_read, Some(RightPanel::Notes)].into_iter().flatten() {
+                side_panels::set_panel_visible(self, panel.into(), false);
+            }
             // An editing tool is put down so its open paragraph is applied, as `select_mode` does.
             if matches!(self.quick_tool, QuickTool::EditText | QuickTool::AddText) {
                 self.put_down_edit_text(ctx);
@@ -183,6 +187,9 @@ impl MyAppApp {
         } else if mode != Mode::Read && was_read {
             let before = self.right_before_read.take();
             if self.right().is_none() {
+                if std::mem::take(&mut self.notes_before_read) {
+                    self.set_right(Some(RightPanel::Notes));
+                }
                 self.set_right(before);
             }
         }
@@ -200,10 +207,11 @@ impl MyAppApp {
     }
 
     /// What the user's choice of the right panel, from `before` to `panel`, is remembered as: here
-    /// or in the dock (its tabs and Close button).
+    /// or with the panel's Close button.
     pub(crate) fn right_panel_chosen(&mut self, before: Option<RightPanel>, panel: Option<RightPanel>) {
         if self.mode == Mode::Read {
             self.right_before_read = None;
+            self.notes_before_read = false;
         }
         if panel == Some(RightPanel::Comments) {
             self.comments_panel_closed = false;
@@ -220,7 +228,7 @@ impl MyAppApp {
     /// View › Side panels: a panel's item opens it, or closes it when it shows.
     pub(crate) fn toggle_menu_panel(&mut self, panel: Option<RightPanel>) {
         match panel {
-            Some(panel) if crate::side_panels::panel_shows(self, panel) => crate::side_panels::close_side_panel(self, panel),
+            Some(panel) if side_panels::panel_shows(self, panel) => side_panels::close_side_panel(self, panel),
             panel => self.choose_right_panel(panel),
         }
     }

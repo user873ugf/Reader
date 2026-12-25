@@ -133,6 +133,7 @@ impl MyAppApp {
             && let Some(view) = self.active.and_then(|i| self.views.get_mut(i))
         {
             view.open_organize();
+            self.reveal_tools();
         }
     }
 }

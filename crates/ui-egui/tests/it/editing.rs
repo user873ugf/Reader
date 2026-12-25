@@ -1548,7 +1548,7 @@ fn combine_files_opens_in_its_own_tab() {
     h.run_steps(3);
     assert!(h.state().combine_showing());
     // Home hides it too.
-    h.get_by_label("Home").click();
+    h.get_by_role_and_label(egui::accesskit::Role::Button, "Library").click();
     h.run_steps(3);
     assert!(!h.state().combine_showing() && h.state().combine_tab.open);
 }
@@ -2837,7 +2837,7 @@ fn the_security_notice_wraps_beside_its_buttons_and_lines_up_with_them() {
     }
     // Wide: one line. Narrower: wrapped. Narrowest: actions stack below the message.
     let (mut single, mut wrapped, mut stacked) = (false, false, false);
-    for width in [1800.0, 1650.0, 1550.0, 1500.0, 1450.0, 1400.0, 1350.0, 1300.0, 1250.0, 900.0] {
+    for width in [1500.0, 1350.0, 1250.0, 1200.0, 1150.0, 1100.0, 1050.0, 1000.0, 950.0, 650.0] {
         let mut h = Harness::builder().with_size(egui::vec2(width, 800.0)).build_eframe(|cc| {
             crate::support::install_runtime(&cc.egui_ctx);
             {
@@ -4100,7 +4100,13 @@ fn a_paragraph_editor_opens_at_full_opacity() {
     h.run_steps(1);
     h.drop_at(top.center());
     // The theme a fresh install wears.
-    let theme = myapp_ui_egui::themes::theme(myapp_ui_egui::themes::DEFAULT_LIGHT, myapp_ui_egui::themes::DEFAULT_DARK, &[]).unwrap();
+    let theme = myapp_ui_egui::themes::theme(
+        myapp_ui_egui::themes::DEFAULT_LIGHT,
+        myapp_ui_egui::themes::DEFAULT_DARK,
+        myapp_ui_egui::themes::OWN_ACCENT,
+        &[],
+    )
+    .unwrap();
     let appearance = craft::theme::Appearance {
         mode: craft::theme::Mode::Light,
         contrast: craft::theme::Contrast::Standard,
@@ -4657,6 +4663,8 @@ fn add_text_places_a_box_on_a_picture_and_beside_a_paragraph() {
     assert!(h.state().views[0].session.content.draft.is_some(), "a click on the picture starts a text box");
 
     let mut h = harness(2, |_| {});
+    h.set_option("zoom", "100").unwrap();
+    h.run_steps(4);
     h.state_mut().quick_tool = myapp_ui_egui::QuickTool::AddText;
     h.run_steps(2);
     let id = h.state().views[0].id;
@@ -5009,6 +5017,7 @@ fn image_right_click_context_menu_items_and_actions() {
 #[test]
 fn default_page_context_menu_when_not_in_edit_mode() {
     let mut h = harness(1, |_| {});
+    h.set_option("zoom", "100").unwrap();
     h.run_steps(4);
     assert_eq!(h.state().quick_tool, myapp_ui_egui::QuickTool::Select);
 
@@ -5207,7 +5216,7 @@ fn tiny_image_crop_handle_drag_does_not_panic() {
 
 #[test]
 fn text_selection_action_icons() {
-    let mut h = harness(1, |_| {});
+    let mut h = harness(1, |app| app.set_option(&egui::Context::default(), "zoom", "100").unwrap());
     // Dragging selects only once the page's text layer is in, and it comes from the render pool
     // in the background: under load a fixed number of frames was sometimes not enough.
     support::wait_until(&mut h, "page 1's text layer", |app| app.views[0].has_page_text(0));
@@ -8744,7 +8753,7 @@ fn slipping_click(h: &mut Harness<'static, MyAppApp>, press: egui::Pos2, release
 
 /// [`harness`]'s page 1 in Edit text (`tool`), and the screen point at PDF (x, y) on it.
 fn edit_page(tool: myapp_ui_egui::QuickTool) -> Harness<'static, MyAppApp> {
-    let mut h = harness(2, |_| {});
+    let mut h = harness(2, |app| app.set_option(&egui::Context::default(), "zoom", "100").unwrap());
     h.state_mut().quick_tool = tool;
     h.run_steps(3);
     h
@@ -8991,6 +9000,7 @@ fn page_properties_does_not_apply_after_the_document_changes() {
 fn leaving_organize_goes_back_to_the_workspace_panel() {
     use myapp_ui_egui::{LeftPanel, Mode};
     let mut h = harness(3, |_| {});
+    h.set_option("left", "open").unwrap();
     h.state_mut().mode = Mode::Edit;
     h.state_mut().left = LeftPanel::Tool("edit");
     h.run_steps(2);
@@ -10366,6 +10376,9 @@ fn a_paragraph_running_off_its_page_edits_without_covering_the_next_page() {
     let rects = |h: &Harness<'static, MyAppApp>| (h.state().views[0].page_screen_rect(0).unwrap(), h.state().views[0].page_screen_rect(1).unwrap());
     // The same pages without Edit text, so without the paragraph's outline: what the gap looks
     // like there, pixel by pixel (review on #3070: it isn't one colour on every platform).
+    // Edit text opens its panel beside the pages: have the column open already.
+    h.set_option("left", "open").unwrap();
+    h.run_steps(4);
     let (first, second) = rects(&h);
     let plain = h.render().unwrap();
     assert!(h.execute("edit.edit_text"));
@@ -10426,20 +10439,15 @@ fn shown_on_its_page_only(h: &mut Harness<'static, MyAppApp>, plain: &image::Rgb
     }
 }
 
-/// Where a mode bar tab is, by its label.
-fn mode_tab(h: &Harness<'static, MyAppApp>, label: &str) -> egui::Rect {
-    h.get_all_by_role_and_label(Role::Tab, label).map(|n| n.rect()).find(|r| r.bottom() < 120.0).expect("a mode tab")
-}
-
-/// Hover each mode bar tab that page 1's text lies under after scrolling it up under the bar.
-/// With All tools closed the text lies under Edit, Convert and E-Sign.
-fn hover_mode_tabs(h: &mut Harness<'static, MyAppApp>, text: egui::Rect) {
+/// Hover each page bar button that page 1's text lies under after scrolling it up under the bar.
+fn hover_page_bar_buttons(h: &mut Harness<'static, MyAppApp>, text: egui::Rect) {
     h.state_mut().views[0].view.go_to = Some(craft::pages::ui::GoTo::Top { page: 0, fraction: 0.5 });
     h.run_steps(4);
     let offset = h.state().views[0].page_screen_rect(0).expect("on screen").top();
-    for label in ["Edit", "Convert", "E-Sign"] {
-        let at = mode_tab(h, label).center();
-        assert!(text.translate(egui::vec2(0.0, offset)).contains(at), "the text lies under {label}");
+    let under = text.translate(egui::vec2(0.0, offset));
+    let over: Vec<_> = crate::support::page_bar_buttons(h).into_iter().map(|(_, rect)| rect.center()).filter(|at| under.contains(*at)).collect();
+    assert!(!over.is_empty(), "the text {under:?} lies under buttons of the page bar: {:?}", crate::support::page_bar_buttons(h));
+    for at in over {
         h.hover_at(at);
         h.run_steps(2);
     }
@@ -10457,7 +10465,7 @@ fn page_text(h: &Harness<'static, MyAppApp>) -> egui::Rect {
 
 /// Page text keeps its I-beam where the page is visible (#2755).
 #[test]
-fn mode_tabs_keep_the_hand_over_page_text_scrolled_under_them() {
+fn page_bar_buttons_keep_the_hand_over_page_text_scrolled_under_them() {
     let mut h = harness(2, |app| app.set_option(&egui::Context::default(), "left", "closed").unwrap());
     let text = page_text(&h);
     // Where the page shows, its text takes the I-beam, once the page's text has arrived.
@@ -10472,43 +10480,46 @@ fn mode_tabs_keep_the_hand_over_page_text_scrolled_under_them() {
         cursor == egui::CursorIcon::Text
     });
     assert!(text_cursor, "the I-beam over page text, not {cursor:?}");
-    hover_mode_tabs(&mut h, text);
+    hover_page_bar_buttons(&mut h, text);
 }
 
 /// Edit text, then the All tools panel closed, as reported (#2755): a paragraph scrolled up
-/// under the mode bar. The open paragraph's editor must not cover the tabs and take their clicks.
+/// under the page bar. The open paragraph's editor must not cover the buttons and take their clicks.
 #[test]
-fn mode_tabs_keep_the_hand_over_a_paragraph_scrolled_under_them() {
+fn page_bar_buttons_keep_the_hand_over_a_paragraph_scrolled_under_them() {
     let mut h = harness(2, |_| {});
     assert!(h.execute("edit.edit_text"));
     h.set_option("left", "closed").unwrap();
     h.run_steps(4);
     let text = page_text(&h);
-    hover_mode_tabs(&mut h, text);
+    hover_page_bar_buttons(&mut h, text);
     // Open it, where it shows.
     h.state_mut().views[0].view.go_to = Some(craft::pages::ui::GoTo::Top { page: 0, fraction: 0.3 });
     h.run_steps(4);
     let top = h.state().views[0].page_screen_rect(0).expect("on screen").top();
     click_at(&mut h, text.center() + egui::vec2(0.0, top));
     assert!(h.state().views[0].session.line_editor.is_some());
-    hover_mode_tabs(&mut h, text);
-    // Nor does the editor's frame, with the paragraph's top edge just under a tab (the frame
+    hover_page_bar_buttons(&mut h, text);
+    // Nor does the editor's frame, with the paragraph's top edge just under a button (the frame
     // reaches 2 to 6 points outside it).
-    let convert = mode_tab(&h, "Convert").center();
+    let edit = h.get_by_role_and_label(egui::accesskit::Role::Button, "Edit").rect().center();
     h.state_mut().views[0].view.go_to = Some(craft::pages::ui::GoTo::Top { page: 0, fraction: 0.0 });
     h.run_steps(4);
     let page = h.state().views[0].page_screen_rect(0).expect("on screen");
     h.state_mut().views[0].view.go_to =
-        Some(craft::pages::ui::GoTo::Top { page: 0, fraction: f64::from((page.top() - (convert.y + 4.0 - text.top())) / page.height()) });
+        Some(craft::pages::ui::GoTo::Top { page: 0, fraction: f64::from((page.top() - (edit.y + 4.0 - text.top())) / page.height()) });
     h.run_steps(4);
     let page = h.state().views[0].page_screen_rect(0).expect("on screen");
-    assert!((page.top() + text.top() - convert.y - 4.0).abs() < 1.0, "Convert lies on the paragraph's frame");
-    h.hover_at(convert);
+    assert!((page.top() + text.top() - edit.y - 4.0).abs() < 1.0, "Edit lies on the paragraph's frame");
+    h.hover_at(edit);
     h.run_steps(2);
     h.state_mut().views[0].view.go_to = Some(craft::pages::ui::GoTo::Top { page: 0, fraction: 0.5 });
     h.run_steps(4);
-    click_at(&mut h, convert);
-    assert_eq!(h.state().mode, myapp_ui_egui::Mode::Convert, "the tab takes the click, not the paragraph's editor");
+    click_at(&mut h, edit);
+    assert!(
+        h.query_by_label("Expand all tools").is_some() || h.state().left == myapp_ui_egui::LeftPanel::Tool("edit"),
+        "the button takes the click, not the paragraph's editor"
+    );
 }
 
 #[test]

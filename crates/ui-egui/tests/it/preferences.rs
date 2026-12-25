@@ -5,7 +5,7 @@ use egui_kittest::kittest::Queryable;
 // PLAN: assumed public `myapp_ui_egui::{Mode, units::Unit}` and `craft::theme::selection::MotionChoice` for tests
 use craft::theme::selection::MotionChoice;
 use myapp_ui_egui::units::Unit;
-use myapp_ui_egui::{Mode, MyAppApp, side_panels};
+use myapp_ui_egui::{Mode, MyAppApp};
 
 const PDF: &[u8] = include_bytes!("../data/form.pdf");
 
@@ -111,19 +111,6 @@ fn cases() -> Vec<Case> {
                 choose(h, "Units", Unit::Millimetres.label());
             },
             applied: |a| a.units == Unit::Millimetres,
-        },
-        Case {
-            name: "tools side and rail side",
-            page: "General & Interface",
-            edit: |h| {
-                // Each side row is a drop-down of Left and Right.
-                choose(h, "Tools panel side", "Right");
-                choose(h, "Navigation rail side", "Left");
-            },
-            applied: |a| {
-                let dock = side_panels::state(a);
-                dock["tools_side"] == "right" && dock["rail_side"] == "left"
-            },
         },
         Case {
             name: "animation effects",

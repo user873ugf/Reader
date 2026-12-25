@@ -1057,6 +1057,8 @@ fn a_background_from_a_file_previews_only_where_ok_lets_it_show() {
 fn a_picture_behind_the_page_is_covered_where_the_page_paints() {
     let page = picture_pdf(300, 400, "0 0 1 rg 100 150 100 100 re f");
     let mut h = open_with_file("edit.watermark", picture_pdf(100, 100, "1 0 0 rg 0 0 100 100 re f"), page);
+    // The dialog fades its body into its own colour at the foot, over the page's: white in the light theme.
+    h.set_option("theme", "light").unwrap();
     // Fitted to the page's width: 300 × 300 pt from 50 pt up to 350.
     let settings = [("file.scale", json!(100.0)), ("wm.rotation", json!(0.0)), ("wm.opacity", json!(100.0)), ("wm.behind", json!("behind"))];
     for (field, value) in settings {

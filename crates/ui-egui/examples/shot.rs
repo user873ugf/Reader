@@ -12,6 +12,10 @@
 
 use std::time::{Duration, Instant};
 
+use craft::host::target::ShellInfo;
+use craft::ui::InstallSpec;
+use craft::ui::shell::embed;
+use craft::window::system::NoWindows;
 use egui_kittest::Harness;
 use myapp_engine::ocr::{MergeStrategy, OcrSettings};
 use myapp_engine::{Session, export};
@@ -81,6 +85,12 @@ fn main() -> Result<(), String> {
         }
     }
     let mut harness = Harness::builder().with_size(size).with_pixels_per_point(scale).build_eframe(move |cc| {
+        // The framework's runtime goes on the context before the first frame, as the app's window does it.
+        let spec = InstallSpec::new(ShellInfo::default(), std::sync::Arc::new(NoWindows));
+        if let Err(e) = embed::install(&cc.egui_ctx, spec, &myapp_ui_egui::fonts::ui_fonts(myapp_ui_egui::i18n::Lang::EN)) {
+            eprintln!("shot: the interface runtime did not install: {e:?}");
+            std::process::exit(1);
+        }
         let mut app = MyAppApp::new(&cc.egui_ctx);
         if ocr_verify {
             if let Err(e) = load_ocr_verify(&mut app) {

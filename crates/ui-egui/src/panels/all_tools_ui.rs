@@ -27,7 +27,7 @@ const MATCHES_SHOWN: usize = 2;
 /// match; otherwise the items that matched, empty when the tool's own name did (or the query is
 /// empty). An entry with a menu (Watermark: Add, Update, Remove) also matches by its commands'
 /// names, so "remove watermark" finds it.
-fn matches(matcher: &Matcher, group: &ToolGroup) -> Option<Vec<&'static str>> {
+pub(super) fn matches(matcher: &Matcher, group: &ToolGroup) -> Option<Vec<&'static str>> {
     let hit = |label: &str| matcher.score(label).is_some() || matcher.score(tl!(label)).is_some();
     if hit(group.label) {
         return Some(Vec::new());

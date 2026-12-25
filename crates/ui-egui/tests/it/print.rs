@@ -366,10 +366,11 @@ fn file_menu_and_print_accept_clicks_on_an_offset_portrait_display() {
     h.run_steps(2);
     assert_eq!(h.state().quick_tool, myapp_ui_egui::QuickTool::Select);
 
-    let file = crate::support::menu_row(&h, "File").rect();
     crate::support::open_menu(&mut h, "File");
+    let file = crate::support::menu_row(&h, "File").rect();
     let print = crate::support::menu_row(&h, "Print…");
-    assert!(print.rect().left() <= file.right(), "File menu shifted away from its title: {:?} vs {file:?}", print.rect());
+    let gap = print.rect().left() - file.right();
+    assert!(gap.abs() <= 24.0, "the File menu shifted away from its title: {:?} vs {file:?}", print.rect());
     print.click();
     h.run_steps(3);
     assert!(h.is_open());
@@ -997,7 +998,7 @@ fn printer_options_are_read_off_the_gui_thread_and_a_dead_read_offers_nothing() 
 }
 
 /// A document whose security forbids printing (#2669) says so before the dialog opens, and the
-/// top bar's Print button is disabled, instead of the dialog refusing on confirm.
+/// File menu's Print… is disabled, instead of the dialog refusing on confirm.
 #[test]
 fn print_restricted_documents_say_so_before_the_dialog() {
     let mut doc = myapp_cos::Document::open(Arc::new(include_bytes!("../data/form.pdf").to_vec())).unwrap();
@@ -1016,8 +1017,9 @@ fn print_restricted_documents_say_so_before_the_dialog() {
     });
     h.ctx.set_os(egui::os::OperatingSystem::Windows);
     h.run_steps(4);
-    assert!(h.get_by_label("Print…").accesskit_node().is_disabled());
-    h.get_by_label("Print…").hover();
+    crate::support::open_menu(&mut h, "File");
+    assert!(crate::support::menu_row(&h, "Print…").accesskit_node().is_disabled());
+    crate::support::menu_row(&h, "Print…").hover();
     h.run_steps(30);
     h.get_by_label_contains("don't allow printing");
     assert!(!h.execute("print.dialog"));
@@ -1026,15 +1028,16 @@ fn print_restricted_documents_say_so_before_the_dialog() {
     assert_eq!(crate::support::shown_notice(&h).as_deref(), Some("The document's security settings don't allow printing"));
 }
 
-/// With no document open the top bar's Print button is disabled too, but not for security
+/// With no document open the File menu's Print… is disabled too, but not for security
 /// reasons: its tooltip must not blame the document's settings (#2669).
 #[test]
 fn print_without_a_document_does_not_blame_security() {
     let mut h = rig_on(ScriptedFiles::new(), |_| {});
     h.ctx.set_os(egui::os::OperatingSystem::Windows);
     h.run_steps(4);
-    assert!(h.get_by_label("Print…").accesskit_node().is_disabled());
-    h.get_by_label("Print…").hover();
+    crate::support::open_menu(&mut h, "File");
+    assert!(crate::support::menu_row(&h, "Print…").accesskit_node().is_disabled());
+    crate::support::menu_row(&h, "Print…").hover();
     h.run_steps(30);
     assert!(h.query_by_label_contains("don't allow printing").is_none());
     assert!(!h.is_open());

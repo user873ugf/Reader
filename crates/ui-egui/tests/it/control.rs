@@ -386,10 +386,10 @@ fn page_shadows_are_an_observable_app_wide_preference() {
 #[test]
 fn control_button_focus_preserves_document_undo_redo_shortcuts() {
     let (mut h, c) = harness_pages(2);
-    ok(&mut h, &c, "ui.focus", json!({"label": "Convert"}));
+    ok(&mut h, &c, "ui.focus", json!({"label": "Tools"}));
     ok(&mut h, &c, "ui.key", json!({"key": "Enter"}));
-    let tabs = ok(&mut h, &c, "ui.inspect", json!({"query": "All tools", "role": "Tab"}));
-    let id = tabs["widgets"][0]["id"].as_str().expect("the All tools mode tab");
+    let buttons = ok(&mut h, &c, "ui.inspect", json!({"query": "Tools", "role": "Button"}));
+    let id = buttons["widgets"].as_array().unwrap().iter().find(|w| w["label"] == "Tools").expect("the Tools button")["id"].as_str().unwrap();
     ok(&mut h, &c, "ui.click", json!({"id": id}));
     assert!(h.ctx.egui_wants_keyboard_input());
     assert!(!h.ctx.text_edit_focused());
@@ -1336,29 +1336,15 @@ fn ctrl_dragging_a_thumbnail_through_the_control_channel_copies_the_page() {
 }
 
 #[test]
-fn a_docked_toolbar_opens_the_editor_from_its_gear() {
-    let (mut h, c) = harness();
-    ok(&mut h, &c, "ui.panel", json!({"panel":"tools","open":false}));
-    ok(&mut h, &c, "ui.panel", json!({"panel":"toolbar","edge":"left"}));
-    h.run_steps(3);
-    let widgets = ok(&mut h, &c, "ui.inspect", json!({}));
-    let gear = widgets["widgets"].as_array().unwrap().iter().find(|w| w["label"] == "Edit toolbar").unwrap();
-    click_center(&mut h, &c, gear);
-    assert!(h.query_by_role_and_label(egui::accesskit::Role::TextInput, "Search Tools").is_some(), "the editor opens beside the docked rail");
-}
-
-#[test]
-fn the_navigation_rail_and_modes_align_with_neighboring_controls() {
+fn the_title_bar_and_the_page_bar_keep_their_controls_on_one_line() {
     use egui::accesskit::Role;
     let (h, _) = harness();
     let midpoint = |role, name| h.get_by_role_and_label(role, name).rect().center();
-    let menu = midpoint(Role::MenuItem, "File");
-    let mode = midpoint(Role::Tab, "All tools");
-    assert!((menu.y - mode.y).abs() <= 2.0, "the modes and menus share a line: {menu:?}, {mode:?}");
-    let comments = midpoint(Role::Button, "Comments");
-    let zoom = midpoint(Role::Button, "Zoom in");
-    // The page navigation is a column of its own at the window edge, right beside the panel icons.
-    assert!(zoom.x > comments.x && zoom.x - comments.x < 80.0, "the view controls stand beside the panel icons: {comments:?}, {zoom:?}");
+    let (menu, library) = (midpoint(Role::MenuItem, "Menu"), midpoint(Role::Button, "Library"));
+    assert!((menu.y - library.y).abs() <= 2.0 && menu.x < library.x, "the menu and the library share a line: {menu:?}, {library:?}");
+    let (zoom, tools) = (midpoint(Role::Button, "Zoom in"), midpoint(Role::Button, "Tools"));
+    assert!((zoom.y - tools.y).abs() <= 1.0 && zoom.x < tools.x, "the page controls and the buttons share a line: {zoom:?}, {tools:?}");
+    assert!(zoom.y > menu.y, "the page bar is under the title bar");
 }
 
 #[test]
@@ -1599,35 +1585,9 @@ fn a_plan_scale_picked_or_typed_applies_at_once() {
     assert_ne!(read(&h), before);
 }
 
-/// The dock's state, as `ui.panel` reports it when it is asked to change nothing.
+/// The panels' state, as `ui.panel` reports it when it is asked to change nothing.
 fn dock(h: &mut Harness<'static, MyAppApp>, c: &ControlClient) -> Value {
     ok(h, c, "ui.panel", json!({"panel": "side"}))["side_panels"].clone()
-}
-
-/// Dropping the toolbar on the page's top or bottom edge reserves its controls and grip.
-#[test]
-fn a_horizontal_toolbar_fits_its_controls_above_or_below_the_page() {
-    use egui::accesskit::Role;
-    for edge in ["Top", "Bottom"] {
-        let (mut h, c) = harness();
-        ok(&mut h, &c, "ui.set", json!({"key":"mode","value":"edit"}));
-        h.run_steps(3);
-        let dock_bottom = h.get_by_role_and_label(Role::Canvas, "Pages").rect().bottom();
-        ok(&mut h, &c, "ui.dock.apply", json!({"action":{"Move":{"panel":"toolbar","anchor":"document","placement":{"Edge":edge}}}}));
-        for width in [1400.0, 820.0, 1400.0] {
-            h.set_size(egui::vec2(width, 900.0));
-            h.run_steps(6);
-            let rail = h.get_by_role_and_label(Role::Toolbar, "Toolbar").rect();
-            let pages = h.get_by_role_and_label(Role::Canvas, "Pages").rect();
-            let grip = h.get_by_role_and_label(Role::Button, "Toolbar").rect();
-            let gap = if edge == "Top" { pages.top() - rail.bottom() } else { grip.top() - pages.bottom() + dock_bottom - rail.bottom() };
-            let sizes = craft::ui::docking::DockSizes::of(&h.ctx);
-            // The dock also enforces its theme's minimum panel body and strip height.
-            let floor = (sizes.least_pane + sizes.strip - grip.height() - rail.height()).max(0.0);
-            assert!((-1.0..=floor + sizes.gap + 1.0).contains(&gap), "{edge}, width {width}: {gap} blank points between the toolbar and the pages");
-            assert!(rail.contains(h.get_by_role_and_label(Role::Button, "Edit toolbar").rect().center()));
-        }
-    }
 }
 
 #[test]
@@ -1635,7 +1595,7 @@ fn ui_panel_opens_closes_and_sizes_panes_and_survives_restore() {
     let (mut h, c) = harness();
     ok(&mut h, &c, "ui.set", json!({"key":"panel", "value":"bookmarks"}));
     h.run_steps(3);
-    // Sizes are the dock's: dragged dividers or `ui.dock.apply`, never a `ui.panel` parameter.
+    // Sizes are the dividers', never a `ui.panel` parameter.
     assert!(call(&mut h, &c, "ui.panel", json!({"panel":"side", "width": 401.6})).is_err());
     ok(&mut h, &c, "ui.panel", json!({"panel":"tools", "open": false}));
     h.run_steps(3);
@@ -1649,23 +1609,36 @@ fn ui_panel_opens_closes_and_sizes_panes_and_survives_restore() {
     h.run_steps(3);
     h.get_by_label("This document has no bookmarks.");
     assert_eq!(ok(&mut h, &c, "ui.state", json!({}))["side_panels"]["side_panel"], "Bookmarks");
-    // What the app would save holds the layout in its dock section; a fresh app that starts from it
-    // shows the same panes.
+    // A fresh app that starts from what the app would save shows the same panes.
     let saved = h.state().settings_snapshot();
-    assert!(saved.dock.dock.is_some(), "the layout is in the saved dock section");
     let (mut reloaded, client) = harness();
     reloaded.state_mut().apply_settings(&saved);
     reloaded.run_steps(4);
     assert_eq!(ok(&mut reloaded, &client, "ui.state", json!({}))["side_panels"], dock(&mut h, &c), "the restored panes are the saved ones");
-    // The ui.command form and the reset command.
+    // The ui.command form.
     ok(&mut reloaded, &client, "ui.command", json!({"id":"ui.panel", "params":{"panel":"tools", "open":true}}));
     assert_eq!(dock(&mut reloaded, &client)["tools_open"], true);
-    ok(&mut reloaded, &client, "ui.set", json!({"key":"tools-side", "value":"right"}));
-    assert_eq!(dock(&mut reloaded, &client)["tools_side"], "right");
-    ok(&mut reloaded, &client, "ui.command", json!({"id":"ui.dock.reset"}));
-    let state = ok(&mut reloaded, &client, "ui.state", json!({}))["side_panels"].clone();
-    assert_eq!((state["tools_side"].clone(), state["tools_open"].clone()), (json!("left"), json!(true)), "reset puts the Tools pane back");
     assert_eq!(ok(&mut reloaded, &client, "ui.state", json!({}))["documents"][0]["pages"], 5);
+}
+
+/// The panels have fixed places: every request that used to move one says so and changes nothing.
+#[test]
+fn requests_that_move_a_panel_are_refused_with_the_reason() {
+    let (mut h, c) = harness();
+    let before = dock(&mut h, &c);
+    for (method, params) in [
+        ("ui.panel", json!({"panel":"toolbar","edge":"left"})),
+        ("ui.panel", json!({"panel":"navigation","place":"bottom"})),
+        ("ui.panel", json!({"rail_side":"right"})),
+        ("ui.set", json!({"key":"tools-side","value":"left"})),
+        ("ui.set", json!({"key":"rail-side","value":"right"})),
+        ("ui.dock.apply", json!({"action":{"Move":{"panel":"toolbar","anchor":"document","placement":{"Edge":"Top"}}}})),
+        ("ui.dock.reset", json!({})),
+    ] {
+        let refused = call(&mut h, &c, method, params).expect_err("panels do not move");
+        assert!(refused.to_string().contains("fixed"), "{method}: {refused}");
+        assert_eq!(dock(&mut h, &c), before);
+    }
 }
 
 #[test]
@@ -1723,7 +1696,7 @@ fn home_and_combine_hide_the_side_panel_without_forgetting_it() {
     }
 }
 
-/// A saved dock section that does not read leaves the dock at its default and costs the other
+/// A saved panel section that does not read leaves the panels at their default and costs the other
 /// preferences nothing, whether it came from the last release's file or from this one's.
 #[test]
 fn malformed_panel_settings_preserve_other_preferences() {
@@ -2016,7 +1989,7 @@ fn page_size_shows_while_the_pointer_is_in_the_bottom_left_quadrant() {
 }
 
 #[test]
-fn navigation_history_commands_and_rail_are_per_tab_and_non_editing() {
+fn navigation_history_commands_are_per_tab_and_non_editing() {
     for os in [egui::os::OperatingSystem::Nix, egui::os::OperatingSystem::Mac, egui::os::OperatingSystem::Windows] {
         navigation_history_for_os(os);
     }
@@ -2038,12 +2011,7 @@ fn navigation_history_for_os(os: egui::os::OperatingSystem) {
     let before = h.state().session.get(h.state().views[0].id).unwrap().bytes.clone();
     ok(&mut h, &c, "ui.set", json!({"key": "page", "value": "4"}));
     assert!(enabled(ok(&mut h, &c, "ui.commands", json!({})), "view.previous_view"));
-    // The real rail button is accessible and invokes the same history, not the adjacent page.
-    // The toolbar names its slots by their commands (L-233).
-    ok(&mut h, &c, "ui.click", json!({"label": "Previous view"}));
-    // `IconButton::command` queues `view.previous_view` on the command board during the click's pass;
-    // the app drains fired commands in the next frame's `prepare_raw_input`.
-    h.step();
+    ok(&mut h, &c, "ui.command", json!({"id": "view.previous_view"}));
     assert_eq!(h.state().views[0].current(), 0);
     assert!(enabled(ok(&mut h, &c, "ui.commands", json!({})), "view.next_view"));
     ok(&mut h, &c, "ui.command", json!({"id": "view.next_view"}));
@@ -2169,5 +2137,5 @@ fn format_text_size_field_keeps_room_for_its_value() {
     let size = h.get_by_label_contains("Font size").rect();
     assert!(size.width() >= 64.0, "the size field is {} wide: {size:?}", size.width());
     let align = h.get_by_label_contains("Alignment").rect();
-    assert!(align.max.x <= 330.0, "the alignment menu stays inside the pane: {align:?}");
+    assert!(align.max.x <= h.ctx.content_rect().right(), "the alignment menu stays inside the pane: {align:?}");
 }

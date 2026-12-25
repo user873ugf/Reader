@@ -168,36 +168,17 @@ impl MyAppApp {
         }
     }
 
-    /// Puts the page navigation panel where command `id` says, keeps the keyboard in its page box and says where it went.
-    fn move_navigation(&mut self, ctx: &egui::Context, active: Option<usize>, id: &str) {
-        use crate::side_panels::NavPlace;
-        let place = match id {
-            "view.rail.top" | "view.navigation.top" => NavPlace::Top,
-            "view.navigation.bottom" => NavPlace::Bottom,
-            "view.navigation.left" => NavPlace::Left,
-            "view.navigation.right" => NavPlace::Right,
-            // Back in the rail: the column at the rail's side.
-            _ if self.rail_side == craft::behavior::DockSide::Start => NavPlace::Left,
-            _ => NavPlace::Right,
-        };
-        if crate::side_panels::navigation_place(&self.dock) == place {
-            return;
-        }
-        if let Err(error) = crate::side_panels::place_navigation(self, place) {
-            self.notify(error);
-            return;
-        }
-        self.sync_open_navigation();
-        if let Some(view) = active.and_then(|i| self.views.get(i)) {
-            ctx.data_mut(|data| data.insert_temp(view.page_input_id().with("rail-placement-focus"), true));
-        }
-        let message = match place {
-            NavPlace::Top => tl!("Page navigation moved to the top"),
-            NavPlace::Bottom => tl!("Page navigation moved to the bottom"),
-            NavPlace::Left => tl!("Page navigation moved to the left"),
-            _ => tl!("Page navigation moved to the right"),
-        };
+    /// Hides or shows the icon rail or the page bar, and says so: the button pressed goes away with it.
+    fn toggle_bar(&mut self, ctx: &egui::Context, bar: crate::side_panels::PanelId) {
         use craft::ui::runtime::access::{Politeness, announce};
+        let shown = !self.columns.is_open(bar);
+        crate::side_panels::set_panel_visible(self, bar, shown);
+        let message = match (bar == crate::side_panels::PanelId::Toolbar, shown) {
+            (true, true) => tl!("Icon rail shown"),
+            (true, false) => tl!("Icon rail hidden"),
+            (false, true) => tl!("Page bar shown"),
+            (false, false) => tl!("Page bar hidden"),
+        };
         announce(ctx, message.to_string(), Politeness::Polite);
         ctx.request_repaint();
     }
@@ -267,21 +248,8 @@ impl MyAppApp {
                     v.view.fit = fit;
                 }
             }
-            "view.rail.left" | "view.rail.right" => {
-                use craft::behavior::DockSide;
-                let side = if id == "view.rail.left" { DockSide::Start } else { DockSide::End };
-                if let Err(e) = crate::side_panels::set_rail_side(self, side) {
-                    self.notify(e);
-                }
-            }
-            "view.rail.top"
-            | "view.rail.in_rail"
-            | "view.navigation.top"
-            | "view.navigation.bottom"
-            | "view.navigation.left"
-            | "view.navigation.right" => {
-                self.move_navigation(ctx, active, id);
-            }
+            crate::menus::RAIL => self.toggle_bar(ctx, crate::side_panels::PanelId::Toolbar),
+            crate::menus::PAGE_BAR => self.toggle_bar(ctx, crate::side_panels::PanelId::Navigation),
             crate::menus::SIDEBAR => crate::side_panels::toggle_left_sidebar(self),
             crate::menus::REFLOW | crate::menus::NEXT_PROFILE | crate::menus::READING_PROFILE => self.run_reading_command(fired),
             "home.unpin_tool" => {
@@ -352,7 +320,7 @@ impl MyAppApp {
                     self.select_tool(ctx, g.id);
                 }
             }
-            // The palette's tool rows (`chrome::mode_bar`) name the group in a parameter.
+            // The palette's tool rows (`chrome::palette_entries`) name the group in a parameter.
             "tool.group" => {
                 let group = fired.command.params.get("group").and_then(serde_json::Value::as_str).and_then(myapp_engine::catalog::group);
                 if let Some(g) = group {
@@ -576,11 +544,6 @@ impl MyAppApp {
 
     fn run_view_command(&mut self, ctx: &egui::Context, id: &str, active: Option<usize>) -> Option<bool> {
         match id {
-            "ui.dock.reset" => {
-                if let Err(e) = crate::side_panels::command(self, true, &serde_json::Value::Null) {
-                    self.notify(e);
-                }
-            }
             "view.select_tool" => self.quick_tool = crate::QuickTool::Select,
             "view.hand_tool" => self.quick_tool = crate::QuickTool::Hand,
             // Find and replace changes page text, so it runs in Edit text mode (as Acrobat's
@@ -741,6 +704,8 @@ impl MyAppApp {
                         v.organize = false;
                     } else {
                         v.open_organize();
+                        // The page actions are in the Tools column.
+                        self.reveal_tools();
                     }
                 }
             }
@@ -809,7 +774,7 @@ impl MyAppApp {
                 self.comment_prefs.group_tool[tool.group()] = tool;
                 self.quick_tool = crate::QuickTool::Comment(tool);
                 // Acrobat opens the Comments panel with the commenting tools, unless the user closed it.
-                if self.right().is_none() && !self.comments_panel_closed {
+                if self.left_panel().is_none() && !self.comments_panel_closed {
                     self.choose_right_panel(Some(RightPanel::Comments));
                 }
                 // A text selection made before picking a markup tool is marked right away, on
