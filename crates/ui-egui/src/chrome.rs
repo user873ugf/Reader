@@ -18,6 +18,7 @@ use crate::panes::Place;
 use crate::{MyAppApp, side_panels};
 
 pub(crate) mod doc_tabs;
+pub(crate) mod functions;
 mod page_bar;
 mod rail;
 
@@ -35,7 +36,7 @@ pub(crate) fn shell(app: &mut MyAppApp, ui: &mut egui::Ui) {
         && app.columns.is_open(side_panels::PanelId::Navigation)
         && !hidden.window_ui
         && !(app.mode == crate::Mode::AllTools && app.all_tools_full);
-    let rail = rail::visible(app);
+    let [left, right] = [functions::Bar::Left, functions::Bar::Right].map(|bar| rail::visible(app, bar));
     let out = AppShell::new(WindowKey::main())
         .toast_alignment(egui::Align2::CENTER_BOTTOM)
         .screen_mode(Bind::given(app.screen_mode))
@@ -46,7 +47,10 @@ pub(crate) fn shell(app: &mut MyAppApp, ui: &mut egui::Ui) {
         .title_follows_lights(true)
         .title_bar(|ui, _, app: &mut MyAppApp| title_bar(app, ui))
         .top(Slot::new("page-bar").visible(page_bar).label(tl!("Page bar")), |ui, _, app: &mut MyAppApp| page_bar::show(app, ui))
-        .start(Slot::new("rail").visible(rail).label(tl!("Icon rail")), |ui, _, app: &mut MyAppApp| rail::show(app, ui))
+        .start(Slot::new("rail").visible(left).label(tl!("Icon rail")), |ui, _, app: &mut MyAppApp| rail::show(app, ui, functions::Bar::Left))
+        .end(Slot::new("rail-end").visible(right).label(tl!("Right icon rail")), |ui, _, app: &mut MyAppApp| {
+            rail::show(app, ui, functions::Bar::Right);
+        })
         .body(|ui, _, app: &mut MyAppApp| window_body(app, ui))
         .show(ui, app);
     // PLAN: assumed `set_screen_mode(&mut self, ScreenMode)` (pdf-shell-w8)

@@ -613,14 +613,29 @@ impl MyAppApp {
             // framework's Comfortable set: buttons with 6-point corners rather than pills, windows with 10-point
             // corners, 13-point button labels, 11-point small text and 8 points between neighbouring controls.
             // They go in the Comfortable section only, so Compact keeps the framework's own tighter set.
+            // The bars, the rail and the controls are lower than the framework's: a quiet frame that leaves the room
+            // to the page.
             for (path, value) in [
+                ("size.control.md", 26.0),
+                ("size.control.sm", 22.0),
+                ("size.icon.lg", 16.0),
+                ("size.icon.md", 16.0),
+                ("size.icon.glyph_md", 14.0),
+                ("size.rail.button", 26.0),
+                ("size.rail.width", 36.0),
+                ("size.bar.title", 34.0),
+                ("size.bar.tab", 28.0),
+                ("size.bar.options", 34.0),
+                ("size.panel_header", 30.0),
+                ("space.pad.control", 6.0),
+                ("space.pad.regular", 10.0),
                 ("typography.display.size", 24.0),
                 ("typography.display.line_height", 29.0),
                 ("radius.button", 6.0),
                 ("radius.window", 10.0),
                 ("typography.label.size", 13.0),
                 ("typography.caption.size", 11.0),
-                ("space.gap.item", 8.0),
+                ("space.gap.item", 6.0),
             ] {
                 sizes.comfortable.insert(path.into(), craft::theme::SizeValue::Number(value));
             }

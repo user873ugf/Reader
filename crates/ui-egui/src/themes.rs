@@ -32,6 +32,11 @@ pub const EARLIER_DEFAULTS: (&str, &str) = ("gelo", "meia-noite");
 /// The accent choice that leaves each theme its own accent.
 pub const OWN_ACCENT: &str = "theme";
 
+/// The accent without a colour: light gray on the dark themes, dark gray on the light ones.
+const NEUTRAL_ACCENT: &str = "neutral";
+/// [`NEUTRAL_ACCENT`] on a light theme.
+const NEUTRAL_ON_LIGHT: [u8; 3] = [0x3c, 0x3f, 0x45];
+
 /// The id prefix of a theme the person made.
 pub const CUSTOM_PREFIX: &str = "custom:";
 /// The most themes the person can keep.
@@ -99,7 +104,7 @@ const BASES: [Base; 4] = [
     Base {
         id: "white",
         dark: false,
-        accent: "oxblood",
+        accent: NEUTRAL_ACCENT,
         window: [0xf4, 0xf6, 0xf9],
         canvas: [0xf4, 0xf6, 0xf9],
         panel: [0xff, 0xff, 0xff],
@@ -113,29 +118,29 @@ const BASES: [Base; 4] = [
     Base {
         id: "gray",
         dark: true,
-        accent: "oxblood",
+        accent: NEUTRAL_ACCENT,
         window: [0x18, 0x18, 0x18],
-        canvas: [0x18, 0x18, 0x18],
+        canvas: [0x12, 0x12, 0x12],
         panel: [0x1e, 0x1e, 0x1e],
-        raised: [0x24, 0x24, 0x24],
-        hover: [0x2a, 0x2a, 0x2a],
-        pressed: [0x32, 0x32, 0x32],
-        text: [0xe8, 0xe8, 0xe8],
-        muted: [0xa6, 0xa6, 0xa6],
+        raised: [0x23, 0x23, 0x23],
+        hover: [0x27, 0x27, 0x27],
+        pressed: [0x2d, 0x2d, 0x2d],
+        text: [0xd2, 0xd2, 0xd2],
+        muted: [0x9a, 0x9a, 0x9a],
         faint: [0x71, 0x71, 0x71],
     },
     Base {
         id: "graphite",
         dark: true,
-        accent: "oxblood",
-        window: [0x10, 0x10, 0x10],
-        canvas: [0x13, 0x13, 0x13],
+        accent: NEUTRAL_ACCENT,
+        window: [0x11, 0x11, 0x11],
+        canvas: [0x0b, 0x0b, 0x0b],
         panel: [0x17, 0x17, 0x17],
         raised: [0x1d, 0x1d, 0x1d],
         hover: [0x24, 0x24, 0x24],
         pressed: [0x2c, 0x2c, 0x2c],
-        text: [0xec, 0xec, 0xec],
-        muted: [0xa3, 0xa3, 0xa3],
+        text: [0xd2, 0xd2, 0xd2],
+        muted: [0x98, 0x98, 0x98],
         faint: [0x6b, 0x6b, 0x6b],
     },
     Base {
@@ -155,7 +160,8 @@ const BASES: [Base; 4] = [
 ];
 
 /// The accents the neutral themes wear: the id the settings keep and the colour.
-const ACCENTS: [(&str, [u8; 3]); 11] = [
+const ACCENTS: [(&str, [u8; 3]); 12] = [
+    (NEUTRAL_ACCENT, [0xc6, 0xc6, 0xc6]),
     ("oxblood", [0x98, 0x34, 0x34]),
     ("amber", [0xe7, 0x82, 0x0d]),
     ("rust", [0xc2, 0x41, 0x0c]),
@@ -448,6 +454,7 @@ fn name_of(id: &str) -> Option<&'static str> {
 fn accent_name(id: &str) -> Option<&'static str> {
     Some(match id {
         OWN_ACCENT => tl!("The theme's own"),
+        NEUTRAL_ACCENT => tl!("No colour"),
         "oxblood" => tl!("Oxblood"),
         "amber" => tl!("Amber"),
         "rust" => tl!("Rust red"),
@@ -626,8 +633,19 @@ fn readable_on(colour: [u8; 3], end: [u8; 3], surfaces: &[[u8; 3]], least: f32) 
 fn base_json(b: &Base, accent: [u8; 3]) -> serde_json::Value {
     const LINE_CONTRAST: f32 = 3.0;
     let end = if b.dark { [0xff; 3] } else { [0; 3] };
-    let selected = mix(b.panel, accent, if b.dark { 0.3 } else { 0.12 });
-    let soft = mix(b.panel, accent, if b.dark { 0.38 } else { 0.16 });
+    // The lines stay close to the surfaces they part: the surfaces' own shades do most of it.
+    let quiet = |t: f32| hex(mix(b.panel, if b.dark { end } else { b.text }, t));
+    // An accent without a colour is as light as the text: far less of it marks a choice.
+    let colourless = accent.iter().max() == accent.iter().min() || accent == NEUTRAL_ON_LIGHT;
+    let (selected, soft, edge) = match (b.dark, colourless) {
+        (true, true) => (0.11, 0.14, 0.2),
+        (true, false) => (0.24, 0.3, 0.42),
+        (false, true) => (0.08, 0.1, 0.18),
+        (false, false) => (0.12, 0.16, 0.3),
+    };
+    let edge = hex(mix(b.panel, accent, edge));
+    let selected = mix(b.panel, accent, selected);
+    let soft = mix(b.panel, accent, soft);
     let surfaces = [b.window, b.canvas, b.panel, b.raised, b.hover, b.pressed, selected, soft];
     let text = |colour| hex(readable_on(colour, end, &surfaces, MIN_CONTRAST + 0.1));
     let (white, black) = ([0xff; 3], [0x12; 3]);
@@ -641,8 +659,11 @@ fn base_json(b: &Base, accent: [u8; 3]) -> serde_json::Value {
         "surface.panel": hex(b.panel),
         "surface.raised": hex(b.raised),
         "surface.sunken": hex(if b.dark { b.window } else { b.panel }),
-        "line.border": hex(mix(b.panel, if b.dark { end } else { b.text }, 0.17)),
-        "line.divider": hex(mix(b.panel, if b.dark { end } else { b.text }, 0.09)),
+        "line.border": quiet(0.08),
+        "line.divider": quiet(0.045),
+        "line.control_edge": quiet(0.1),
+        "line.frame": quiet(0.045),
+        "accent.border": edge,
         "line.focus": hex(readable_on(accent, end, &surfaces, LINE_CONTRAST + 0.1)),
         "state.hover": hex(b.hover),
         "state.pressed": hex(b.pressed),
@@ -660,7 +681,11 @@ fn base_json(b: &Base, accent: [u8; 3]) -> serde_json::Value {
 /// The accent the neutral theme `b` wears with `accent` chosen.
 fn accent_of(b: &Base, accent: &str) -> [u8; 3] {
     let find = |id: &str| ACCENTS.iter().find(|(known, _)| *known == id).map(|(_, colour)| *colour);
-    find(accent).or_else(|| find(b.accent)).unwrap_or(ACCENTS[0].1)
+    let chosen = if find(accent).is_some() { accent } else { b.accent };
+    if chosen == NEUTRAL_ACCENT && !b.dark {
+        return NEUTRAL_ON_LIGHT;
+    }
+    find(chosen).unwrap_or(ACCENTS[0].1)
 }
 
 /// The colours of one mode as the theme format writes them.

@@ -216,19 +216,28 @@ pub(crate) fn show_rail(app: &mut MyAppApp, ui: &mut egui::Ui) {
     keep_rail_model(app, model);
 }
 
+/// The rail of the slots `toolbar`.
+fn rail_of<'a>(
+    toolbar: &'a Tracked<Vec<ToolSlot<String>>>,
+    current: &'a String,
+    last_used: &'a Tracked<LastUsed<String>>,
+    editing: bool,
+) -> ToolRail<'a, String> {
+    let rail = ToolRail::new(tl!("Toolbar").to_string(), toolbar, current, last_used)
+        .edit_toolbar(tl!("Edit toolbar").to_string())
+        .edit_icon(IconId::new("settings"));
+    if editing { rail.editing() } else { rail }
+}
+
 /// [`show_rail`] over the rail's slots `toolbar` and its last-used tools `last_used`.
 fn show_rail_over(app: &mut MyAppApp, ui: &mut egui::Ui, toolbar: &Tracked<Vec<ToolSlot<String>>>, last_used: &Tracked<LastUsed<String>>) {
     let current = current_tool(app);
     let editing = app.hotbar.drawer_open;
-    let mut rail = ToolRail::new(tl!("Toolbar").to_string(), toolbar, &current, last_used)
-        .edit_toolbar(tl!("Edit toolbar").to_string())
-        .edit_icon(IconId::new("settings"))
-        // The rail ends with the window: the tools scroll and its foot stays in view.
-        .sizing(Sizing::Fill);
-    if editing {
-        rail = rail.editing();
-    }
-    let output = rail.show_rail(ui, |ui, _footer| footer_controls(ui, app));
+    // With height to spare the tools stand in the middle of it.
+    let natural = rail_of(toolbar, &current, last_used, editing).measure_rail(ui, ui.available_width(), |ui, _footer| footer_controls(ui, app)).y;
+    ui.add_space(((ui.available_height() - natural) / 2.0).max(0.0).floor());
+    // The rail ends with the window: without the height for them all the tools scroll and its foot stays in view.
+    let output = rail_of(toolbar, &current, last_used, editing).sizing(Sizing::Fill).show_rail(ui, |ui, _footer| footer_controls(ui, app));
     if let Some(next) = output.last_used {
         app.hotbar.last_used = next;
     }
