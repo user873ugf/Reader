@@ -57,8 +57,11 @@ pub(crate) const NIGHT: ReadingColors = colors([0xc9, 0xd1, 0xd9], [0x0d, 0x11, 
 /// Slate text on a cool, pale page.
 pub(crate) const COOL_PAPER: ReadingColors = colors([0x2b, 0x34, 0x40], [0xee, 0xf2, 0xf6]);
 
+/// Near-black text on a soft grey page, dimmer than paper without turning dark.
+pub(crate) const MIST: ReadingColors = colors([0x0f, 0x0f, 0x0f], [0xc1, 0xc4, 0xc9]);
+
 /// The built-in profiles: id, English label and colours. `off` leaves the pages as they are.
-pub(crate) fn built_in() -> [(&'static str, &'static str, ReadingColors); 8] {
+pub(crate) fn built_in() -> [(&'static str, &'static str, ReadingColors); 9] {
     [
         ("off", tl!("Off"), ReadingColors::default()),
         ("black-on-white", tl!("Black on white"), ReadingColors::BLACK_ON_WHITE),
@@ -68,6 +71,7 @@ pub(crate) fn built_in() -> [(&'static str, &'static str, ReadingColors); 8] {
         ("sepia", tl!("Sepia"), SEPIA),
         ("night", tl!("Night"), NIGHT),
         ("cool-paper", tl!("Cool paper"), COOL_PAPER),
+        ("mist", tl!("Mist"), MIST),
     ]
 }
 

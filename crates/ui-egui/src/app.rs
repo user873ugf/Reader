@@ -292,17 +292,10 @@ impl MyAppApp {
             preferences: None,
             shortcuts: None,
             panes: Default::default(),
-            dock: std::sync::Arc::new(side_panels::default_workspace(craft::behavior::DockSide::End)),
+            columns: Default::default(),
+            frames: Default::default(),
             dock_specs: Default::default(),
-            dock_shown: Default::default(),
             command_states: Default::default(),
-            rail_side: craft::behavior::DockSide::End,
-            navigation_size: crate::chrome::view_rail::NavSize::Normal,
-            navigation_centred: false,
-            navigation_rect: None,
-            toolbar_clears_navigation: false,
-            page_area_left: None,
-            page_area_shown: None,
             session: Session::new(),
             status_captions_lang: None,
             views: Vec::new(),
@@ -328,9 +321,8 @@ impl MyAppApp {
             left: LeftPanel::AllTools,
             last_right: RightPanel::Comments,
             notice_inset: 0.0,
-            toolbar_tools_open: true,
-            default_tools_width: crate::panels::side_panels::TOOLS_WIDTH,
             right_before_read: None,
+            notes_before_read: false,
             comments_panel_closed: false,
             right_panel_closed: false,
             portfolio_initial: None,
@@ -345,9 +337,10 @@ impl MyAppApp {
             hotbar: Default::default(),
             shortcut_overrides: Default::default(),
             // A fresh install follows the desktop's appearance (#1248); saved settings override.
-            theme_preference: craft::theme::ModeChoice::System,
+            theme_preference: craft::theme::ModeChoice::Dark,
             light_theme: crate::themes::DEFAULT_LIGHT.to_string(),
             dark_theme: crate::themes::DEFAULT_DARK.to_string(),
+            accent: crate::themes::OWN_ACCENT.to_string(),
             custom_themes: Vec::new(),
             reading_colors: Default::default(),
             reading_profiles: Vec::new(),
@@ -386,7 +379,7 @@ impl MyAppApp {
             spooler: None,
             two_sided_source: None,
             palette_open: false,
-            all_tools_expanded: false,
+            tools_query: String::new(),
             all_tools_full: false,
             all_tools_query: String::new(),
             all_tools_tab: (None, false),
@@ -590,17 +583,22 @@ impl MyAppApp {
         self.active.and_then(|i| self.views.get(i).map(|v| (i, v.id)))
     }
 
-    /// The right panel showing, as the dock has it.
+    /// The side panel open: the left column's, else Notes.
     pub(crate) fn right(&self) -> Option<RightPanel> {
-        side_panels::right_of(&self.dock)
+        self.columns.side()
     }
 
-    /// Whether the dock has the Tools panel open; Read mode and the expanded All tools view hide it without closing it.
+    /// The panel open in the left column.
+    pub(crate) fn left_panel(&self) -> Option<RightPanel> {
+        self.columns.side().filter(|panel| *panel != RightPanel::Notes)
+    }
+
+    /// Whether the Tools panel is open; Read mode and the expanded All tools view hide it without closing it.
     pub fn left_open(&self) -> bool {
-        self.dock.layout().contains(&side_panels::PanelId::Tools)
+        self.columns.is_open(side_panels::PanelId::Tools)
     }
 
-    /// Opens or closes the Tools panel in the dock, the one record of it (L-136).
+    /// Opens or closes the Tools panel (L-136).
     pub fn set_left_open(&mut self, open: bool) {
         side_panels::set_panel_visible(self, side_panels::PanelId::Tools, open);
     }
@@ -640,7 +638,7 @@ impl MyAppApp {
             // Wheel notches scale through the canvas's wheel line; touchpad points through this gain (#1904).
             .wheel_speed(WheelSpeed::new(1.0, self.scroll_speed.touchpad_gain()));
         // The person's light and dark themes, one for each mode; the framework's Graphite only if they could not be built.
-        match crate::themes::theme(&self.light_theme, &self.dark_theme, &self.custom_themes) {
+        match crate::themes::theme(&self.light_theme, &self.dark_theme, &self.accent, &self.custom_themes) {
             Some(theme) => root = root.library_theme(theme),
             None => {
                 if let Ok(theme) = craft::theme::ThemeId::parse("craft.graphite") {

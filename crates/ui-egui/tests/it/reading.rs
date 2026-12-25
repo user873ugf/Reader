@@ -121,15 +121,15 @@ fn custom_colours_save_as_a_named_profile() {
 fn a_colour_change_in_settings_leaves_the_panels_as_arranged() {
     let mut h = harness(|app| {
         open(app, "/books/a.pdf");
-        myapp_ui_egui::side_panels::command(app, false, &serde_json::json!({"panel": "comments", "open": true})).unwrap();
+        myapp_ui_egui::side_panels::command(app, &serde_json::json!({"panel": "comments", "open": true})).unwrap();
         app.set_option(&egui::Context::default(), "dialog", "preferences").unwrap();
     });
-    let before = h.state().settings_snapshot().dock.dock;
+    let before = h.state().settings_snapshot().panels;
     crate::support::settings_tab(&mut h, "Reading");
     h.get_by_role_and_label(Role::ComboBox, "Reading colours").click();
     h.run_steps(3);
     h.get_all_by_label("Sepia").last().expect("the Sepia option").click();
     h.run_steps(3);
     assert_ne!(shown_colors(&h), Some(ReadingColors::default()), "the colours apply");
-    assert_eq!(h.state().settings_snapshot().dock.dock, before, "the panels stay as they were");
+    assert_eq!(h.state().settings_snapshot().panels, before, "the panels stay as they were");
 }

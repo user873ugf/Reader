@@ -405,7 +405,7 @@ impl MyAppApp {
         if activate {
             self.leave_portfolio();
         }
-        let right_before = self.right();
+        let right_before = self.left_panel();
         // The reading-colours preference is app-wide: a newly opened document starts with it.
         // Idempotent: the engine returns `false` when the document has the setting already.
         // A file whose reading profile was picked before opens with it.
@@ -425,7 +425,7 @@ impl MyAppApp {
                 myapp_render::AttachmentSource::Document { key } => Some(key.clone()),
                 myapp_render::AttachmentSource::Annotation { .. } => None,
             });
-        let opens_with = if activate && self.right().is_none() && !self.right_panel_closed && opening_mode != Mode::Read {
+        let opens_with = if activate && self.left_panel().is_none() && !self.right_panel_closed && opening_mode != Mode::Read {
             if !doc.info.annotations.is_empty() {
                 Some(RightPanel::Comments)
             // A full-screen document names its panel for outside full screen, and with
@@ -698,10 +698,10 @@ impl MyAppApp {
         self.leave_portfolio();
         if let Some(id) = active
             && self.mode != Mode::Read
-            && self.right() != Some(RightPanel::Attachments)
+            && self.left_panel() != Some(RightPanel::Attachments)
             && self.lists_files(id)
         {
-            self.show_portfolio_files(id, self.right());
+            self.show_portfolio_files(id, self.left_panel());
         }
         self.portfolio_seen = active;
     }
@@ -756,7 +756,7 @@ impl MyAppApp {
             if self.right_before_read == Some(RightPanel::Attachments) {
                 self.right_before_read = before;
             }
-        } else if self.right() == Some(RightPanel::Attachments) {
+        } else if self.left_panel() == Some(RightPanel::Attachments) {
             self.set_right(before);
         }
     }

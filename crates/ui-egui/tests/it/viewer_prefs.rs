@@ -63,13 +63,13 @@ fn settle(h: &mut Harness<'static, MyAppApp>) {
     h.run_steps(2);
 }
 
-/// Which of the toolbar (the command search), the menu (the menu bar's File menu) and the window
-/// controls (the rail's fit button) are on screen.
+/// Which of the toolbar (the command search), the menu (the title bar's Menu button) and the window
+/// controls (the page bar's zoom) are on screen.
 fn shown(h: &Harness<'static, MyAppApp>) -> (bool, bool, bool) {
     (
         h.query_by_label("Find tools and commands").is_some(),
-        h.query_by(|n| n.role() == egui::accesskit::Role::MenuItem && n.label().as_deref() == Some("File")).is_some(),
-        h.query_by_label("Toggle fit").is_some(),
+        h.query_by(|n| n.role() == egui::accesskit::Role::MenuItem && n.label().as_deref() == Some("Menu")).is_some(),
+        h.query_by_label("Zoom in").is_some(),
     )
 }
 
@@ -78,10 +78,10 @@ fn a_document_that_hides_the_interface_opens_without_it_and_f8_brings_it_back() 
     let mut h = harness(|_| {}, &["", HIDE_ALL]);
     assert_eq!(shown(&h), (false, false, false), "the toolbar, menu and rail are hidden");
     assert_eq!(h.state().hidden_interface(), HiddenInterface::ALL);
-    // The floating tool rail stays on the pages, as in production.
+    // The rail's tools stay beside the pages.
     assert!(h.query_by_role_and_label(egui::accesskit::Role::Toolbar, "Toolbar").is_some());
-    // The tab strip stays: the tabs and Home are still there.
-    h.get_by_label("Home");
+    // The tab strip stays: the tabs and the library are still there.
+    h.get_by_role_and_label(egui::accesskit::Role::Button, "Library");
 
     h.key_press(egui::Key::F8);
     h.run_steps(3);
@@ -149,18 +149,17 @@ fn each_preference_hides_its_own_part() {
     let h = harness(|_| {}, &["/ViewerPreferences << /HideToolbar false /HideMenubar false /HideWindowUI false >>"]);
     assert_eq!(shown(&h), (true, true, true));
     let with_bar = top(&h);
-    // With both the tools and the menu hidden, the mode bar goes and the document moves up.
-    let h = harness(|_| {}, &["/ViewerPreferences << /HideToolbar true /HideMenubar true >>"]);
-    assert_eq!(shown(&h), (false, false, true));
+    // With the window controls hidden, the page bar goes and the document moves up.
+    let h = harness(|_| {}, &["/ViewerPreferences << /HideWindowUI true >>"]);
     assert!(top(&h) < with_bar, "{} against {with_bar}", top(&h));
 }
 
 #[test]
-fn hiding_the_window_controls_leaves_the_document_the_whole_width() {
+fn hiding_the_window_controls_leaves_the_document_the_width_beside_the_tools() {
     // The document also asks for the page thumbnails panel, which is hidden with the rest.
     let mut h = harness(|_| {}, &["/PageMode /UseThumbs /ViewerPreferences << /HideWindowUI true >>"]);
     let width = |h: &Harness<'static, MyAppApp>| h.state().views[0].viewport_rect().width();
-    assert!(width(&h) > 1390.0, "{}", width(&h));
+    assert!(width(&h) > 1400.0 - 60.0, "{}", width(&h));
     h.key_press(egui::Key::F8);
     settle(&mut h);
     // The rail and the Pages panel are back beside the document.
@@ -168,16 +167,16 @@ fn hiding_the_window_controls_leaves_the_document_the_whole_width() {
 }
 
 #[test]
-fn document_hiding_window_ui_keeps_the_floating_quick_tools() {
+fn document_hiding_window_ui_keeps_the_rails_tools() {
     let h = harness(|_| {}, &["/ViewerPreferences << /HideWindowUI true >>"]);
-    assert!(h.query_by_label("Select").is_some(), "the floating toolbar remains available");
+    assert!(h.query_by_label("Select").is_some(), "the rail's tools remain available");
 }
 
 #[test]
 fn expanded_all_tools_does_not_cover_the_grid_with_the_quick_toolbar() {
     let mut h = harness(|_| {}, &[""]);
     assert!(h.query_by_label("Select").is_some(), "the quick toolbar starts visible");
-    h.get_by_label("Expand all tools").click();
+    h.set_option("tools", "full").unwrap();
     h.run_steps(3);
     assert!(h.state().all_tools_full);
     assert!(h.query_by_label("Select").is_none(), "the expanded catalogue keeps the toolbar out of its way");

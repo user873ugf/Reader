@@ -1,17 +1,16 @@
-//! Home with a library: the library's sections and the pinned folders on the start side, and beside them "Continue
-//! reading", the pinned tools and the shelf of the section chosen.
+//! The library's shelf: the covers of the section or pinned folder chosen on the library page, with their search, order
+//! and size, under "Continue reading".
 
-use std::cell::RefCell;
 use std::collections::HashMap;
 
-use craft::behavior::{DisplayOrder, IconId, ItemSource, Selection, keyed};
+use craft::behavior::{IconId, keyed};
 use craft::i18n::AgeStyle;
 use craft::theme::variant::{Tone, Variant};
 use craft::ui::buttons::Button;
 use craft::ui::contract::{
     ActivateOn, Bind, CollectionEvent, Entry, Gap, Props as _, SelectMode, Show as _, ShowCollection as _, ShowContainer as _,
 };
-use craft::ui::list::{List, ListRow, ThumbAspect};
+use craft::ui::list::ThumbAspect;
 use craft::ui::notices::Notice;
 use craft::ui::pickers::Select;
 use craft::ui::primitives::textures::{Priority, ThumbPaint, ThumbRequest, Thumbnails};
@@ -20,16 +19,12 @@ use craft::ui::sections::{HeaderStrength, Section};
 use craft::ui::style::DataColor;
 use craft::ui::text::TextField;
 use craft::ui::tile_grid::{GridZoom, ThumbnailSlider, Tile, TileGrid, TileZoom};
-use myapp_engine::catalog::{self, ToolGroup};
 
 use super::covers::{self, Covers};
 use super::{Book, MAX_SEARCH_CHARS, PINNED_PREFIX, Sort};
 use crate::MyAppApp;
-use crate::home::Asked;
 use crate::panels::human_size;
 
-/// The width of the sections column, in points.
-const SECTIONS_WIDTH: f32 = 230.0;
 /// The most recent files "Continue reading" shows.
 const CONTINUE_MAX: usize = 8;
 /// The size "Continue reading" shows its covers at, on the card size.
@@ -40,88 +35,6 @@ const BOOK_ASPECT: f32 = 0.7;
 /// `template` in the interface language with its `{name}`s filled.
 fn fmt(template: &str, args: &[(&str, &str)]) -> String {
     crate::i18n::fmt(tl!(template), args)
-}
-
-/// Rows keyed by their position.
-struct Indexed(usize);
-
-impl DisplayOrder<usize> for Indexed {
-    fn len(&self) -> usize {
-        self.0
-    }
-
-    fn key(&self, at: usize) -> usize {
-        at
-    }
-
-    fn index_of(&self, key: &usize) -> Option<usize> {
-        (*key < self.0).then_some(*key)
-    }
-}
-
-impl ItemSource<usize> for Indexed {}
-
-/// A row of the sections column.
-struct Row {
-    /// The section it shows (`Library::section`); empty for a heading.
-    section: Option<String>,
-    label: String,
-    detail: Option<String>,
-    depth: usize,
-}
-
-/// The rows of the sections column: every book, the sections in tree order, then the pinned folders.
-fn rows(app: &MyAppApp) -> Vec<Row> {
-    let total = app.library.shelf.as_ref().map_or(0, |s| s.books.len());
-    let count = |n: usize| crate::i18n::trn(crate::i18n::current(), n as u64, "{n} book", "{n} books");
-    let mut rows = vec![Row { section: Some(String::new()), label: tl!("All books").to_string(), detail: Some(count(total)), depth: 0 }];
-    for s in app.library.sections() {
-        rows.push(Row { section: Some(s.rel.clone()), label: s.name.clone(), detail: Some(count(s.books)), depth: s.depth.saturating_sub(1) });
-    }
-    if !app.pinned.folders.is_empty() {
-        rows.push(Row { section: None, label: tl!("Folders").to_string(), detail: None, depth: 0 });
-        for folder in &app.pinned.folders {
-            rows.push(Row {
-                section: Some(format!("{PINNED_PREFIX}{folder}")),
-                label: crate::home::folders_ui::folder_name(folder),
-                detail: Some(crate::home::folders_ui::location(folder)),
-                depth: 0,
-            });
-        }
-    }
-    rows
-}
-
-/// The sections column: a list whose chosen row is the section the shelf shows.
-fn sections(app: &mut MyAppApp, ui: &mut egui::Ui) {
-    let rows = rows(app);
-    let chosen = rows.iter().position(|r| r.section.as_deref() == Some(app.library.section.as_str()));
-    let mut selection = chosen.map_or_else(Selection::default, Selection::single);
-    let out = List::<usize>::new(tl!("Library sections").to_string())
-        .natural_height(true)
-        .select(SelectMode::Single)
-        .activate(ActivateOn::Click)
-        .selection(Bind::bound(&mut selection))
-        .show_items(ui, &Indexed(rows.len()), &mut |at, _| {
-            let Some(row) = rows.get(*at) else { return ListRow::new(String::new()) };
-            if row.section.is_none() {
-                return ListRow::new(row.label.clone()).section_heading();
-            }
-            let list_row = ListRow::new(row.label.clone()).depth(row.depth);
-            match &row.detail {
-                Some(detail) => list_row.detail(detail.clone()),
-                None => list_row,
-            }
-        });
-    let mut picked = selection.lead.filter(|at| Some(*at) != chosen);
-    for event in out.events {
-        if let CollectionEvent::Activate(at) = event {
-            picked = Some(at);
-        }
-    }
-    if let Some(section) = picked.and_then(|at| rows.get(at)).and_then(|r| r.section.clone()) {
-        app.library.section = section;
-    }
 }
 
 /// How a cover is painted: the covers' store and where each book's file is.
@@ -233,99 +146,94 @@ fn shelf_title(app: &MyAppApp) -> String {
     app.library.sections().iter().find(|s| s.rel == *section).map_or_else(|| section.clone(), |s| s.name.clone())
 }
 
-/// Home with a library folder.
-pub fn show(app: &mut MyAppApp, ui: &mut egui::Ui) {
-    app.refresh_library(ui.input(|i| i.time));
-    let asked = RefCell::new(Vec::new());
-    let mut open: Option<String> = None;
+/// The buttons of a pinned folder's shelf: where it is on the computer, and taking it off the list.
+fn folder_actions(app: &mut MyAppApp, ui: &mut egui::Ui, folder: &str) {
+    ui.horizontal_wrapped(|ui| {
+        let ghost =
+            |label: &'static str, icon: &'static str| Button::new(label.to_string()).id_salt(icon).variant(Variant::GHOST).icon(IconId::new(icon));
+        if ghost(tl!("Show in folder"), "folder_open").show(ui).clicks > 0 {
+            crate::menus::tab_context::reveal_on_jobs(app, std::path::PathBuf::from(folder));
+        }
+        if ghost(tl!("Unpin folder"), "pin-off").show(ui).clicks > 0 {
+            app.unpin_folder(folder);
+        }
+    });
+}
 
+/// Why the shelf shows no books, or `None` when it has some.
+fn empty_shelf(app: &MyAppApp, books: usize) -> Option<(Tone, &'static str)> {
+    let folder = app.library.section.strip_prefix(PINNED_PREFIX).map(|f| app.pinned.listing(f));
+    let (read, unavailable) = match folder {
+        Some(listing) => (listing.is_some(), listing.is_some_and(|l| l.unavailable)),
+        None => (app.library.shelf.is_some(), app.library.shelf.as_ref().is_some_and(|s| s.unavailable)),
+    };
+    if unavailable {
+        return Some((Tone::Warn, tl!("The library folder can't be read right now. Check that its drive is connected.")));
+    }
+    if !read {
+        return Some((Tone::Neutral, tl!("Reading the library folder…")));
+    }
+    if books > 0 {
+        return None;
+    }
+    let searching = !app.library.search.trim().is_empty();
+    Some((Tone::Neutral, if searching { tl!("No books match the search.") } else { tl!("No PDFs here yet.") }))
+}
+
+/// The covers of the section chosen; every book's page starts with the books being read.
+pub(crate) fn shelf(app: &mut MyAppApp, ui: &mut egui::Ui) {
+    let mut open: Option<String> = None;
     let shelf = app.shelf_shown();
-    let recent: Vec<Book> = app.recent_books().into_iter().take(CONTINUE_MAX).collect();
+    let recent: Vec<Book> = if app.library.section.is_empty() { app.recent_books().into_iter().take(CONTINUE_MAX).collect() } else { Vec::new() };
     let mut files: HashMap<u64, String> = shelf.iter().map(|b| (b.key, b.path.clone())).collect();
     files.extend(recent.iter().map(|b| (b.key, b.path.clone())));
     let source = Covers { files, cache: app.library.covers_dir() };
     let thumbs = covers::thumbnails(ui.ctx());
     let pictures = Pictures { thumbs: &thumbs, source: &source };
-    let pinned_tools: Vec<&'static ToolGroup> = app.pinned_tools.iter().filter_map(|id| catalog::group(id)).collect();
 
-    let height = ui.available_height();
-    ui.horizontal_top(|ui| {
-        ui.allocate_ui_with_layout(egui::vec2(SECTIONS_WIDTH, height), egui::Layout::top_down(egui::Align::Min), |ui| {
-            ui.set_width(SECTIONS_WIDTH);
-            egui::ScrollArea::vertical().id_salt("library-sections").auto_shrink([false, false]).show(ui, |ui| {
-                sections(app, ui);
-                ui.add_space(8.0);
-                if Button::new(tl!("Pin a folder…").to_string())
-                    .id_salt("library-pin-folder")
-                    .variant(Variant::GHOST)
-                    .icon(IconId::new("pin"))
-                    .show(ui)
-                    .clicks
-                    > 0
-                {
-                    app.pin_folder_dialog();
-                }
-            });
-        });
-        ui.separator();
-        // The main column is laid out top-down, inside the row that puts it beside the sections.
-        let width = ui.available_width();
-        ui.allocate_ui_with_layout(egui::vec2(width, height), egui::Layout::top_down(egui::Align::Min), |ui| {
-            egui::ScrollArea::vertical().id_salt("library-main").auto_shrink([false, false]).show(ui, |ui| {
-                if !recent.is_empty() {
-                    let _ = Section::fixed(tl!("Continue reading").to_string())
-                        .strength(HeaderStrength::Heading)
-                        .quiet_header()
-                        .header_gap(Gap::Section)
-                        .show(ui, |ui, _| {
-                            open = open.take().or(book_grid(app, ui, tl!("Continue reading"), &recent, GridZoom::Fixed(CONTINUE_ZOOM), pictures));
-                        });
-                }
-                crate::home::pinned_tools_section(ui, &pinned_tools, &asked);
-                ui.add_space(12.0);
-                shelf_header(app, ui, shelf.len());
-                ui.add_space(8.0);
-                let unavailable = app.library.shelf.as_ref().is_some_and(|s| s.unavailable);
-                if unavailable && !app.library.section.starts_with(PINNED_PREFIX) {
-                    let _ =
-                        Notice::new(Tone::Warn, tl!("The library folder can't be read right now. Check that its drive is connected.").to_string())
-                            .show(ui);
-                } else if app.library.shelf.is_none() && !app.library.section.starts_with(PINNED_PREFIX) {
-                    let _ = Notice::new(Tone::Neutral, tl!("Reading the library folder…").to_string()).show(ui);
-                } else if shelf.is_empty() {
-                    let empty = if app.library.search.trim().is_empty() { tl!("No PDFs here yet.") } else { tl!("No books match the search.") };
-                    let _ = Notice::new(Tone::Neutral, empty.to_string()).show(ui);
-                } else {
-                    let mut zoom = app.library.zoom;
-                    open =
-                        open.take().or(book_grid(app, ui, tl!("Books"), &shelf, GridZoom::Bound(Bind::bound(&mut zoom), TileZoom::Ladder), pictures));
-                    app.library.zoom = zoom;
-                }
-            });
-        });
+    egui::ScrollArea::vertical().id_salt("library-main").auto_shrink([false, false]).show(ui, |ui| {
+        if !recent.is_empty() {
+            let _ = Section::fixed(tl!("Continue reading").to_string())
+                .strength(HeaderStrength::Heading)
+                .quiet_header()
+                .header_gap(Gap::Section)
+                .show(ui, |ui, _| {
+                    open = open.take().or(book_grid(app, ui, tl!("Continue reading"), &recent, GridZoom::Fixed(CONTINUE_ZOOM), pictures));
+                });
+            ui.add_space(12.0);
+        }
+        shelf_header(app, ui, shelf.len());
+        if let Some(folder) = app.library.section.strip_prefix(PINNED_PREFIX).map(str::to_owned) {
+            folder_actions(app, ui, &folder);
+        }
+        ui.add_space(8.0);
+        if let Some((tone, why)) = empty_shelf(app, shelf.len()) {
+            let _ = Notice::new(tone, why.to_string()).show(ui);
+        } else {
+            let mut zoom = app.library.zoom;
+            open = open.take().or(book_grid(app, ui, tl!("Books"), &shelf, GridZoom::Bound(Bind::bound(&mut zoom), TileZoom::Ladder), pictures));
+            app.library.zoom = zoom;
+        }
     });
-
     if let Some(path) = open {
         app.open_recent(&path);
     }
-    crate::home::run_asked(app, ui.ctx(), asked.into_inner());
 }
 
-/// On Home without a library: the offer to choose a library folder.
-pub(crate) fn offer(ui: &mut egui::Ui, asked: &RefCell<Vec<Asked>>) {
+/// Without a library: the offer to choose its folder. Returns whether it was taken.
+pub(crate) fn offer(ui: &mut egui::Ui) -> bool {
+    let mut chosen = false;
     let _ = Section::fixed(tl!("Library").to_string()).strength(HeaderStrength::Heading).quiet_header().header_gap(Gap::Section).show(ui, |ui, _| {
         ui.horizontal_wrapped(|ui| {
             craft::ui::display::Text::new(tl!("Show the PDFs of a folder as a library, with covers, sections and reading progress.")).show(ui);
-            if Button::new(tl!("Choose library folder…").to_string())
+            chosen = Button::new(tl!("Choose library folder…").to_string())
                 .id_salt("library-choose")
                 .variant(Variant::PRIMARY)
                 .icon(IconId::new("folder"))
                 .show(ui)
                 .clicks
-                > 0
-            {
-                asked.borrow_mut().push(Asked::ChooseLibrary);
-            }
+                > 0;
         });
     });
+    chosen
 }

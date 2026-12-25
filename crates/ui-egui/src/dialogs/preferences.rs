@@ -5,7 +5,6 @@
 use std::cell::RefCell;
 use std::sync::{Arc, Mutex};
 
-use craft::behavior::DockSide;
 use craft::theme::ModeChoice;
 use craft::theme::TypeRole;
 use craft::theme::color::{Rgba, Srgba};
@@ -34,7 +33,6 @@ use crate::canvas::{Fit, PageDisplay, ViewDefaults};
 use crate::colour_picker::PickerHost;
 use crate::i18n::{self, Lang};
 use crate::scroll_speed::ScrollSpeed;
-use crate::side_panels::NavPlace;
 use crate::state::Mode;
 use crate::ui_scale;
 use crate::units::Unit;
@@ -242,14 +240,6 @@ impl PreferencesSession {
 struct PrefsDraft {
     language: String,
     ui_scale: Option<f32>,
-    tools_right: bool,
-    rail_right: bool,
-    /// Where the page navigation panel is (a bar above or below the page, or a column at a side).
-    navigation: NavPlace,
-    /// How large the page navigation controls are.
-    navigation_size: crate::chrome::view_rail::NavSize,
-    /// The page navigation bar holds its controls in its middle.
-    navigation_centred: bool,
     animation: MotionChoice,
     reopen_last_session: bool,
     restore_last_view: bool,
@@ -263,6 +253,7 @@ struct PrefsDraft {
     /// The ids of the light and the dark theme (`crate::themes`).
     light_theme: String,
     dark_theme: String,
+    accent: String,
     show_page_edge_shadows: bool,
     /// The person's own interface themes.
     custom_themes: Vec<crate::themes::CustomTheme>,
@@ -302,11 +293,6 @@ impl PrefsDraft {
         Self {
             language: app.language.clone(),
             ui_scale: app.ui_scale,
-            tools_right: crate::side_panels::tools_on_right(app),
-            rail_right: app.rail_side != DockSide::Start,
-            navigation: crate::side_panels::navigation_place(&app.dock),
-            navigation_size: app.navigation_size,
-            navigation_centred: app.navigation_centred,
             animation: app.animation_effects,
             reopen_last_session: app.reopen_last_session,
             restore_last_view: app.restore_last_view,
@@ -318,6 +304,7 @@ impl PrefsDraft {
             theme_mode: app.theme_preference,
             light_theme: app.light_theme.clone(),
             dark_theme: app.dark_theme.clone(),
+            accent: app.accent.clone(),
             show_page_edge_shadows: app.show_page_edge_shadows,
             custom_themes: app.custom_themes.clone(),
             new_theme: crate::themes::CustomTheme::starter(false),
@@ -358,11 +345,6 @@ impl PrefsDraft {
         Self {
             language: i18n::AUTO.to_string(),
             ui_scale: None,
-            tools_right: false,
-            rail_right: true,
-            navigation: NavPlace::Right,
-            navigation_size: crate::chrome::view_rail::NavSize::Normal,
-            navigation_centred: false,
             animation: MotionChoice::System,
             reopen_last_session: false,
             restore_last_view: true,
@@ -371,9 +353,10 @@ impl PrefsDraft {
             show_secured_notice: true,
             recent_limit: crate::RECENT_FILES_DEFAULT,
             system_title_bar: false,
-            theme_mode: ModeChoice::System,
+            theme_mode: ModeChoice::Dark,
             light_theme: crate::themes::DEFAULT_LIGHT.to_string(),
             dark_theme: crate::themes::DEFAULT_DARK.to_string(),
+            accent: crate::themes::OWN_ACCENT.to_string(),
             show_page_edge_shadows: true,
             custom_themes: Vec::new(),
             new_theme: crate::themes::CustomTheme::starter(false),
@@ -441,15 +424,6 @@ impl MyAppApp {
     pub(crate) fn sync_open_show_page_boxes(&mut self) {
         if let Some(prefs) = self.preferences.as_mut() {
             prefs.draft.show_page_boxes = self.show_page_boxes;
-        }
-    }
-
-    /// Keeps an open Preferences draft's page navigation place with a move made outside the window, so applying the
-    /// draft's other edits doesn't move the panel back.
-    pub(crate) fn sync_open_navigation(&mut self) {
-        let place = crate::side_panels::navigation_place(&self.dock);
-        if let Some(prefs) = self.preferences.as_mut() {
-            prefs.draft.navigation = place;
         }
     }
 
@@ -766,27 +740,6 @@ fn lookup<T: Copy>(table: &Table<'_, T>, id: &str) -> Option<T> {
     table.iter().find(|(_, i, _)| *i == id).map(|(v, ..)| *v)
 }
 
-fn side_table<'a>() -> Table<'a, bool> {
-    vec![(false, "left", tl!("Left")), (true, "right", tl!("Right"))]
-}
-
-/// Where the page navigation panel (page number, page stepping, zoom, page display) sits: a bar above or below the
-/// page, or a column at the left or right. Dragging its header puts it anywhere else, floating too.
-fn navigation_table<'a>() -> Table<'a, NavPlace> {
-    vec![
-        (NavPlace::Top, "top", tl!("Top")),
-        (NavPlace::Bottom, "bottom", tl!("Bottom")),
-        (NavPlace::Left, "left", tl!("Left")),
-        (NavPlace::Right, "right", tl!("Right")),
-    ]
-}
-
-/// Settings › General › Page navigation size.
-fn nav_size_table<'a>() -> Table<'a, crate::chrome::view_rail::NavSize> {
-    use crate::chrome::view_rail::NavSize;
-    vec![(NavSize::Small, "small", tl_ctx!("page navigation size", "Small")), (NavSize::Normal, "normal", tl_ctx!("page navigation size", "Normal"))]
-}
-
 fn animation_table<'a>() -> Table<'a, MotionChoice> {
     vec![
         (MotionChoice::System, "system", tl_ctx!("animation effects", "Use system setting")),
@@ -807,6 +760,11 @@ fn theme_mode_table<'a>() -> Table<'a, ModeChoice> {
 /// The themes of one kind, for a choice row.
 fn theme_entries(themes: &[(String, String)]) -> Vec<Entry<&str>> {
     themes.iter().map(|(id, name)| Entry::new(id.as_str(), name.clone())).collect()
+}
+
+/// The accents the neutral themes wear, for their choice row.
+fn accent_entries() -> Vec<Entry<&'static str>> {
+    crate::themes::accents().map(|(id, name)| Entry::new(id, name)).collect()
 }
 
 fn mode_table<'a>() -> Table<'a, Mode> {
@@ -901,11 +859,6 @@ impl PreferencesModel for Prefs<'_> {
                 i18n::set_current(Lang::from_pref(&d.language));
             }
             ("general.scale", PrefValue::Choice(id)) => d.ui_scale = id.parse::<u16>().ok().map(|p| f32::from(p) / 100.0),
-            ("general.tools_side", PrefValue::Choice(id)) => d.tools_right = lookup(&side_table(), &id).unwrap_or(d.tools_right),
-            ("general.rail_side", PrefValue::Choice(id)) => d.rail_right = lookup(&side_table(), &id).unwrap_or(d.rail_right),
-            ("general.navigation", PrefValue::Choice(id)) => d.navigation = NavPlace::parse(&id).unwrap_or(d.navigation),
-            ("general.navigation_size", PrefValue::Choice(id)) => d.navigation_size = lookup(&nav_size_table(), &id).unwrap_or(d.navigation_size),
-            ("general.navigation_centred", PrefValue::Bool(v)) => d.navigation_centred = v,
             ("general.animation", PrefValue::Choice(id)) => d.animation = lookup(&animation_table(), &id).unwrap_or(d.animation),
             ("general.reopen", PrefValue::Bool(v)) => d.reopen_last_session = v,
             ("general.restore_view", PrefValue::Bool(v)) => d.restore_last_view = v,
@@ -916,6 +869,7 @@ impl PreferencesModel for Prefs<'_> {
             ("general.title_bar", PrefValue::Bool(v)) => d.system_title_bar = v,
             ("appearance.mode", PrefValue::Choice(id)) => d.theme_mode = lookup(&theme_mode_table(), &id).unwrap_or(d.theme_mode),
             ("appearance.light_theme", PrefValue::Choice(id)) => d.light_theme = crate::themes::known(&id, false, &d.custom_themes),
+            ("appearance.accent", PrefValue::Choice(id)) => d.accent = crate::themes::known_accent(&id).to_string(),
             ("appearance.dark_theme", PrefValue::Choice(id)) => d.dark_theme = crate::themes::known(&id, true, &d.custom_themes),
             ("theme.kind", PrefValue::Choice(id)) => {
                 let dark = id == "dark";
@@ -1080,11 +1034,6 @@ impl PreferencesModel for Prefs<'_> {
                 d.language = fresh.language;
                 i18n::set_current(Lang::from_pref(&d.language));
                 d.ui_scale = fresh.ui_scale;
-                d.tools_right = fresh.tools_right;
-                d.rail_right = fresh.rail_right;
-                d.navigation = fresh.navigation;
-                d.navigation_size = fresh.navigation_size;
-                d.navigation_centred = fresh.navigation_centred;
                 d.animation = fresh.animation;
                 d.reopen_last_session = fresh.reopen_last_session;
                 d.restore_last_view = fresh.restore_last_view;
@@ -1098,6 +1047,7 @@ impl PreferencesModel for Prefs<'_> {
                 d.theme_mode = fresh.theme_mode;
                 d.light_theme = fresh.light_theme;
                 d.dark_theme = fresh.dark_theme;
+                d.accent = fresh.accent;
                 d.show_page_edge_shadows = fresh.show_page_edge_shadows;
                 d.highlight_fields = fresh.highlight_fields;
             }
@@ -1210,6 +1160,7 @@ impl PreferencesDraft for Prefs<'_> {
             self.app.applied_title_bar = Some(title_bar);
         }
         self.app.set_theme_preference(d.theme_mode);
+        self.app.accent = d.accent;
         self.app.custom_themes = d.custom_themes;
         self.app.light_theme = crate::themes::known(&d.light_theme, false, &self.app.custom_themes);
         self.app.dark_theme = crate::themes::known(&d.dark_theme, true, &self.app.custom_themes);
@@ -1217,8 +1168,6 @@ impl PreferencesDraft for Prefs<'_> {
         self.app.reading_profiles = d.reading_profiles;
         self.app.reflow_style = d.reflow.clamped();
         self.app.notes.style = d.notes.clamped();
-        self.app.navigation_size = d.navigation_size;
-        self.app.navigation_centred = d.navigation_centred;
         self.app.set_reading_colors(d.reading_colors);
         self.app.default_mode = d.default_mode;
         self.app.view_defaults = d.view_defaults;
@@ -1254,19 +1203,6 @@ impl PreferencesDraft for Prefs<'_> {
             }
         } else if let Some(view) = self.app.active.and_then(|i| self.app.views.get_mut(i)) {
             apply_view_pref_changes(view, &defaults, ViewPrefChanges { always_reset: false, ..changes });
-        }
-        // The panels move only when their row changed: a layout the person arranged by dragging may have no single
-        // edge for them, and every other setting (colours, theme…) still applies.
-        // They go last, so a refused move leaves the other settings applied.
-        if d.tools_right != crate::side_panels::tools_on_right(self.app) {
-            crate::side_panels::set_tools_on_right(self.app, d.tools_right)?;
-        }
-        let rail_side = if d.rail_right { DockSide::End } else { DockSide::Start };
-        if rail_side != self.app.rail_side {
-            crate::side_panels::set_rail_side(self.app, rail_side)?;
-        }
-        if d.navigation != crate::side_panels::navigation_place(&self.app.dock) {
-            crate::side_panels::place_navigation(self.app, d.navigation)?;
         }
         Ok(())
     }
@@ -1314,12 +1250,6 @@ impl Prefs<'_> {
             RowSpec::new("general.language", tl!("Interface language"), RowKind::choice(language, languages)),
             RowSpec::new("general.scale", tl!("Interface size"), RowKind::choice(scale, scales))
                 .help(tl!("Auto follows the system's text size. Pages always render at the display's full resolution.")),
-            choice_row("general.tools_side", tl!("Tools panel side"), d.tools_right, &side_table()),
-            choice_row("general.rail_side", tl!("Navigation rail side"), d.rail_right, &side_table()),
-            choice_row("general.navigation", tl!("Page navigation"), d.navigation, &navigation_table()),
-            choice_row("general.navigation_size", tl!("Page navigation size"), d.navigation_size, &nav_size_table()),
-            RowSpec::new("general.navigation_centred", tl!("Centre the page navigation bar"), RowKind::Bool(d.navigation_centred))
-                .help(tl!("Puts the page number, zoom and other controls in the middle of the bar above or below the page.")),
             choice_row("general.animation", tl!("Animation effects"), d.animation, &animation_table()),
         ];
         #[cfg(not(target_arch = "wasm32"))]
@@ -1497,6 +1427,8 @@ impl Prefs<'_> {
                 RowKind::choice(d.light_theme.as_str(), theme_entries(&self.texts.light_themes)),
             ),
             RowSpec::new("appearance.dark_theme", tl!("Dark theme"), RowKind::choice(d.dark_theme.as_str(), theme_entries(&self.texts.dark_themes))),
+            RowSpec::new("appearance.accent", tl!("Accent colour"), RowKind::choice(d.accent.as_str(), accent_entries()))
+                .help(tl!("Worn by the White, Gray, Graphite and Nk themes.")),
         ];
         let display = vec![
             RowSpec::new("appearance.edge_shadows", tl!("Show Page Edge Shadows"), RowKind::Bool(d.show_page_edge_shadows)),

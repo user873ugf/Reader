@@ -141,7 +141,7 @@ impl MyAppApp {
                         Panel::Layers => crate::RightPanel::Layers,
                     };
                     // Show/Hide: a panel already showing closes.
-                    self.set_right((self.right() != Some(panel)).then_some(panel));
+                    crate::side_panels::set_panel_visible(self, panel.into(), !crate::side_panels::panel_shows(self, panel));
                 }
                 Request::Zoom(z) => {
                     if let Some(i) = view {

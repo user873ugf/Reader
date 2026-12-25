@@ -31,6 +31,8 @@ const MAX_ZOOM: f64 = 5.0;
 pub const MAX_SEARCH_CHARS: usize = 200;
 /// The section key of a pinned folder shown on the shelf: this prefix and the folder.
 pub const PINNED_PREFIX: &str = "pinned:";
+/// The section key of the recent files. The colon keeps it apart from a subfolder's name, as the prefix above.
+pub const RECENT: &str = "recent:";
 
 /// The order of the shelf.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
@@ -79,7 +81,8 @@ pub(crate) type Scanned = (Shelf, Vec<(u64, BookMeta)>);
 pub struct Library {
     /// The library folder; `None` until one is chosen.
     pub root: Option<String>,
-    /// The section the shelf shows: empty for every book, a section's `rel`, or [`PINNED_PREFIX`] and a pinned folder.
+    /// The section the shelf shows: empty for every book, [`RECENT`], a section's `rel`, or [`PINNED_PREFIX`] and a pinned
+    /// folder.
     pub section: String,
     pub sort: Sort,
     /// The covers' size, as a factor on the card size (`TileZoom::Ladder`).
@@ -256,7 +259,13 @@ impl MyAppApp {
     /// of books not read yet; called while Home shows. `now` is egui time.
     pub fn refresh_library(&mut self, now: f64) {
         self.poll_library();
-        let Some(root) = self.library.root.clone() else { return };
+        let Some(root) = self.library.root.clone() else {
+            // Without a library only a pinned folder has covers.
+            if self.library.section.starts_with(PINNED_PREFIX) {
+                self.read_missing_titles();
+            }
+            return;
+        };
         let due = self.library.stale || self.library.last_scan.is_none_or(|last| now < last || now - last >= RESCAN_SECS);
         if due {
             self.library.stale = false;
@@ -312,7 +321,9 @@ impl MyAppApp {
         if let Some(shelf) = &self.library.shelf {
             books.extend(shelf.books.iter().cloned());
         }
-        books.extend(self.recent_books());
+        if self.library.root.is_some() {
+            books.extend(self.recent_books());
+        }
         books
     }
 
@@ -325,6 +336,7 @@ impl MyAppApp {
                 self.library.meta.extend(cached);
                 // A section that is gone shows every book.
                 if !self.library.section.is_empty()
+                    && self.library.section != RECENT
                     && !self.library.section.starts_with(PINNED_PREFIX)
                     && !shelf.sections.iter().any(|s| s.rel == self.library.section)
                 {
@@ -346,6 +358,9 @@ impl MyAppApp {
     /// The books of the section shown, unsorted and unfiltered.
     pub(crate) fn shelf_books(&self) -> Vec<Book> {
         let section = &self.library.section;
+        if section == RECENT {
+            return self.recent_books();
+        }
         if let Some(folder) = section.strip_prefix(PINNED_PREFIX) {
             let Some(listing) = self.pinned.listing(folder) else { return Vec::new() };
             return listing
@@ -489,9 +504,24 @@ impl MyAppApp {
         Ok(())
     }
 
-    /// `ui.set library_section`: a section by its path below the library folder, `pinned:<folder>`, or empty for all.
+    /// What the library page shows: the section chosen, or the recent files while there is no library to show every book of.
+    /// A pinned folder that was unpinned counts as nothing chosen.
+    pub(crate) fn home_section(&self) -> &str {
+        let section = self.library.section.as_str();
+        let unpinned = section.strip_prefix(PINNED_PREFIX).is_some_and(|f| !self.pinned.folders.iter().any(|p| p == f));
+        match (self.library.root.is_some(), unpinned) {
+            (true, true) => "",
+            (false, true) => RECENT,
+            (false, false) if !section.starts_with(PINNED_PREFIX) => RECENT,
+            _ => section,
+        }
+    }
+
+    /// `ui.set library_section`: a section by its path below the library folder, `recent:`, `pinned:<folder>`, or empty for
+    /// all.
     pub(crate) fn set_library_section(&mut self, section: &str) -> Result<(), String> {
         let known = section.is_empty()
+            || section == RECENT
             || self.library.sections().iter().any(|s| s.rel == section)
             || section.strip_prefix(PINNED_PREFIX).is_some_and(|f| self.pinned.folders.iter().any(|p| p == f));
         if !known {

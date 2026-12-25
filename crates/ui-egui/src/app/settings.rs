@@ -43,6 +43,8 @@ pub struct Layout {
     pub light_theme: Option<String>,
     /// The dark theme's id (`crate::themes`).
     pub dark_theme: Option<String>,
+    /// The accent the neutral themes wear (`crate::themes`). Settings of versions without it have none.
+    pub accent: Option<String>,
     /// The interface themes the person made (`crate::themes::CustomTheme`).
     pub custom_themes: Option<Vec<crate::themes::CustomTheme>>,
     pub scroll_speed: Option<crate::scroll_speed::ScrollSpeed>,
@@ -142,10 +144,6 @@ pub struct View {
     pub notes_style: Option<crate::notes::NotesStyle>,
     /// The Notes panel shows the reading view.
     pub notes_reading: Option<bool>,
-    /// How large the page navigation controls are: `small` or `normal`.
-    pub navigation_size: Option<String>,
-    /// The page navigation bar across the page holds its controls in its middle.
-    pub navigation_centred: Option<bool>,
     /// Absent follows the system: TOML has no null.
     pub ui_scale: Option<f64>,
     pub date_format: Option<String>,
@@ -214,23 +212,17 @@ impl Signature {
     pub const KEY: &'static str = "signature";
 }
 
-/// The side panels' workspace and the rail's side.
+/// The columns beside the page. The panel positions of earlier versions (`dock`, `side_panels`, `docking`) are not read:
+/// panels have a fixed place.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
-pub struct Dock {
-    /// JSON text: the dock workspace.
-    pub dock: Option<String>,
-    pub rail_side: Option<String>,
-    /// Whether the rail's view controls (page number, page stepping, zoom, page display) sit in a bar above the
-    /// document instead of in the rail.
-    pub rail_controls_top: Option<bool>,
-    /// The workspace has the left sidebar (page thumbnails and outline); a layout from before it has not.
-    pub left_sidebar: Option<bool>,
+pub struct Panels {
+    pub columns: Option<crate::side_panels::Columns>,
 }
 
-impl Dock {
+impl Panels {
     /// The table's name in `config.toml`.
-    pub const KEY: &'static str = "dock";
+    pub const KEY: &'static str = "panels";
 }
 
 /// The recent files, how Home lists them and how many are kept.
@@ -299,7 +291,7 @@ pub struct MyAppSettings {
     pub view: View,
     pub comment: Comment,
     pub signature: Signature,
-    pub dock: Dock,
+    pub panels: Panels,
     pub recent: Recent,
     pub hotbar: Hotbar,
     pub session: Session,
@@ -674,6 +666,7 @@ pub fn import_json(text: &str) -> (MyAppSettings, Vec<SectionError>) {
             theme,
             light_theme: r.string("light_theme"),
             dark_theme: r.string("dark_theme"),
+            accent: r.string("accent"),
             custom_themes: r.typed("custom_themes"),
             scroll_speed: r.typed("scroll_speed"),
             invert_middle_drag: r.bool("invert_middle_drag"),
@@ -750,8 +743,6 @@ pub fn import_json(text: &str) -> (MyAppSettings, Vec<SectionError>) {
             reflow_style: r.typed("reflow_style"),
             notes_style: r.typed("notes_style"),
             notes_reading: r.bool("notes_reading"),
-            navigation_size: r.string("navigation_size"),
-            navigation_centred: r.bool("navigation_centred"),
             ui_scale: r.f64("ui_scale"),
             date_format: r.string("date_format"),
             date_language: r.string("date_language"),
@@ -784,34 +775,12 @@ pub fn import_json(text: &str) -> (MyAppSettings, Vec<SectionError>) {
         }
     };
 
-    // The last release's `hotbar` object keeps a tool list and a docked side; the side belongs to the dock workspace now.
-    // PLAN: assumed `hotbar::migrate_legacy(&Value) -> (Vec<String>, Option<String>)` (chrome-w18)
-    // PLAN: `side_panels::migrate` (chrome-w13) takes no hotbar side, so the legacy docked side is not carried into the workspace
+    // An old `hotbar` object keeps its tool list; the side it was docked to is gone.
     let hotbar_tools = match root.get("hotbar") {
-        Some(legacy) if legacy.is_object() => Some(crate::hotbar::migrate_legacy(legacy).0),
+        Some(legacy) if legacy.is_object() => Some(crate::hotbar::migrate_legacy(legacy)),
         _ => None,
     };
     let hotbar = Hotbar { tools: hotbar_tools };
-
-    let dock = {
-        let mut r = Reader::new(&root, Dock::KEY, &mut errors);
-        let saved_side = r.text("rail_side").and_then(|t| serde_json::from_str::<String>(&t).ok());
-        let controls_top = r.bool("rail_controls_top");
-        let left_sidebar = r.bool("left_sidebar");
-        match r.text("dock") {
-            Some(workspace) => Dock { dock: Some(workspace), rail_side: saved_side, rail_controls_top: controls_top, left_sidebar },
-            // Settings from before the dock keep their panels in `side_panels` or `docking`.
-            None => match crate::side_panels::migrate(&Value::Object(root.clone())) {
-                Some(m) => Dock {
-                    dock: serde_json::to_string(&m.workspace).ok(),
-                    rail_side: serde_json::to_value(m.rail_side).ok().and_then(|v| v.as_str().map(str::to_string)),
-                    rail_controls_top: controls_top,
-                    left_sidebar,
-                },
-                None => Dock { dock: None, rail_side: saved_side, rail_controls_top: controls_top, left_sidebar },
-            },
-        }
-    };
 
     let recent = {
         let mut r = Reader::new(&root, Recent::KEY, &mut errors);
@@ -826,7 +795,22 @@ pub fn import_json(text: &str) -> (MyAppSettings, Vec<SectionError>) {
     let session = Session { last_session: root.get("last_session").and_then(session_text) };
 
     // The last release had no shortcut changes to bring over.
-    (MyAppSettings { layout, print, behavior, view, comment, signature, dock, recent, hotbar, session, shortcuts: Shortcuts::default() }, errors)
+    (
+        MyAppSettings {
+            layout,
+            print,
+            behavior,
+            view,
+            comment,
+            signature,
+            panels: Panels::default(),
+            recent,
+            hotbar,
+            session,
+            shortcuts: Shortcuts::default(),
+        },
+        errors,
+    )
 }
 
 /// A saved session as the JSON text of the current [`craft::platform::session::Session`]. The last

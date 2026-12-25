@@ -196,13 +196,14 @@ myapp-cli ui --control 4242 --control-token-file ~/.myapp-token inspect focused=
 myapp-cli ui --control 4242 --control-token-file ~/.myapp-token quit
 ```
 
-`ui.panel` opens, closes or sizes a side panel: `{"panel":"tools"|"side","open":true|false,"width":320}`.
-`tools` is the Tools panel and `side` the panel the rail opens (reopening it shows the one open last).
-`width` is clamped to the panel's limits (Tools 240–520, side panel 260–520 points). `ui.dock.reset`
-resets the side panels: Tools open on the left, default widths. The control channel accepts these
-methods directly; `ui.command` also accepts `{"id":"ui.panel","params":{...}}`. Saved preferences keep
-the Tools side, the open panels and their widths. Invalid requests return an error without changing
-the document or the panels.
+`ui.panel` opens or closes a panel: `{"panel":"tools"|"side"|"notes"|"bookmarks"|…,"open":true|false}`.
+`tools` is the Tools panel, `side` the panel opened last from the icon rail, and `toolbar` and
+`navigation` the icon rail and the page bar. The places are fixed: the panels that find things open on
+the left, Tools and Notes on the right, one at a time on each side. Requests that would move a panel
+(`edge`, `place`, `rail_side`, `ui.dock.apply`, `ui.dock.reset`) answer with an error that says so.
+The control channel accepts `ui.panel` directly; `ui.command` also accepts
+`{"id":"ui.panel","params":{...}}`. Saved preferences keep the open panels and their widths. Invalid
+requests return an error without changing the document or the panels.
 
 
 `resize` requests a native inner-window size in logical points (each dimension must be between 320 and 8192); the window manager may constrain it. `state` reports the observed `window.width`, `window.height` and `window.pixels_per_point`. `focus` accepts exactly one widget `id` or unique enabled, focusable `label`; subsequent `key` requests traverse or activate the actual widgets. `inspect` includes focusability and accepts a `focused` filter. `quit` takes no parameters: clean documents exit normally, while unsaved edits or typing open the existing Save/Don't save/Cancel prompt and return `quitting: false, needs_confirmation: true`. It never silently discards work. Window resizing and application quit are native-only.
@@ -411,4 +412,4 @@ the Japanese fonts of [craft-fonts](https://github.com/storytold/craft-fonts/blo
 (SIL Open Font License 1.1).
 
 
-The Tools panel sits on the left, or on the right with Preferences ▸ Tools panel side. The rail stays at the right edge and opens one side panel beside it. Drag a panel's inner edge to resize it; widths are remembered. F4 shows or hides the side panel and Shift+F4 the Tools panel (also in the View menu); View ▸ Reset side panels restores the default arrangement.
+The icon rail stays at the left edge. Its panels (outline, page thumbnails, search, comments and more) open one at a time in the column beside it, and Tools and Notes open in the column on the right. Drag a column's inner edge, or focus it and use the arrow keys, to resize it; widths are remembered. F4 shows or hides the side panel and Shift+F4 the Tools panel (also in the View menu); View ▸ Reset side panels restores the default arrangement.

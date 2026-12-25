@@ -1,11 +1,10 @@
-//! The toolbar: a tool rail in the dock, with a searchable drawer that edits which commands sit on it.
-use craft::behavior::{DockSide, IconId};
+//! The tools of the icon rail, with a searchable drawer that edits which commands sit on it.
+use craft::behavior::IconId;
 use craft::keymap::CommandRef;
 use craft::theme::Srgba;
 use craft::ui::buttons::IconButton;
 use craft::ui::choice::Swatch;
-use craft::ui::contract::{Bind, Entry, Props as _, Show, Tracked};
-use craft::ui::docking::{DockGrid, PanelSpec};
+use craft::ui::contract::{Bind, Entry, Props as _, Show, Sizing, Tracked};
 use craft::ui::form::SliderField;
 use craft::ui::pickers::Select;
 use craft::ui::rails::{DrawerGroup, DrawerKind, LastUsed, RailTool, SlotId, ToolRail, ToolSlot, ToolbarDrawer, apply_toolbar_edit};
@@ -27,10 +26,10 @@ const TOOL_EDIT_TEXT: &str = "edit.edit_text";
 
 const SLOT_SELECT: SlotId = 0;
 const SLOT_HAND: SlotId = 1;
-const SLOT_CROP: SlotId = 2;
 /// The first comment group's slot; group `g` is `SLOT_COMMENT + g`.
 const SLOT_COMMENT: SlotId = 10;
-const SLOT_EDIT_TEXT: SlotId = 20;
+const SLOT_EDIT_TEXT: SlotId = 22;
+const SLOT_CROP: SlotId = 21;
 const SLOT_FILL: SlotId = 30;
 /// The first user slot; the user's `i`-th command is `SLOT_USER + i`.
 const SLOT_USER: SlotId = 100;
@@ -39,9 +38,6 @@ const SLOT_USER: SlotId = 100;
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
 #[serde(default)]
 pub(crate) struct Hotbar {
-    /// The width offered by the dock for laying out the toolbar on the last pass.
-    #[serde(skip)]
-    pub(crate) layout_width: Option<f32>,
     /// The commands the user put on the toolbar, in order.
     pub tools: Vec<String>,
     /// The tool each slot showed last.
@@ -77,10 +73,9 @@ impl Hotbar {
     }
 }
 
-/// Reads a `hotbar` object saved before the toolbar became a dock panel: its tool list (filtered as `normalize`
-/// does) and the side it was docked to. Position, size, full-side and placement are dropped. The old physical
-/// `"left"` maps to `Start`, as `DockSide`'s own aliases do, so a right-to-left window docks it on the right.
-pub(crate) fn migrate_legacy(value: &serde_json::Value) -> (Vec<String>, Option<DockSide>) {
+/// The tool list of a `hotbar` object saved by an earlier version, filtered as `normalize` does. Its position, size and
+/// side are dropped: the tools have a fixed place.
+pub(crate) fn migrate_legacy(value: &serde_json::Value) -> Vec<String> {
     let mut bar = Hotbar {
         tools: value
             .get("tools")
@@ -90,14 +85,7 @@ pub(crate) fn migrate_legacy(value: &serde_json::Value) -> (Vec<String>, Option<
         ..Hotbar::default()
     };
     bar.normalize();
-    let side = match value.get("dock").and_then(|dock| dock.as_str()) {
-        Some("left") => Some(DockSide::Start),
-        Some("right") => Some(DockSide::End),
-        Some("top") => Some(DockSide::Top),
-        Some("bottom") => Some(DockSide::Bottom),
-        _ => None,
-    };
-    (bar.tools, side)
+    bar.tools
 }
 
 fn rail_tool(id: &str) -> RailTool<String> {
@@ -131,19 +119,20 @@ fn last_used(app: &MyAppApp) -> LastUsed<String> {
 
 /// The built-in slots, then one slot for each of `user` commands.
 fn slots_with(app: &MyAppApp, user: &[String]) -> Vec<ToolSlot<String>> {
-    let mut slots = vec![
-        ToolSlot::new(SLOT_SELECT, vec![rail_tool(TOOL_SELECT)]),
-        ToolSlot::new(SLOT_HAND, vec![rail_tool(TOOL_HAND)]),
-        ToolSlot::ending_group(SLOT_CROP, vec![rail_tool(TOOL_CROP)]),
-    ];
+    let mut slots = vec![ToolSlot::new(SLOT_SELECT, vec![rail_tool(TOOL_SELECT)]), ToolSlot::ending_group(SLOT_HAND, vec![rail_tool(TOOL_HAND)])];
     let groups = comments::GROUPS.len();
     for (g, tools) in comments::GROUPS.iter().enumerate() {
         let tools = tools.iter().map(|tool| rail_tool(tool.command())).collect();
         let id = SLOT_COMMENT + g as SlotId;
-        slots.push(if g + 1 == groups { ToolSlot::ending_group(id, tools) } else { ToolSlot::new(id, tools) });
+        // A line after the text marks and after the shapes.
+        slots.push(if matches!(g, 2 | 7) || g + 1 == groups { ToolSlot::ending_group(id, tools) } else { ToolSlot::new(id, tools) });
     }
     if app.mode == Mode::Edit || app.quick_tool == QuickTool::EditText {
         slots.push(ToolSlot::new(SLOT_EDIT_TEXT, vec![rail_tool(TOOL_EDIT_TEXT)]));
+    }
+    // Crop is with the pages (Organize pages, Edit ▸ Pages); its button shows while it is the tool.
+    if app.quick_tool == QuickTool::Crop {
+        slots.push(ToolSlot::new(SLOT_CROP, vec![rail_tool(TOOL_CROP)]));
     }
     slots.push(ToolSlot::ending_group(SLOT_FILL, FILL_TOOLS.iter().map(|tool| rail_tool(tool.command())).collect()));
     for (i, id) in user.iter().enumerate() {
@@ -179,19 +168,6 @@ fn drawer_groups() -> Vec<DrawerGroup<String>> {
         .collect()
 }
 
-/// The toolbar's dock panel, titled `title`: its column is whole tool columns wide (a rail grid of `cells` cells, which
-/// the dock sizes from its style), and its tab shows the marker of the command that toggles panels.
-pub(crate) fn panel_spec(title: &str, cells: usize) -> PanelSpec {
-    PanelSpec::new(title.to_owned())
-        .grid(DockGrid::rail(cells))
-        .command(CommandRef::with_params("view.panel", serde_json::json!({ "panel": "toolbar" })))
-}
-
-/// The number of cells the toolbar's rail shows.
-pub(crate) fn rail_cells(app: &MyAppApp) -> usize {
-    slots(app).len()
-}
-
 /// The rail's slots and last-used tools as `app` stands, taken out of the app while the rail's footer borrows it
 /// ([`keep_rail_model`] puts them back). Each is written only when it changed, keeping its revision otherwise.
 fn take_rail_model(app: &mut MyAppApp) -> (Tracked<Vec<ToolSlot<String>>>, Tracked<LastUsed<String>>) {
@@ -210,22 +186,6 @@ fn take_rail_model(app: &mut MyAppApp) -> (Tracked<Vec<ToolSlot<String>>>, Track
 fn keep_rail_model(app: &mut MyAppApp, (slots, last_used): (Tracked<Vec<ToolSlot<String>>>, Tracked<LastUsed<String>>)) {
     app.hotbar.rail_slots = slots;
     app.hotbar.rail_last_used = last_used;
-}
-
-/// Measures the toolbar and active tool controls so the dock gives the rail its full height.
-pub(crate) fn measure_rail(app: &mut MyAppApp, ui: &egui::Ui, width: f32) -> f32 {
-    app.hotbar.normalize();
-    let model = take_rail_model(app);
-    let current = current_tool(app);
-    let mut rail = ToolRail::new(tl!("Toolbar").to_string(), &model.0, &current, &model.1)
-        .edit_toolbar(tl!("Edit toolbar").to_string())
-        .edit_icon(IconId::new("settings"));
-    if app.hotbar.drawer_open {
-        rail = rail.editing();
-    }
-    let height = rail.measure_rail(ui, width, |ui, _footer| footer_controls(ui, app)).y;
-    keep_rail_model(app, model);
-    height
 }
 
 // Every conversion between the engine's `f64` colour and the framework's goes through these two.
@@ -247,7 +207,7 @@ fn open_picker(
     app.open_colour_picker(crate::colour_picker::PickerHost::App, request, then);
 }
 
-/// Shows the toolbar's rail in the width `ui` has left, with the active tool's controls under it, and applies what
+/// Shows the tools in the width `ui` has left, with the active tool's controls under it, and applies what
 /// the user did: a drawer pick runs its command, a drawer edit changes the tool list.
 pub(crate) fn show_rail(app: &mut MyAppApp, ui: &mut egui::Ui) {
     app.hotbar.normalize();
@@ -262,7 +222,9 @@ fn show_rail_over(app: &mut MyAppApp, ui: &mut egui::Ui, toolbar: &Tracked<Vec<T
     let editing = app.hotbar.drawer_open;
     let mut rail = ToolRail::new(tl!("Toolbar").to_string(), toolbar, &current, last_used)
         .edit_toolbar(tl!("Edit toolbar").to_string())
-        .edit_icon(IconId::new("settings"));
+        .edit_icon(IconId::new("settings"))
+        // The rail ends with the window: the tools scroll and its foot stays in view.
+        .sizing(Sizing::Fill);
     if editing {
         rail = rail.editing();
     }
@@ -578,19 +540,15 @@ fn comment_controls(ui: &mut egui::Ui, app: &mut MyAppApp, tool: comments::Comme
 mod tests {
     use super::*;
 
-    /// An old `hotbar` object keeps its tools and the side it was docked to, drops what the dock workspace owns now
-    /// (position, size, full-side, placement), and a side the dock has no name for docks nowhere.
+    /// An old `hotbar` object keeps its tools and drops its place and size.
     #[test]
     fn hotbar_preferences_round_trip() {
         let old = serde_json::json!({
             "tools": ["comment.freehand_highlight", "comment.ink"],
             "position": [0.0, 0.5], "vertical": true, "button_size": 48.0, "dock": "left", "full_side": true, "placed": true,
         });
-        let (tools, side) = migrate_legacy(&old);
+        let tools = migrate_legacy(&old);
         assert_eq!(tools, ["comment.freehand_highlight", "comment.ink"]);
-        assert_eq!(side, Some(DockSide::Start));
-        assert_eq!(migrate_legacy(&serde_json::json!({ "dock": "top" })).1, Some(DockSide::Top));
-        assert_eq!(migrate_legacy(&serde_json::json!({ "dock": "float" })).1, None);
 
         // The list survives a save and a restore, and nothing but the list is saved.
         let mut bar = Hotbar::default();
@@ -617,7 +575,7 @@ mod tests {
     /// channel is refused and leaves the list as it was.
     #[test]
     fn hotbar_restore_filters_unknown_tools_and_offscreen_positions() {
-        let (tools, _) = migrate_legacy(&serde_json::json!({ "tools": ["invalid", "comment.ink", "comment.ink"] }));
+        let tools = migrate_legacy(&serde_json::json!({ "tools": ["invalid", "comment.ink", "comment.ink"] }));
         assert_eq!(tools, ["comment.ink"]);
 
         let mut app = MyAppApp::for_unit_tests();

@@ -1,9 +1,9 @@
-//! Side panels: the Tools panel, the rail and the open side panel.
+//! The columns beside the page: the left one of the icon rail's panels and the right one of Tools and Notes.
 
 use crate::support::AppHarness as _;
 use egui::accesskit::Role;
 use egui_kittest::Harness;
-use egui_kittest::kittest::{NodeT, Queryable};
+use egui_kittest::kittest::Queryable;
 use myapp_ui_egui::MyAppApp;
 
 const FIXTURE: &[u8] = b"%PDF-1.7
@@ -35,9 +35,9 @@ fn harness(setup: impl FnOnce(&mut MyAppApp) + 'static) -> Harness<'static, MyAp
     harness_sized(egui::vec2(WIDTH, 900.0), setup)
 }
 
-/// The rail's Attachments button.
+/// The rail's Bookmarks button.
 fn rail(h: &Harness<'static, MyAppApp>) -> egui::Rect {
-    h.get_by_role_and_label(Role::Button, "Attachments").rect()
+    h.get_by_role_and_label(Role::Button, "Bookmarks").rect()
 }
 
 fn side(h: &Harness<'static, MyAppApp>) -> egui::Rect {
@@ -49,14 +49,96 @@ fn tools(h: &Harness<'static, MyAppApp>) -> egui::Rect {
     h.get_by_label("Expand all tools").rect()
 }
 
-/// The x of the dock divider next to the side panel, on its page side.
+fn page(h: &Harness<'static, MyAppApp>) -> egui::Rect {
+    h.state().views[0].viewport_rect()
+}
+
+/// The x of the divider between the left column and the page.
 fn divider_x(h: &Harness<'static, MyAppApp>) -> f32 {
-    let side_left = side(h).left();
+    let page = page(h).left();
     h.get_all_by_label("Resize panels")
         .map(|n| n.rect().center().x)
-        .filter(|x| *x < side_left && *x > WIDTH / 2.0)
-        .max_by(f32::total_cmp)
-        .expect("the side panel has a divider")
+        .min_by(|a, b| (a - page).abs().total_cmp(&(b - page).abs()))
+        .expect("the left column has a divider")
+}
+
+/// A first run opens on the page alone. The panels that find things open on its left and those that work on it on its
+/// right, one at a time on each side, and closing them gives the page its room back.
+#[test]
+fn a_panel_opens_in_its_own_column_and_replaces_the_one_there() {
+    let mut h = harness(|_| {});
+    let alone = page(&h);
+    assert!(h.query_by_label("Resize panels").is_none(), "no column is open at first");
+    h.set_option("panel", "attachments").unwrap();
+    h.set_option("left", "open").unwrap();
+    h.run_steps(4);
+    assert!(rail(&h).right() <= side(&h).left() && side(&h).right() <= page(&h).left(), "the left column stands between the rail and the page");
+    assert!(tools(&h).left() >= page(&h).right(), "Tools stands after the page");
+    h.set_option("panel", "notes").unwrap();
+    h.run_steps(4);
+    assert!(h.query_by_label("Expand all tools").is_none(), "Notes took the place of Tools");
+    h.get_by_label(NO_ATTACHMENTS);
+    h.set_option("panel", "bookmarks").unwrap();
+    h.run_steps(4);
+    assert!(h.query_by_label(NO_ATTACHMENTS).is_none(), "Bookmarks took the place of Attachments");
+    assert_eq!(h.get_all_by_label("Resize panels").count(), 2, "one column on each side");
+    for panel in ["bookmarks", "notes"] {
+        myapp_ui_egui::side_panels::command(h.state_mut(), &serde_json::json!({"panel": panel, "open": false})).unwrap();
+    }
+    h.run_steps(4);
+    assert_eq!(page(&h), alone);
+}
+
+/// A window without room for the page and both columns shows the one opened last, and the other again once there is.
+#[test]
+fn a_narrow_window_shows_the_column_opened_last() {
+    let mut h = harness(|_| {});
+    h.set_option("left", "open").unwrap();
+    h.set_option("panel", "attachments").unwrap();
+    h.set_size(egui::vec2(760.0, 700.0));
+    h.run_steps(6);
+    h.get_by_label(NO_ATTACHMENTS);
+    assert!(h.query_by_label("Expand all tools").is_none());
+    h.set_size(egui::vec2(WIDTH, 900.0));
+    h.run_steps(6);
+    h.get_by_label(NO_ATTACHMENTS);
+    h.get_by_label("Expand all tools");
+}
+
+/// The rail and the page bar hide from the View menu's commands, and a button at the page's edge brings each back.
+#[test]
+fn a_hidden_bar_leaves_a_button_that_brings_it_back() {
+    let mut h = harness(|_| {});
+    for (command, inside, back) in [("view.icon_rail", "Page thumbnails", "Icon rail"), ("view.page_bar", "Current page", "Page bar")] {
+        h.get_by_label(inside);
+        crate::support::fire_menu(&mut h, command);
+        h.run_steps(20);
+        assert!(h.query_by_label(inside).is_none(), "{command} hides its bar");
+        h.get_by_role_and_label(Role::Button, back).click();
+        h.run_steps(20);
+        h.get_by_label(inside);
+        assert!(h.query_by_role_and_label(Role::Button, back).is_none());
+    }
+}
+
+/// The page bar's buttons fold into its More menu as the window narrows; none is lost and the page number stays.
+#[test]
+fn the_page_bars_buttons_fold_into_more_in_a_narrow_window() {
+    let mut h = harness(|_| {});
+    let named = ["Notes", "Edit", "Save", "Tools"];
+    for name in named {
+        h.get_by_role_and_label(Role::Button, name);
+    }
+    h.set_size(egui::vec2(560.0, 700.0));
+    h.run_steps(6);
+    h.get_by_label("Current page");
+    let bar: Vec<&str> = named.into_iter().filter(|name| h.query_by_role_and_label(Role::Button, name).is_some()).collect();
+    assert!(bar.len() < named.len(), "the bar has no room for every button");
+    h.get_by_role_and_label(Role::Button, "More").click();
+    h.run_steps(4);
+    for name in named.into_iter().filter(|name| !bar.contains(name)) {
+        assert!(h.query_all_by_label(name).next().is_some(), "{name} is in the More menu");
+    }
 }
 
 #[test]
@@ -65,14 +147,15 @@ fn read_mode_shows_the_side_panel_without_tools() {
     h.set_option("mode", "read").unwrap();
     h.run_steps(4);
     assert!(h.query_by_label("Expand all tools").is_none());
-    assert!(side(&h).right() < rail(&h).left() && side(&h).left() > WIDTH / 2.0);
+    assert!(side(&h).left() >= rail(&h).right() && side(&h).right() < WIDTH / 2.0);
     // The rail closes and opens it there too.
-    h.get_by_role_and_label(Role::Button, "Attachments").click();
+    h.get_by_role_and_label(Role::Button, "Page thumbnails").click();
     h.run_steps(4);
     assert!(h.query_by_label(NO_ATTACHMENTS).is_none());
-    h.get_by_role_and_label(Role::Button, "Attachments").click();
+    assert_eq!(crate::support::right(h.state()), Some(myapp_ui_egui::RightPanel::Pages));
+    h.get_by_role_and_label(Role::Button, "Page thumbnails").click();
     h.run_steps(4);
-    assert!(side(&h).right() < rail(&h).left());
+    assert_eq!(crate::support::right(h.state()), None);
 }
 
 #[test]
@@ -85,13 +168,13 @@ fn a_dragged_width_is_remembered_across_restarts() {
     h.drag_at(edge);
     h.run_steps(1);
     for i in 1..=4 {
-        h.hover_at(edge - egui::vec2(10.0 * i as f32, 0.0));
+        h.hover_at(edge + egui::vec2(10.0 * i as f32, 0.0));
         h.run_steps(1);
     }
-    h.drop_at(edge - egui::vec2(40.0, 0.0));
+    h.drop_at(edge + egui::vec2(40.0, 0.0));
     h.run_steps(3);
     let dragged = divider_x(&h);
-    assert!(dragged < before - 20.0, "dragging the divider left widens the panel: {before} -> {dragged}");
+    assert!(dragged > before + 20.0, "dragging the divider towards the page widens the panel: {before} -> {dragged}");
     let snapshot = h.state().settings_snapshot();
     let restored = harness(move |app| app.apply_settings(&snapshot));
     let after = divider_x(&restored);
@@ -100,7 +183,10 @@ fn a_dragged_width_is_remembered_across_restarts() {
 
 #[test]
 fn f4_toggles_the_side_panel_and_shift_f4_the_tools_panel() {
-    let mut h = harness(|app| app.set_option(&egui::Context::default(), "panel", "attachments").unwrap());
+    let mut h = harness(|app| {
+        app.set_option(&egui::Context::default(), "left", "open").unwrap();
+        app.set_option(&egui::Context::default(), "panel", "attachments").unwrap();
+    });
     h.get_by_label(NO_ATTACHMENTS);
     h.key_press(egui::Key::F4);
     h.run_steps(3);
@@ -109,7 +195,7 @@ fn f4_toggles_the_side_panel_and_shift_f4_the_tools_panel() {
     h.key_press(egui::Key::F4);
     h.run_steps(3);
     h.get_by_label(NO_ATTACHMENTS);
-    assert!(tools(&h).left() < WIDTH / 2.0);
+    assert!(tools(&h).left() > WIDTH / 2.0);
     // Shift+F4 closes Tools and leaves the side panel alone.
     h.key_press_modifiers(egui::Modifiers::SHIFT, egui::Key::F4);
     h.run_steps(3);
@@ -120,11 +206,11 @@ fn f4_toggles_the_side_panel_and_shift_f4_the_tools_panel() {
     h.get_by_label("Expand all tools");
 }
 
-/// The Open… button on the tab strip names the command by its `@id` row, in the interface
+/// The Open… button of the library page names the command by its `@id` row, in the interface
 /// language (the way the menus do), not by the English command label (#8960).
 #[test]
-fn the_open_button_on_the_tab_strip_is_in_the_interface_language() {
-    if crate::support::skip_without_catalogs("the_open_button_on_the_tab_strip_is_in_the_interface_language") {
+fn the_open_button_is_in_the_interface_language() {
+    if crate::support::skip_without_catalogs("the_open_button_is_in_the_interface_language") {
         return;
     }
     let de = myapp_ui_egui::i18n::Lang::from_code("de").unwrap();
@@ -139,60 +225,39 @@ fn the_open_button_on_the_tab_strip_is_in_the_interface_language() {
         return;
     }
     let mut h = harness(|_| {});
+    h.set_option("home", "").unwrap();
     h.set_option("language", "de").unwrap();
     h.run_steps(2);
-    assert!(h.query_by_label(&expected).is_some(), "the Open… button is in the interface language: {expected:?}");
-    assert!(h.query_by_label("Open…").is_none(), "the Open… button is not in English when the translation exists");
+    assert!(h.query_all_by_label(&expected).next().is_some(), "the Open… button is in the interface language: {expected:?}");
+    assert!(h.query_all_by_label("Open…").next().is_none(), "the Open… button is not in English when the translation exists");
 }
 
-/// Clicks the mode bar's tab for a workspace.
-fn click_mode_tab(h: &mut Harness<'static, MyAppApp>, label: &str) {
-    h.get_all_by_role_and_label(Role::Tab, label).find(|n| n.rect().bottom() < 120.0).expect("a mode tab").click();
-    h.run_steps(4);
-}
-
-/// #8526: after the × closes Edit a PDF, clicking the Edit tab, already the workspace, opens the panel again
-/// rather than leaving no way back but Shift+F4. With the panel open, the click leaves it open.
+/// #8526: the page bar's Edit button is the way into Edit a PDF and out of it, by click, key and accessibility action, and
+/// after the × closes the panel the button opens it again.
 #[test]
-fn the_current_mode_tab_reopens_its_closed_tool_panel() {
+fn the_edit_button_opens_and_closes_the_edit_panel() {
     let mut h = harness(|_| {});
-    h.key_press_modifiers(egui::Modifiers::SHIFT, egui::Key::F4);
-    h.run_steps(3);
-    assert!(!h.state().left_open());
-    click_mode_tab(&mut h, "All tools");
-    h.get_by_label("Expand all tools");
-    click_mode_tab(&mut h, "Edit");
-    h.get_by_label("Close Edit a PDF").click();
-    h.run_steps(4);
-    assert!(!h.state().left_open(), "the × closes the Edit a PDF panel");
-    click_mode_tab(&mut h, "Edit");
-    assert!(h.state().left_open(), "the Edit tab opens the closed panel again");
-    h.get_by_label("Close Edit a PDF");
-    click_mode_tab(&mut h, "Edit");
-    h.get_by_label("Close Edit a PDF");
-}
-
-#[test]
-fn keyboard_and_accessibility_reopen_the_current_tool_panel() {
-    let mut h = harness(|_| {});
-    click_mode_tab(&mut h, "Edit");
-    for key in [Some(egui::Key::Enter), Some(egui::Key::Space), None] {
-        h.get_by_role_and_label(Role::Button, "Close Edit a PDF").click();
-        h.run_steps(4);
-        assert!(!h.state().left_open());
-        let tab = h.get_all_by_role_and_label(Role::Tab, "Edit").find(|n| n.rect().bottom() < 120.0).expect("Edit mode tab");
-        assert_ne!(tab.accesskit_node().is_selected(), Some(true));
-        if let Some(key) = key {
-            tab.focus();
-            h.run_steps(2);
-            h.key_press(key);
-        } else {
-            tab.click_accesskit();
+    let edit = |h: &mut Harness<'static, MyAppApp>, how: Option<egui::Key>, on: bool| {
+        let button = h.get_by_role_and_label(Role::Button, "Edit");
+        match how {
+            Some(key) => {
+                button.focus();
+                h.run_steps(2);
+                h.key_press(key);
+            }
+            None => button.click_accesskit(),
         }
         h.run_steps(4);
-        h.get_by_role_and_label(Role::Button, "Close Edit a PDF");
-        assert!(h.state().left_open());
-        let tab = h.get_all_by_role_and_label(Role::Tab, "Edit").find(|n| n.rect().bottom() < 120.0).expect("Edit mode tab");
-        assert_eq!(tab.accesskit_node().is_selected(), Some(true));
+        assert_eq!(h.state().mode == myapp_ui_egui::Mode::Edit, on);
+        assert_eq!(h.query_by_role_and_label(Role::Button, "Close Edit a PDF").is_some(), on);
+    };
+    for key in [Some(egui::Key::Enter), Some(egui::Key::Space), None] {
+        edit(&mut h, key, true);
+        edit(&mut h, key, false);
     }
+    edit(&mut h, None, true);
+    h.get_by_role_and_label(Role::Button, "Close Edit a PDF").click();
+    h.run_steps(4);
+    assert!(!h.state().left_open(), "the × closes the Edit a PDF panel");
+    edit(&mut h, None, true);
 }

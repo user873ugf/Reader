@@ -1261,6 +1261,7 @@ fn image_signature_live_resize_and_move_preserve_background_and_hide_moving_hand
     // Original synthetic page content; a white patch over the old image would fail this test.
     const GREEN_PAGE: &[u8] = b"%PDF-1.7\n1 0 obj << /Type /Catalog /Pages 2 0 R >> endobj\n2 0 obj << /Type /Pages /Kids [3 0 R] /Count 1 /MediaBox [0 0 300 400] >> endobj\n3 0 obj << /Type /Page /Parent 2 0 R /Contents 4 0 R >> endobj\n4 0 obj << /Length 36 >> stream\n0.8 1 0.7 rg 0 0 300 400 re f\nendstream\nendobj\ntrailer << /Root 1 0 R >>\n%%EOF";
     let mut h = harness_bytes(GREEN_PAGE);
+    h.set_option("accent", "blue").unwrap();
     let path = signature_file("live");
     let image = saved_image(&path);
     h.state_mut().signature = Some(SavedSig::Image(image));
@@ -1376,6 +1377,7 @@ fn embedded_image_signature_live_gestures_follow_document_and_view_rotation() {
     let image = saved_image(&path);
     for (document_rotation, view_rotation) in [(90, 0), (0, 90), (90, 270)] {
         let mut h = harness();
+        h.set_option("accent", "blue").unwrap();
         let ctx_h = h.ctx.clone();
         h.state_mut().apply_edit(&ctx_h, myapp_engine::Edit::RotatePages { pages: vec![0], degrees: document_rotation });
         while h.state().views[0].view.rotation != view_rotation {
@@ -1443,6 +1445,7 @@ fn image_signature_corners_restore_original_aspect_after_edge_resize_and_reopen(
     let path = signature_file("aspect");
     let image = saved_image(&path);
     let mut h = harness();
+    h.set_option("accent", "blue").unwrap();
     h.state_mut().signature = Some(SavedSig::Image(image));
     h.execute("sign.fill.signature");
     click(&mut h, 70.0, 210.0);
@@ -1464,6 +1467,7 @@ fn image_signature_corners_restore_original_aspect_after_edge_resize_and_reopen(
     // rather than the stretched 144:56 annotation rectangle.
     for (hx, hy) in [(-1.0, -1.0), (1.0, -1.0), (-1.0, 1.0), (1.0, 1.0)] {
         let mut h = harness_bytes(&bytes);
+        h.set_option("accent", "blue").unwrap();
         assert!(h.state().signature.is_none());
         h.state_mut().views[0].session.comments.select_only((0, 0));
         h.run_steps(3);
@@ -2581,16 +2585,11 @@ fn cancelling_the_lock_question_saves_nothing() {
     let _ = std::fs::remove_file(&out);
 }
 
-/// Where a mode bar tab is, by its label.
-fn mode_tab(h: &Harness<'static, MyAppApp>, label: &str) -> egui::Rect {
-    h.get_by_role_and_label(egui::accesskit::Role::Tab, label).rect()
-}
-
-/// Scroll the page until `what` lies across every mode bar tab.
-fn scroll_under_mode_tabs(h: &mut Harness<'static, MyAppApp>, what: impl Fn(&Harness<'static, MyAppApp>) -> egui::Rect) {
+/// Scroll the page until `what` lies across the page bar.
+fn scroll_under_page_bar(h: &mut Harness<'static, MyAppApp>, what: impl Fn(&Harness<'static, MyAppApp>) -> egui::Rect) {
     let page = |h: &Harness<'static, MyAppApp>| h.state().views[0].page_screen_rect(0).expect("on screen");
     let y = what(h).center().y - page(h).top();
-    let tabs = mode_tab(h, "Convert").center().y;
+    let tabs = crate::support::page_bar_buttons(h)[0].1.center().y;
     h.state_mut().views[0].view.go_to_fraction(0, 0.0);
     h.run_steps(4);
     let top = page(h).top();
@@ -2598,34 +2597,33 @@ fn scroll_under_mode_tabs(h: &mut Harness<'static, MyAppApp>, what: impl Fn(&Har
     h.state_mut().views[0].view.go_to_fraction(0, fraction);
     h.run_steps(4);
     let under = what(h);
-    for label in ["All tools", "Edit", "Convert", "E-Sign"] {
-        let at = mode_tab(h, label).center();
-        assert!(under.contains(at), "{under:?} lies under {label} at {at:?}");
-    }
+    let zoom = h.get_by_role_and_label(egui::accesskit::Role::Button, "Zoom out").rect().center();
+    assert!(under.contains(zoom), "{under:?} lies under Zoom out at {zoom:?}");
 }
 
-/// The Fill & Sign text box scrolled under the mode bar must not take its tabs' clicks (#2755).
+/// The Fill & Sign text box scrolled under the page bar must not take its buttons' clicks (#2755).
 #[test]
-fn mode_tabs_keep_the_hand_over_a_type_box_scrolled_under_them() {
+fn page_bar_buttons_keep_the_hand_over_a_type_box_scrolled_under_them() {
     let mut h = harness();
     assert!(h.execute("sign.fill.text"));
     h.set_option("left", "closed").unwrap();
-    // The page across the window, so the box reaches under the tabs.
+    // The page across the window, so the box reaches under the buttons.
     h.state_mut().views[0].view.fit = myapp_ui_egui::canvas::Fit::Width;
     h.run_steps(4);
     assert_eq!(h.state().quick_tool, QuickTool::Fill(FillTool::Text));
     click(&mut h, 10.0, 360.0);
     h.event(egui::Event::Text("Ada Lovelace, Countess of Lovelace".into()));
     h.run_steps(3);
-    scroll_under_mode_tabs(&mut h, type_box_rect);
-    let convert = mode_tab(&h, "Convert").center();
-    h.hover_at(convert);
+    scroll_under_page_bar(&mut h, type_box_rect);
+    let button = h.get_by_role_and_label(egui::accesskit::Role::Button, "Zoom out").rect().center();
+    let width = h.state().views[0].page_screen_rect(0).unwrap().width();
+    h.hover_at(button);
     h.run_steps(1);
-    h.drag_at(convert);
+    h.drag_at(button);
     h.run_steps(1);
-    h.drop_at(convert);
+    h.drop_at(button);
     h.run_steps(3);
-    assert_eq!(h.state().mode, myapp_ui_egui::Mode::Convert, "the tab takes the click, not the text box");
+    assert!(h.state().views[0].page_screen_rect(0).unwrap().width() < width, "the button takes the click, not the text box");
 }
 
 fn place_selected_text(h: &mut Harness<'static, MyAppApp>, text: &str) {

@@ -27,9 +27,9 @@ impl crate::MyAppApp {
         hasher.finish()
     }
 
-    /// `ui.panel`: the dock's panel request.
-    pub(crate) fn panel(&mut self, reset: bool, params: &Value) -> Result<Value, String> {
-        crate::side_panels::command(self, reset, params)
+    /// `ui.panel`: opens or closes a panel.
+    pub(crate) fn panel(&mut self, params: &Value) -> Result<Value, String> {
+        crate::side_panels::command(self, params)
     }
 
     /// `ui.state`: what an agent needs to aim its next request.
@@ -64,10 +64,10 @@ impl crate::MyAppApp {
         });
         let progress =
             cards.iter().rev().find_map(|card| card.toast.progress.map(|f| json!({ "label": card.toast.message.as_str(), "fraction": f })));
-        let dock = crate::side_panels::state(self);
+        let panels = crate::side_panels::state(self);
         let thumb_request = craft::ui::primitives::textures::ThumbRequest::for_cell(STATE_THUMB_SIDE, ctx.pixels_per_point());
         json!({
-            "side_panels": dock.clone(),
+            "side_panels": panels.clone(),
             "documents": docs,
             "pending_opens": pending_opens,
             "active": active.map(|v| json!({
@@ -155,9 +155,8 @@ impl crate::MyAppApp {
             // Home's pinned folders, in order, and whether each is folded down to its heading.
             "pinned_folders": self.pinned.folders.iter().map(|f| json!({ "folder": f, "collapsed": self.pinned.collapsed.contains(f) })).collect::<Vec<_>>(),
             "left_panel": if self.left_open() { json!(format!("{:?}", self.left)) } else { Value::Null },
-            "tools_side": dock["tools_side"].clone(),
-            "rail_side": dock["rail_side"].clone(),
-            "rail_controls": dock["rail_controls"].clone(),
+            "tools_side": panels["tools_side"].clone(),
+            "rail_side": panels["rail_side"].clone(),
             "right_panel": self.right().map(|r| format!("{r:?}")),
             "hidden_interface": self.hidden_interface().to_json(),
             // The top host dialog's key, else the inline window that is open.
@@ -175,14 +174,12 @@ impl crate::MyAppApp {
             "theme_id": self.root_env(ctx).theme_id().as_str(),
             "light_theme": self.light_theme,
             "dark_theme": self.dark_theme,
+            "accent": self.accent,
             "custom_themes": self.custom_themes,
             // Settings › Library and the shelf Home shows: its sections, and the books of the section chosen as shown.
             "library": self.library_state(),
             // The note the Notes panel shows, and Settings › Notes.
             "notes": self.notes_state(),
-            // Settings › General: the page navigation's size and whether its bar centres its controls.
-            "navigation_size": self.navigation_size.name(),
-            "navigation_centred": self.navigation_centred,
             "show_page_edge_shadows": self.show_page_edge_shadows,
             "shortcuts": self.shortcut_overrides.iter().map(|(command, keys)| (command.to_string(), json!(keys))).collect::<serde_json::Map<_, _>>(),
             "rulers": self.show_rulers,

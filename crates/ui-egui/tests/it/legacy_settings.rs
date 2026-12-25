@@ -39,7 +39,6 @@ fn an_app_ron_from_the_last_release_imports_every_family_once() {
     {
         let s = store.get();
         assert_eq!(s.view.author.as_deref(), Some("Printer"), "the nearer folder's PrintCraft entry wins over a stale MyApp one");
-        assert_eq!(s.dock.rail_side.as_deref(), Some("Start"));
         let styles: serde_json::Value = serde_json::from_str(s.comment.comment_styles.as_deref().unwrap()).unwrap();
         assert_eq!(styles[0]["color"], serde_json::json!([0.2, 0.4, 0.6]));
         assert_eq!(s.recent.recent_limit, Some(7));

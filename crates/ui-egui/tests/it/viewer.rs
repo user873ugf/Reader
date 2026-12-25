@@ -12,7 +12,6 @@ use craft::platform::open::FileIntake;
 use craft::platform::watch::FileWatch;
 use craft::ui::dialog::dialog_id;
 use craft::ui::patterns::form_dialogs::HostedParamDialog;
-use myapp_ui_egui::side_panels::PanelId;
 use myapp_ui_egui::{AppServices, MyAppApp, PropsTab};
 use serde_json::json;
 
@@ -592,6 +591,7 @@ fn layouts_fit_height_labels_and_system_theme() {
     let r = h.state().views[0].page_screen_rect(0).expect("on screen");
     let vp = h.state().views[0].viewport_rect();
     assert!(r.height() > vp.height() * 0.85 && r.top() >= vp.top() && r.bottom() <= vp.bottom() + 1.0, "page {r:?} in {vp:?}");
+    h.set_size(egui::vec2(1400.0, 1500.0));
     // Two-page view scrolls continuously; a cover puts page 1 alone on the right.
     h.state_mut().views[0].view.fit = Fit::Width;
     h.state_mut().views[0].view.display = PageDisplay::TwoUp;
@@ -600,6 +600,7 @@ fn layouts_fit_height_labels_and_system_theme() {
     assert!((a.top() - b.top()).abs() < 1.0 && b.left() > a.right(), "side by side");
     h.state_mut().views[0].view.cover = true;
     h.run_steps(4);
+    let vp = h.state().views[0].viewport_rect();
     let (a, b, c) = (
         h.state().views[0].page_screen_rect(0).unwrap(),
         h.state().views[0].page_screen_rect(1).unwrap(),
@@ -1129,7 +1130,7 @@ fn initial_view_is_edited_and_honoured_on_open() {
     app.open_bytes(&egui::Context::default(), "again.pdf", None, bytes.to_vec()).unwrap();
     let view = &app.views[0];
     assert_eq!((view.current(), view.view.cover), (1, true));
-    assert!(app.dock.layout().contains(&PanelId::Bookmarks), "the Bookmarks panel opens");
+    assert!(crate::support::right(&app) == Some(myapp_ui_egui::RightPanel::Bookmarks), "the Bookmarks panel opens");
 }
 
 #[test]
@@ -2569,6 +2570,7 @@ fn a_picture_inside_form_artwork_under_text_is_selected_and_copied() {
             let mut app = app_on(Arc::new(ScriptedFiles::new()), &Written::default());
             app.set_option(&egui::Context::default(), "language", "en").unwrap();
             app.open_bytes(&egui::Context::default(), "scan.pdf", None, pdf).unwrap();
+            app.set_option(&egui::Context::default(), "zoom", "100").unwrap();
             app
         }
     });

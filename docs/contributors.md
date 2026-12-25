@@ -24,6 +24,13 @@ the AI models named in `Co-Authored-By` trailers.
 
 - The About window is the hosted About opened by `open_about` in `crates/ui-egui/src/dialogs/about.rs` (Help ▸ About, `help.about`).
 
+## Design credit
+
+The window's arrangement (icon rail, page bar, fixed columns), the Gray, Graphite, Nk and White themes, their accent
+colours and the Mist page colours follow **roszena**, a reading app whose `package.json` names its author "roszena" and
+its licence MIT. The arrangement and the colour values were used with the project owner's permission; no code, icon file or
+text was copied, and the colours that were hard to read were changed.
+
 ## Credit yourself
 
 Add your entry to `contributors/people.toml` in a PR you commit yourself (every field optional):

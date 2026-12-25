@@ -90,29 +90,19 @@ pub enum CommentTool {
     Eraser,
 }
 
-/// The quick-bar flyout groups, in Acrobat's order: Comment ▸, Highlight ▸, Draw ▸.
-pub const GROUPS: [&[CommentTool]; 3] = [
-    &[CommentTool::Note, CommentTool::TextBox, CommentTool::Callout, CommentTool::Attach],
-    &[
-        CommentTool::Highlight,
-        CommentTool::FreehandHighlight,
-        CommentTool::Underline,
-        CommentTool::StrikeOut,
-        CommentTool::Squiggly,
-        CommentTool::Caret,
-        CommentTool::ReplaceText,
-    ],
-    &[
-        CommentTool::Ink,
-        CommentTool::Line,
-        CommentTool::Arrow,
-        CommentTool::Rectangle,
-        CommentTool::Oval,
-        CommentTool::PolyLine,
-        CommentTool::Polygon,
-        CommentTool::Cloud,
-        CommentTool::Eraser,
-    ],
+/// The comment tools as the icon rail lists them, top to bottom: each group is one button, its first tool, with the rest
+/// in its flyout.
+pub const GROUPS: [&[CommentTool]; 10] = [
+    &[CommentTool::Highlight, CommentTool::FreehandHighlight],
+    &[CommentTool::Underline, CommentTool::Squiggly],
+    &[CommentTool::StrikeOut, CommentTool::ReplaceText, CommentTool::Caret],
+    &[CommentTool::Ink, CommentTool::Eraser],
+    &[CommentTool::Line, CommentTool::PolyLine],
+    &[CommentTool::Arrow],
+    &[CommentTool::Rectangle, CommentTool::Polygon, CommentTool::Cloud],
+    &[CommentTool::Oval],
+    &[CommentTool::TextBox, CommentTool::Callout],
+    &[CommentTool::Note, CommentTool::Attach],
 ];
 
 pub const ALL: [CommentTool; 20] = [
@@ -374,7 +364,7 @@ pub struct CommentPrefs {
     /// Keep the tool selected after use (the pin).
     pub pinned: bool,
     /// The tool each flyout group shows (the last one used).
-    pub group_tool: [CommentTool; 3],
+    pub group_tool: [CommentTool; GROUPS.len()],
     /// Hide hover previews on highlight annotations when they contain no comment text beyond the author.
     pub hide_empty_highlight_hover: bool,
 }
@@ -386,7 +376,7 @@ impl Default for CommentPrefs {
             styles: ALL.iter().map(|t| (*t, Style::default_for(&t.sample()))).collect(),
             font_sizes: ALL.iter().filter_map(|t| t.default_font_size().map(|s| (*t, s))).collect(),
             pinned: false,
-            group_tool: [CommentTool::Note, CommentTool::Highlight, CommentTool::Ink],
+            group_tool: GROUPS.map(|group| group.first().copied().unwrap_or(CommentTool::Note)),
             hide_empty_highlight_hover: false,
         }
     }

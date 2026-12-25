@@ -1423,16 +1423,16 @@ fn actions_tab_shows_a_chain_and_keeps_it_when_the_first_action_is_replaced() {
     };
     open(&mut h);
     h.get_by_label("Mouse Up: Run a JavaScript, then 1 more action");
-    // The menu bar's Edit menu and the Edit tab come first; the rows' follow (Mouse Up, On Blur).
-    assert_eq!(h.get_all_by_label("Edit").count(), 4);
-    h.get_all_by_label("Edit").nth(2).unwrap().click();
+    // The page bar's Edit button comes first; the rows' follow (Mouse Up, On Blur).
+    assert_eq!(h.get_all_by_label("Edit").count(), 3);
+    h.get_all_by_label("Edit").nth(1).unwrap().click();
     h.run_steps(2);
     h.get_by_label("Edit Action");
     // While one script is open, no other Edit can overwrite it.
-    assert!(h.get_all_by_label("Edit").skip(2).all(|n| n.accesskit_node().is_disabled()));
+    assert!(h.get_all_by_label("Edit").skip(1).all(|n| n.accesskit_node().is_disabled()));
     h.get_by_label("Discard").click();
     h.run_steps(2);
-    assert!(h.get_all_by_label("Edit").skip(2).all(|n| !n.accesskit_node().is_disabled()));
+    assert!(h.get_all_by_label("Edit").skip(1).all(|n| !n.accesskit_node().is_disabled()));
     // Replace the Mouse Up script with a link: the chained link stays after it.
     add_action(&mut h, "Mouse Up", "Open a web link", "https://example.com");
     h.get_by_label("OK").click();
@@ -1609,6 +1609,11 @@ fn the_table_window_closes_when_the_document_changes_under_it() {
 fn escape_in_a_name_field_leaves_the_field_not_the_table() {
     let mut h = harness();
     draw_table(&mut h);
+    // The drag ended on the tool's notice, which stays under the pointer and takes Escape first.
+    assert!(crate::support::step_until(&mut h, |h| {
+        h.run_steps(1);
+        crate::support::shown_notice(h).is_none()
+    }));
     // The app's own text boxes (zoom, page number) are inputs too: take the one in the window.
     let field = h.get_by_role_and_label(Role::TextInput, "Column 1").rect();
     h.hover_at(field.center());
@@ -1952,8 +1957,14 @@ fn fields_sharing_a_name_each_show_their_own_formula() {
     h.run_steps(3);
     // The two dup rows, first and third in the order: rows say their field's name and value, the
     // number is the row's lead.
+    let pages = h.state().views[0].viewport_rect();
     for (row, formula) in [(0, "= sum(src)"), (1, "= sum(x)")] {
-        h.query_all_by(|node| node.label().is_some_and(|label| label == "dup" || label.starts_with("dup: "))).nth(row).expect("a dup row").hover();
+        h.query_all_by(|node| node.label().is_some_and(|label| label == "dup" || label.starts_with("dup: ")))
+            // The order's rows are in the right column; the field list beside the rail has the names too.
+            .filter(|node| node.rect().left() > pages.right())
+            .nth(row)
+            .expect("a dup row")
+            .hover();
         h.run_steps(30);
         assert!(
             h.query_by(|node| node.role() == Role::Tooltip && node.label().is_some_and(|label| label.contains(formula))).is_some(),

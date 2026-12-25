@@ -836,8 +836,8 @@ fn a_selection_action_or_tool_makes_its_comment_kind() {
             Made::Annotation(subtype) => {
                 assert_eq!(c.len(), 1, "{way:?}: {c:?}");
                 assert_eq!((c[0].subtype.as_str(), c[0].quads.len()), (subtype, 1));
-                // It sits with the other text markup in the Highlight ▸ flyout, and edits as itself.
-                assert!(myapp_ui_egui::comments::GROUPS[1].contains(&CommentTool::Squiggly));
+                // It sits with the other text markup in the Underline ▸ flyout, and edits as itself.
+                assert!(myapp_ui_egui::comments::GROUPS.iter().any(|g| g.contains(&CommentTool::Squiggly) && g.contains(&CommentTool::Underline)));
                 assert_eq!(myapp_ui_egui::comments::tool_for(&c[0]), Some(CommentTool::Squiggly));
             }
         }
@@ -4531,6 +4531,8 @@ fn hotbar_picker_adds_and_runs_freehand_highlight() {
     drag_pt(&mut h, (40.0, 100.0), (240.0, 100.0));
     let c = comments(&h);
     assert_eq!((c.len(), c[0].intent.as_deref()), (1, Some("FreehandHighlight")), "{c:?}");
+    h.query_all_by_role_and_label(Role::Button, "Draw freehand").last().expect("the second slot").scroll_to_me();
+    h.run_steps(3);
     h.query_all_by_role_and_label(Role::Button, "Draw freehand").last().expect("the second slot").click();
     h.run_steps(3);
     assert_eq!(h.state().quick_tool, QuickTool::Comment(myapp_ui_egui::comments::CommentTool::Ink));

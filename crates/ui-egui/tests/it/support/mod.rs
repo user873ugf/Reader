@@ -261,9 +261,14 @@ pub fn settings_tab(h: &mut Harness<'static, MyAppApp>, tab: &str) {
     h.run_steps(3);
 }
 
-/// Open the in-window menu bar's `title` menu (File, Edit, View…).
+/// Open the `title` menu (File, Edit, View…) of the title bar's Menu button.
 pub fn open_menu(h: &mut Harness<'static, MyAppApp>, title: &str) {
     use egui_kittest::kittest::Queryable;
+    if h.query_by(|n| n.role() == egui::accesskit::Role::MenuItem && n.label().as_deref() == Some(title)).is_none() {
+        let menu = myapp_ui_egui::i18n::tr(myapp_ui_egui::i18n::current(), "Menu");
+        h.get_by(|n| n.role() == egui::accesskit::Role::MenuItem && n.label().as_deref() == Some(menu)).click();
+        h.run_steps(3);
+    }
     h.get_by(|n| n.role() == egui::accesskit::Role::MenuItem && n.label().as_deref() == Some(title)).click();
     h.run_steps(2);
 }
@@ -412,4 +417,15 @@ impl AppHarness for Harness<'_, MyAppApp> {
         let ctx = self.ctx.clone();
         self.state_mut().start_signing(&ctx, page, rect, field, certify);
     }
+}
+
+/// The page bar's buttons, those on the line of its Edit button, with their labels.
+pub fn page_bar_buttons(h: &Harness<'static, MyAppApp>) -> Vec<(String, egui::Rect)> {
+    use egui::accesskit::Role;
+    use egui_kittest::kittest::{NodeT as _, Queryable as _};
+    let line = h.get_by_role_and_label(Role::Button, "Edit").rect().center().y;
+    h.query_all_by(|node| node.role() == Role::Button)
+        .filter(|node| (node.rect().center().y - line).abs() < 4.0)
+        .filter_map(|node| Some((node.accesskit_node().label()?, node.rect())))
+        .collect()
 }

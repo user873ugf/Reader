@@ -262,7 +262,7 @@ fn page_gaps_comparison_harness() -> Harness<'static, MyAppApp> {
 fn page_gaps_comparison_menu_preserves_the_active_panes_choice() {
     use egui_kittest::kittest::Queryable;
     let mut h = page_gaps_comparison_harness();
-    h.get_by_label_contains("Page display").click();
+    h.get_by_role_and_label(egui::accesskit::Role::Button, "Layout").click();
     h.run_steps(2);
     h.get_by_label("Show gaps between pages").click();
     h.run_steps(4);
@@ -310,7 +310,7 @@ fn page_gaps_menu_joins_pages_without_a_shadow_at_the_seam() {
     use egui_kittest::kittest::Queryable;
     let _gpu = gpu();
     let mut h = harness(&[("layout", "continuous"), ("zoom", "50"), ("theme", "light")]);
-    h.get_by_label_contains("Page display").click();
+    h.get_by_role_and_label(egui::accesskit::Role::Button, "Layout").click();
     h.run_steps(3);
     h.get_by_label("Show gaps between pages").click();
     h.run_steps(4);
@@ -636,7 +636,7 @@ fn long_labelled_pdf(pages: usize) -> Vec<u8> {
 }
 
 #[test]
-fn the_rail_page_box_and_position_fit_a_long_document() {
+fn the_page_box_and_position_fit_a_long_document() {
     use egui::accesskit::Role;
     let mut h = Harness::builder().with_size(egui::vec2(1400.0, 900.0)).build_eframe(|cc| {
         crate::support::install_runtime(&cc.egui_ctx);
@@ -650,10 +650,10 @@ fn the_rail_page_box_and_position_fit_a_long_document() {
     h.run_steps(8);
     let page_box = h.get_by_role_and_label(Role::TextInput, "Current page");
     assert_eq!(page_box.value().as_deref(), Some("1488"));
-    // The box has the room of the zoom field under it, which holds "233" and its percent sign, so four digits fit.
+    // Four digits fit where the zoom field holds three and its percent sign with its steps.
     let zoom = h.get_by_role_and_label(Role::SpinButton, "Zoom").rect();
-    assert!(page_box.rect().width() >= zoom.width() - 0.5, "page box {:?} narrower than zoom {zoom:?}", page_box.rect());
-    // The position under it ("1500/1500") stays inside the window rather than running past the rail.
+    assert!(page_box.rect().width() >= zoom.width() * 0.75, "page box {:?} narrower than zoom {zoom:?}", page_box.rect());
+    // The position under it ("1500/1500") stays inside the window.
     let window = h.ctx.content_rect();
     let position = h.get_by_label_contains("1500/").rect();
     assert!(window.contains_rect(position), "{position:?} outside {window:?}");
@@ -850,13 +850,13 @@ fn preferences_set_the_default_zoom() {
 }
 
 #[test]
-fn rail_page_display_menu_offers_acrobats_view_choices() {
+fn the_layout_menu_offers_acrobats_view_choices() {
     use egui_kittest::kittest::Queryable;
     use myapp_ui_egui::canvas::{Fit, PageDisplay};
     let mut h = harness(&[]);
     h.run_steps(4);
     let pick = |h: &mut Harness<'static, MyAppApp>, item: &str| {
-        h.get_by_role_and_label(egui::accesskit::Role::Button, "Page display").click();
+        h.get_by_role_and_label(egui::accesskit::Role::Button, "Layout").click();
         h.run_steps(3);
         h.get_by_label(item).click();
         h.run_steps(4);
@@ -1808,7 +1808,13 @@ fn required_fields_get_a_red_border_when_highlighting() {
     let img = h.render().expect("renders");
     let px = *img.get_pixel((at.x * ppp) as u32, (at.y * ppp) as u32);
     // The theme a fresh install wears.
-    let theme = myapp_ui_egui::themes::theme(myapp_ui_egui::themes::DEFAULT_LIGHT, myapp_ui_egui::themes::DEFAULT_DARK, &[]).unwrap();
+    let theme = myapp_ui_egui::themes::theme(
+        myapp_ui_egui::themes::DEFAULT_LIGHT,
+        myapp_ui_egui::themes::DEFAULT_DARK,
+        myapp_ui_egui::themes::OWN_ACCENT,
+        &[],
+    )
+    .unwrap();
     let appearance = craft::theme::Appearance {
         mode: craft::theme::Mode::Light,
         contrast: craft::theme::Contrast::Standard,
@@ -2080,7 +2086,7 @@ fn switching_modes_keeps_the_current_page_at_fixed_zoom() {
     h.state_mut().views[0].go_to_page(5);
     h.run_steps(8);
     assert_eq!(h.state().views[0].current(), 5);
-    h.get_by_label("All tools").click();
+    h.get_by_role_and_label(egui::accesskit::Role::Button, "Tools").click();
     h.run_steps(8);
     assert_eq!(h.state().views[0].current(), 5, "switching to All tools should keep the current page");
     let ctx_h = h.ctx.clone();
@@ -2126,7 +2132,7 @@ fn long_view_menu_fits_a_short_window() {
     assert!(row.top() >= 0.0 && row.bottom() <= 400.0, "the Bookmarks submenu row is onscreen: {row:?}");
     bookmarks.click();
     h.run_steps(4);
-    assert!(h.state().dock.layout().contains(&myapp_ui_egui::side_panels::PanelId::Bookmarks), "the Bookmarks panel is open in the dock");
+    assert!(crate::support::right(h.state()) == Some(myapp_ui_egui::RightPanel::Bookmarks), "the Bookmarks panel is open");
 }
 
 /// A click at `pos` with `modifiers` held, reported as the platform does: the held keys first,
@@ -2597,7 +2603,7 @@ fn delete_with_a_menu_open_and_escape_closing_a_thumbnail_menu_leave_the_pages_p
     crate::support::open_menu(&mut h, "View");
     h.hover_at(thumb);
     h.run_steps(1);
-    assert!(h.query_by_role(egui::accesskit::Role::Menu).is_some(), "the menu is open");
+    assert!(h.query_all_by_role(egui::accesskit::Role::Menu).next().is_some(), "the menu is open");
     h.key_press(Key::Delete);
     h.run_steps(3);
     let pages = |h: &Harness<'static, MyAppApp>| h.state().session.get(h.state().views[0].id).unwrap().info.pages.len();
@@ -2605,7 +2611,7 @@ fn delete_with_a_menu_open_and_escape_closing_a_thumbnail_menu_leave_the_pages_p
     assert_eq!(h.state().views[0].selected, selected, "Delete with a menu open dropped the page selection");
     h.key_press(Key::Escape);
     h.run_steps(3);
-    assert!(h.query_by_role(egui::accesskit::Role::Menu).is_none(), "Escape closed the menu");
+    assert!(h.query_all_by_role(egui::accesskit::Role::Menu).next().is_none(), "Escape closed the menu");
     // The thumbnail's own context menu, the panel keeping the keyboard: Escape closes the menu.
     h.hover_at(thumb);
     h.run_steps(1);
@@ -2614,11 +2620,11 @@ fn delete_with_a_menu_open_and_escape_closing_a_thumbnail_menu_leave_the_pages_p
         h.run_steps(1);
     }
     h.run_steps(2);
-    assert!(h.query_by_role(egui::accesskit::Role::Menu).is_some(), "the thumbnail's menu is open");
+    assert!(h.query_all_by_role(egui::accesskit::Role::Menu).next().is_some(), "the thumbnail's menu is open");
     assert_eq!(h.state().views[0].selected, selected, "the right-click kept the page selection");
     h.key_press(Key::Escape);
     h.run_steps(3);
-    assert!(h.query_by_role(egui::accesskit::Role::Menu).is_none(), "Escape closed the thumbnail's menu");
+    assert!(h.query_all_by_role(egui::accesskit::Role::Menu).next().is_none(), "Escape closed the thumbnail's menu");
     assert_eq!(h.state().views[0].selected, selected, "the Escape that closed the thumbnail's menu dropped the page selection");
     assert_eq!(pages(&h), 3);
 }
@@ -3060,7 +3066,7 @@ fn full_screen_every_key_and_click_goes_where_it_says() {
                 h.run_steps(6);
                 h.event(egui::Event::ModifiersChanged(Modifiers::NONE));
                 if button == Secondary {
-                    assert!(h.query_by_role(egui::accesskit::Role::Menu).is_none(), "a full-screen right-click does not open a page menu");
+                    assert!(h.query_all_by_role(egui::accesskit::Role::Menu).next().is_none(), "a full-screen right-click does not open a page menu");
                 }
             }
         }

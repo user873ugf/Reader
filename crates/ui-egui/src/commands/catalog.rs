@@ -26,18 +26,6 @@ pub(crate) const CATALOG_ONLY: &[(&str, &str, &str)] = &[
     ("tools.expand", "Expand all tools", "maximize_2"),
     ("tools.collapse", "Collapse all tools", "minimize-2"),
     ("tools.all", "Back to all tools", "layout_grid"),
-    // The rail's button names the side it moves the rail to.
-    ("view.rail.left", "Dock navigation rail on Left", "panel-left"),
-    ("view.rail.right", "Dock navigation rail on Right", "panel-right"),
-    // The page navigation panel (page number, page stepping, zoom, page display): a bar above the document, or a column
-    // at the rail's side. Kept for automation and saved shortcuts from before the panel could go anywhere.
-    ("view.rail.top", "Show navigation controls at the Top", "rows-3"),
-    ("view.rail.in_rail", "Show navigation controls in the Rail", "panel-right"),
-    // Where the page navigation panel goes; it can also be dragged by its header like any panel.
-    ("view.navigation.top", "Page navigation at the Top", "rows-3"),
-    ("view.navigation.bottom", "Page navigation at the Bottom", "rows-3"),
-    ("view.navigation.left", "Page navigation on the Left", "panel-left"),
-    ("view.navigation.right", "Page navigation on the Right", "panel-right"),
     ("view.fit_toggle", "Toggle fit", "scan"),
     ("bookmark.paste", "Paste bookmarks", "clipboard-paste"),
     ("bookmark.expand_all", "Expand all bookmarks", "chevrons-down"),
@@ -71,7 +59,9 @@ fn kind_of(id: &str) -> CommandKind {
         | "view.side_panel"
         | "view.tools_pane"
         | "view.split"
-        | "view.rulers" => CommandKind::Toggle,
+        | "view.rulers"
+        | menus::RAIL
+        | menus::PAGE_BAR => CommandKind::Toggle,
         _ => CommandKind::Command,
     }
 }
@@ -196,7 +186,7 @@ fn state_of(app: &MyAppApp, ctx: &egui::Context, command: &CommandRef, gated: bo
 }
 
 /// Whether a side panel has something to show in the active document.
-fn has_content(app: &MyAppApp, panel: crate::RightPanel) -> bool {
+pub(crate) fn has_content(app: &MyAppApp, panel: crate::RightPanel) -> bool {
     let Some((_, id)) = app.active_ids() else { return false };
     let Some(doc) = app.session.get(id) else { return false };
     match panel {
@@ -253,7 +243,7 @@ fn enabled(app: &MyAppApp, ctx: &egui::Context, command: &CommandRef) -> bool {
         "notes.quote" => view.is_some_and(|v| v.selected_text().is_some_and(|t| !t.trim().is_empty())) && doc.is_some_and(|d| d.allows_copying()),
         SELECT_ALL | DELETE => has_doc || app.combine_showing() && !app.combine_draft.is_empty(),
         id if id.starts_with("view.zoom.") || id.starts_with("view.rotate.") => has_doc,
-        menus::SIDEBAR | menus::REFLOW | menus::NEXT_PROFILE | menus::READING_PROFILE => has_doc,
+        menus::RAIL | menus::PAGE_BAR | menus::SIDEBAR | menus::REFLOW | menus::NEXT_PROFILE | menus::READING_PROFILE => has_doc,
         PANEL => menus::panel(command).is_some(),
         id => enabled_id(id),
     }
@@ -276,6 +266,8 @@ fn checked(app: &MyAppApp, command: &CommandRef) -> Option<bool> {
         "view.tools_pane" => app.left_open(),
         "view.split" => app.panes.split.is_some(),
         menus::SIDEBAR => crate::side_panels::left_sidebar_open(app),
+        menus::RAIL => app.columns.is_open(crate::side_panels::PanelId::Toolbar),
+        menus::PAGE_BAR => app.columns.is_open(crate::side_panels::PanelId::Navigation),
         menus::REFLOW => app.reflow_on(),
         menus::READING_PROFILE => {
             let chosen = menus::reading_profile(command).and_then(|id| crate::reading::colors_of(&app.reading_profiles, id));
@@ -284,7 +276,6 @@ fn checked(app: &MyAppApp, command: &CommandRef) -> Option<bool> {
         "view.theme.system" => app.theme_preference == ModeChoice::System,
         "view.theme.light" => app.theme_preference == ModeChoice::Light,
         "view.theme.dark" => app.theme_preference == ModeChoice::Dark,
-        // Every side panel showing is checked, wherever the person put it.
         PANEL => menus::panel(command).is_some_and(|p| crate::side_panels::panel_shows(app, p)),
         _ => return None,
     })

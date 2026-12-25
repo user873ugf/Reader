@@ -79,10 +79,6 @@ impl MyAppApp {
         let view = self.active.and_then(|i| self.views.get_mut(i));
         match (key, view) {
             ("hotbar-tools", _) => self.hotbar.set_tools(value)?,
-            ("navigation_size", _) => {
-                self.navigation_size = crate::chrome::view_rail::NavSize::parse(value).ok_or("navigation_size must be small or normal")?;
-            }
-            ("navigation_centred", _) => self.navigation_centred = value.parse().map_err(|_| "navigation_centred must be true or false")?,
             ("language", _) => {
                 let language = i18n::normalize_pref(value).ok_or_else(|| {
                     let codes: Vec<&str> = std::iter::once(i18n::AUTO).chain(i18n::Lang::all().map(i18n::Lang::code)).collect();
@@ -132,6 +128,13 @@ impl MyAppApp {
                     return Err(format!("{key} must be one of {}", known.join(", ")));
                 }
                 *(if dark { &mut self.dark_theme } else { &mut self.light_theme }) = value.to_string();
+            }
+            ("accent", _) => {
+                let known: Vec<&str> = crate::themes::accents().map(|(id, _)| id).collect();
+                if !known.contains(&value) {
+                    return Err(format!("accent must be one of {}", known.join(", ")));
+                }
+                self.accent = value.to_string();
             }
             ("custom_theme", _) => {
                 // `{"name", "dark", "background", "text", "accent"}` with `#rrggbb` colours: saved, then worn in its mode.
@@ -239,10 +242,7 @@ impl MyAppApp {
                 self.open_dialog_named(ctx, value)?;
             }
             ("tools", _) if value == "full" => self.expand_all_tools(ctx),
-            ("tools", _) => {
-                self.all_tools_full = false;
-                self.all_tools_expanded = value != "collapsed";
-            }
+            ("tools", _) => self.all_tools_full = false,
             // The palette opens empty: typing reaches it through the runtime's input, as a user's.
             ("palette", _) => self.palette_open = true,
             ("page", Some(v)) => v.go_to_page(value.parse::<usize>().map_err(|e| e.to_string())?.saturating_sub(1)),
@@ -329,19 +329,14 @@ impl MyAppApp {
                     _ => return Err("always-default-view must be on or off".into()),
                 };
             }
-            ("tools-side", _) => {
-                let edge = side_name(value, "tools-side")?;
-                crate::side_panels::command(self, false, &serde_json::json!({ "panel": "tools", "edge": edge }))?;
-            }
-            ("rail-side", _) => {
-                let side = side_name(value, "rail-side")?;
-                crate::side_panels::command(self, false, &serde_json::json!({ "rail_side": side }))?;
-            }
+            // Panels moved in earlier versions; now each has its place.
+            ("tools-side" | "rail-side" | "navigation_size" | "navigation_centred", _) => return Err(crate::side_panels::FIXED.into()),
             ("organize", Some(v)) => {
                 if value == "off" {
                     v.organize = false;
                 } else {
                     v.open_organize();
+                    self.reveal_tools();
                 }
             }
             // Inspector thumbnail size, in percent, independent of document and grid zoom.
@@ -697,14 +692,6 @@ impl MyAppApp {
             _ => self.open_about(craft::ui::patterns::form_dialogs::AboutTab::default()),
         }
         Ok(())
-    }
-}
-
-/// The dock side a control value names (`left` or `right`), as `side_panels::command` takes it.
-fn side_name<'a>(value: &'a str, key: &str) -> Result<&'a str, String> {
-    match value {
-        "left" | "right" => Ok(value),
-        _ => Err(format!("{key} must be left or right")),
     }
 }
 

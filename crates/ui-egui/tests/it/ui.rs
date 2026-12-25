@@ -35,80 +35,6 @@ fn harness(setup: impl FnOnce(&mut MyAppApp) + 'static) -> Harness<'static, MyAp
     h
 }
 
-/// A toolbar restored from a narrow pixel-width layout still paints a whole button.
-#[test]
-fn quick_toolbar_restored_from_pixel_width_fits_its_controls() {
-    use craft::behavior::Axis;
-    use craft::behavior::dock::{Column, DockEdge, Group, Layout, Node, SplitSize, Workspace};
-    use egui::accesskit::Role;
-    use myapp_ui_egui::side_panels::PanelId;
-    use std::sync::Arc;
-
-    let h = harness(|app| {
-        app.open_bytes(&egui::Context::default(), "toolbar.pdf", None, FIXTURE.to_vec()).expect("the test PDF opens");
-        let tools = Column::new(vec![Group::new(vec![PanelId::Tools], 0)]).with_width(53.0);
-        let toolbar = Column::new(vec![Group::new(vec![PanelId::Toolbar], 0)]).with_width(34.0);
-        let root =
-            Node::split(Axis::X, SplitSize::Ratio(0.2), Node::dock(DockEdge::Start, vec![tools, toolbar]), Node::tabs(vec![PanelId::Document], 0));
-        let saved = serde_json::to_string(&Workspace::new(Layout::new(Some(root), Vec::new()))).expect("save the dock");
-        app.dock = Arc::new(serde_json::from_str(&saved).expect("restore the old dock"));
-    });
-    let select = h.get_by_role_and_label(Role::Button, "Select").rect();
-    let plate = h.output().shapes.iter().find(|clipped| {
-        matches!(&clipped.shape, egui::Shape::Rect(shape) if shape.fill.a() == 255 && (shape.rect.min - select.min).length() < 1.0 && (shape.rect.max - select.max).length() < 1.0)
-    });
-    let plate = plate.expect("the selected tool is painted");
-    assert!(plate.clip_rect.expand(0.75).contains_rect(select), "the restored toolbar clips {select:?} to {:?}", plate.clip_rect);
-}
-
-/// A wide saved toolbar fits its rows, then fits a full column when narrowed.
-#[test]
-fn floating_quick_toolbar_refits_when_its_orientation_changes() {
-    use craft::behavior::dock::{Action, Floating, Layout, Node, Permissions, Workspace};
-    use egui::accesskit::Role;
-    use myapp_ui_egui::side_panels::PanelId;
-    use std::sync::Arc;
-
-    let mut h = harness(|app| {
-        app.open_bytes(&egui::Context::default(), "toolbar.pdf", None, FIXTURE.to_vec()).expect("the test PDF opens");
-        let rect = egui::Rect::from_min_size(egui::pos2(320.0, 110.0), egui::vec2(264.0, 300.0));
-        let floating = Floating::single(1, vec![PanelId::Toolbar], 0, rect);
-        let layout = Layout::new(Some(Node::tabs(vec![PanelId::Document], 0)), vec![floating]);
-        app.dock = Arc::new(Workspace::new(layout));
-    });
-    let geometry = |h: &Harness<'static, MyAppApp>| {
-        let frame = h.get_by_role_and_label(Role::Group, "Toolbar").rect();
-        let select = h.get_by_role_and_label(Role::Button, "Select").rect();
-        let edit = h.get_by_role_and_label(Role::Button, "Edit toolbar").rect();
-        assert!(frame.contains_rect(select) && frame.contains_rect(edit), "the toolbar frame fits the first and last buttons");
-        assert!(frame.bottom() - edit.bottom() < edit.height(), "no empty space under the last button");
-        frame
-    };
-    let wide = geometry(&h);
-    assert!(wide.width() > wide.height(), "the saved toolbar fits a horizontal layout");
-    let resize = |h: &mut Harness<'static, MyAppApp>, steps| {
-        Arc::make_mut(&mut h.state_mut().dock)
-            .apply(Action::set_column_steps(PanelId::Toolbar, steps), false, |_| Permissions::ALL)
-            .expect("resize the toolbar");
-        h.run_steps(4);
-    };
-    resize(&mut h, 1);
-    let tall = geometry(&h);
-    assert!(tall.height() > wide.height() && tall.width() < wide.width(), "the toolbar fits a vertical layout");
-    let mut settings = myapp_ui_egui::settings::MyAppSettings::default();
-    settings.hotbar.tools = Some(vec!["file.open".into(), "file.save".into()]);
-    h.state_mut().apply_settings(&settings);
-    h.run_steps(4);
-    let with_more_tools = geometry(&h);
-    assert!(with_more_tools.height() > tall.height(), "the panel grows to fit newly added tools");
-    resize(&mut h, u16::MAX);
-    let wide_again = geometry(&h);
-    assert!(
-        wide_again.width() > with_more_tools.width() && wide_again.height() < with_more_tools.height(),
-        "the toolbar fits its horizontal layout again"
-    );
-}
-
 #[test]
 fn home_shows_pinned_tools_folders_and_recent_files_only() {
     let h = harness(|_| {});
@@ -119,10 +45,16 @@ fn home_shows_pinned_tools_folders_and_recent_files_only() {
     assert!(h.query_all_by_role_and_label(egui::accesskit::Role::Button, "Open…").count() >= 1, "Open stays reachable");
 }
 
+/// The Open… button beside the document tabs; the library page has another at the foot of its column.
+fn title_bar_open(h: &Harness<'static, MyAppApp>) -> egui::Rect {
+    let buttons = h.query_all_by_role_and_label(egui::accesskit::Role::Button, "Open…").map(|n| n.rect());
+    buttons.min_by(|a, b| a.top().total_cmp(&b.top())).expect("Open… in the title bar")
+}
+
 #[test]
 fn open_lines_up_with_the_document_tab_strip() {
     let h = harness(|_| {});
-    let open = h.get_by_role_and_label(egui::accesskit::Role::Button, "Open…").rect();
+    let open = title_bar_open(&h);
     let strip = h.get_by_label("Documents").rect();
     assert!((open.center().y - strip.center().y).abs() <= 1.0, "Open {open:?} is off the strip {strip:?}");
 }
@@ -132,7 +64,7 @@ fn open_lines_up_with_the_document_tab_when_a_file_is_open() {
     let h = harness(|app| {
         app.open_bytes(&egui::Context::default(), "fixture.pdf", None, FIXTURE.to_vec()).unwrap();
     });
-    let open = h.get_by_role_and_label(egui::accesskit::Role::Button, "Open…").rect();
+    let open = title_bar_open(&h);
     let strip = h.get_by_label("Documents").rect();
     let tab = h.get_by_role_and_label(egui::accesskit::Role::Tab, "fixture.pdf").rect();
     assert!((open.center().y - strip.center().y).abs() <= 1.0, "Open {open:?} is off the strip {strip:?}");
@@ -148,25 +80,17 @@ fn app_start_registers_its_icons() {
     }
 }
 
-/// A side string of the control state's `side_panels` (`tools_side`, `rail_side`).
-fn side(h: &mut Harness<'static, MyAppApp>, key: &str) -> String {
-    myapp_ui_egui::side_panels::state(h.state())[key].as_str().unwrap_or_default().to_owned()
-}
-
+/// The page bar's Focus menu enters Full screen mode, which shows the document alone.
 #[test]
-fn page_controls_full_screen_button_enters_full_screen() {
+fn the_focus_menu_enters_full_screen() {
     let mut h = harness(|app| app.open_bytes(&egui::Context::default(), "fixture.pdf", None, FIXTURE.to_vec()).expect("fixture opens"));
+    h.get_by_role_and_label(egui::accesskit::Role::Button, "Focus").click();
+    h.run_steps(4);
+    h.get_by_label("Full screen mode").click();
     h.run_steps(3);
-    let zoom_out = h.get_by_label("Zoom out").rect();
-    let full_screen = h.get_by_label("Full screen mode");
-    assert!(full_screen.rect().top() >= zoom_out.bottom(), "the full-screen button sits below Zoom out");
-    // The pinned icon toggle omits the AccessKit property in its unpressed state.
-    assert_eq!(full_screen.accesskit_node().toggled(), None);
-    full_screen.click();
-    h.run_steps(2);
     assert!(h.state().full_screen());
-    // Full-screen reading shows the document body alone, so the rail is hidden while on.
-    assert!(h.query_by_label("Full screen mode").is_none());
+    assert!(h.query_by_label("Current page").is_none(), "the page bar is hidden");
+    assert!(h.query_by_role_and_label(egui::accesskit::Role::Button, "Page thumbnails").is_none(), "and the rail");
 }
 
 /// The side panel the workspace has open, as `ui.state` reports it (`side_panel`).
@@ -235,26 +159,6 @@ fn pick_preference(h: &mut Harness<'static, MyAppApp>, page: Option<&str>, row: 
     h.run_steps(2);
 }
 
-#[test]
-fn tools_panel_side_preference_moves_and_persists() {
-    let mut h = harness(|_| {});
-    h.set_option("dialog", "preferences").unwrap();
-    h.run_steps(3);
-    pick_preference(&mut h, None, "Tools panel side", "Right");
-    h.get_by_label("OK").click();
-    h.run_steps(3);
-    assert_eq!(side(&mut h, "tools_side"), "right");
-    let saved = h.state().settings_snapshot();
-    let mut restored = harness(move |app| app.apply_settings(&saved));
-    assert_eq!(side(&mut restored, "tools_side"), "right");
-    h.set_option("dialog", "preferences").unwrap();
-    h.run_steps(3);
-    pick_preference(&mut h, None, "Tools panel side", "Left");
-    h.get_by_label("OK").click();
-    h.run_steps(3);
-    assert_eq!(side(&mut h, "tools_side"), "left");
-}
-
 /// Every piece of text painted on the last frame: its whole text, whether it was cut with "…",
 /// and where it was drawn.
 fn painted_text(h: &Harness<'static, MyAppApp>) -> Vec<(String, bool, egui::Rect)> {
@@ -300,9 +204,10 @@ fn home_removes_one_recent_file_or_clears_them_all() {
     assert!(h.query_by_label("Clear Recent Files").is_none(), "and goes away with nothing left to clear");
 }
 
-fn tools_dock(height: f32) -> Harness<'static, MyAppApp> {
+fn tools_column(height: f32) -> Harness<'static, MyAppApp> {
     let mut h = harness(|app| {
         app.open_bytes(&egui::Context::default(), "tools.pdf", None, FIXTURE.to_vec()).unwrap();
+        app.set_option(&egui::Context::default(), "left", "open").unwrap();
     });
     h.set_size(egui::vec2(1400.0, height));
     h.run_steps(4);
@@ -319,7 +224,7 @@ fn tool_row<'a>(h: &'a Harness<'static, MyAppApp>, label: &'a str) -> egui_kitte
 #[test]
 fn tool_details_return_to_all_tools_by_keyboard_and_accessibility() {
     use myapp_ui_egui::{LeftPanel, Mode};
-    let mut h = tools_dock(900.0);
+    let mut h = tools_column(900.0);
     for accessibility in [false, true] {
         tool_row(&h, "Add a stamp").click();
         h.run_steps(4);
@@ -337,7 +242,7 @@ fn tool_details_return_to_all_tools_by_keyboard_and_accessibility() {
         assert_eq!((h.state().mode, h.state().left), (Mode::AllTools, LeftPanel::AllTools));
         tool_row(&h, "Add a stamp");
     }
-    // The workspace tabs already provide the route out of their own tool panels.
+    // The page bar's button already provides the route out of a workspace's own tool panel.
     for mode in ["edit", "convert", "sign"] {
         h.set_option("mode", mode).unwrap();
         h.run_steps(4);
@@ -345,7 +250,7 @@ fn tool_details_return_to_all_tools_by_keyboard_and_accessibility() {
     }
 }
 
-fn tools_dock_rect(h: &Harness<'static, MyAppApp>) -> egui::Rect {
+fn tools_column_rect(h: &Harness<'static, MyAppApp>) -> egui::Rect {
     let header = h.get_by_label("Close All tools").rect();
     let first = tool_row(h, "Export a PDF").rect();
     h.output()
@@ -356,11 +261,11 @@ fn tools_dock_rect(h: &Harness<'static, MyAppApp>) -> egui::Rect {
             _ => None,
         })
         .min_by(|a, b| a.width().total_cmp(&b.width()))
-        .expect("the Tools dock surface around its header and first row")
+        .expect("the Tools column's surface around its header and first row")
 }
 
-/// The framework paints scrollbar parts, so find the narrow, rounded vertical bar on the end of the dock.
-fn tools_scrollbar(h: &Harness<'static, MyAppApp>, dock: egui::Rect) -> Option<egui::Rect> {
+/// The framework paints scrollbar parts, so find the narrow, rounded vertical bar on the end of the column.
+fn tools_scrollbar(h: &Harness<'static, MyAppApp>, column: egui::Rect) -> Option<egui::Rect> {
     let header = h.get_by_label("Close All tools").rect();
     h.output()
         .shapes
@@ -372,7 +277,7 @@ fn tools_scrollbar(h: &Harness<'static, MyAppApp>, dock: egui::Rect) -> Option<e
                     && shape.rect.width() > 1.0
                     && shape.rect.left() >= header.right()
                     && shape.rect.top() >= header.bottom()
-                    && dock.contains_rect(shape.rect) =>
+                    && column.contains_rect(shape.rect) =>
             {
                 Some(shape.rect)
             }
@@ -399,94 +304,84 @@ fn wheel_down_tools(h: &mut Harness<'static, MyAppApp>, over: egui::Pos2, distan
 }
 
 #[test]
-fn short_tools_dock_wheel_reaches_view_more_and_the_last_tool() {
-    let mut h = tools_dock(360.0);
-    let dock = tools_dock_rect(&h);
+fn short_tools_column_wheel_reaches_the_last_tool() {
+    let mut h = tools_column(360.0);
+    let column = tools_column_rect(&h);
     let header = h.get_by_label("Close All tools").rect();
-    let row = tool_row(&h, "Export a PDF").rect();
-    let over = row.center();
-    assert!(h.get_by_label("View more").rect().top() >= dock.bottom(), "the collapsed list starts below the fold");
-    wheel_down_tools(&mut h, over, dock.height() * 2.0);
-    assert!(dock.contains_rect(h.get_by_label("View more").rect()), "the wheel reaches View more in the short dock");
-    let collapsed_row = tool_row(&h, "Use a certificate").rect();
-    let collapsed_bar = tools_scrollbar(&h, dock).expect("a scrollbar for the collapsed list's overflow");
-    assert!(collapsed_row.right() <= collapsed_bar.left(), "the collapsed row clears the scrollbar");
-
-    h.get_by_label("View more").click();
-    h.run_steps(4);
-    assert!(h.state().all_tools_expanded);
-    wheel_down_tools(&mut h, over, dock.height() * 2.0);
-    let last_tool = myapp_engine::catalog::TOOL_GROUPS.last().unwrap().label;
+    let over = column.center();
+    let last_tool = myapp_engine::catalog::TOOL_CATEGORIES.last().and_then(|c| c.groups.last()).copied().expect("a last tool");
+    let last_tool = myapp_engine::catalog::group(last_tool).expect("a tool of the catalogue").label;
+    assert!(tool_row(&h, last_tool).rect().top() >= column.bottom(), "the end of the list starts below the fold");
+    wheel_down_tools(&mut h, over, 4000.0);
     let last = tool_row(&h, last_tool).rect();
-    assert!(dock.contains_rect(last) && dock.contains_rect(h.get_by_label("View less").rect()), "the wheel reaches the end of the expanded list");
-    let expanded_bar = tools_scrollbar(&h, dock).expect("a scrollbar for the expanded list's overflow");
-    assert!(last.right() <= expanded_bar.left(), "the last row clears the scrollbar");
-    assert_eq!(h.get_by_label("Close All tools").rect(), header, "the dock header stays fixed");
-
-    h.get_by_label("View less").click();
-    h.run_steps(4);
-    assert!(!h.state().all_tools_expanded);
-    assert!(dock.contains_rect(h.get_by_label("View more").rect()), "collapsing clamps the scroll position to the shorter list");
+    assert!(column.contains_rect(last), "the wheel reaches the end of the list");
+    let bar = tools_scrollbar(&h, column).expect("a scrollbar for the list's overflow");
+    assert!(last.right() <= bar.left(), "the last row clears the scrollbar");
+    assert_eq!(h.get_by_label("Close All tools").rect(), header, "the column's header stays fixed");
 }
 
 #[test]
-fn short_tools_dock_reveals_the_row_focused_by_the_keyboard() {
-    let mut h = tools_dock(360.0);
-    let dock = tools_dock_rect(&h);
-    let first = myapp_engine::catalog::TOOL_GROUPS.first().unwrap().label;
+fn short_tools_column_reveals_the_row_focused_by_the_keyboard() {
+    let mut h = tools_column(360.0);
+    let column = tools_column_rect(&h);
+    let first = "Export a PDF";
     let target = "Redact a PDF";
-    assert!(tool_row(&h, target).rect().top() >= dock.bottom(), "the target starts below the fold");
+    assert!(tool_row(&h, target).rect().top() >= column.bottom(), "the target starts below the fold");
     tool_row(&h, first).focus();
     h.run_steps(2);
     assert!(tool_row(&h, first).is_focused());
     let list_focus = h.ctx.memory(|m| m.focused()).expect("the list owns egui keyboard focus");
-    for group in myapp_engine::catalog::TOOL_GROUPS.iter().skip(1) {
-        h.key_press(egui::Key::ArrowDown);
-        h.run_steps(3);
-        if group.label == target {
+    for _ in myapp_engine::catalog::TOOL_GROUPS {
+        if tool_row(&h, target).is_focused() {
             break;
         }
+        h.key_press(egui::Key::ArrowDown);
+        h.run_steps(3);
     }
     // Craft gives keyboard focus to the list and delegates its accessible focus to the current row.
     assert_eq!(h.ctx.memory(|m| m.focused()), Some(list_focus));
     assert!(tool_row(&h, target).is_focused(), "the keys move focus to the target row");
-    assert!(dock.contains_rect(tool_row(&h, target).rect()), "keyboard focus brings the row into view");
+    assert!(column.contains_rect(tool_row(&h, target).rect()), "keyboard focus brings the row into view");
     h.key_press(egui::Key::Enter);
     h.run_steps(3);
     assert_eq!(h.state().left, myapp_ui_egui::LeftPanel::Tool("redact"));
 }
 
 #[test]
-fn tall_tools_dock_keeps_even_margins_without_a_scrollbar() {
-    let mut h = tools_dock(1200.0);
-    let dock = tools_dock_rect(&h);
+fn tall_tools_column_keeps_even_margins_without_a_scrollbar() {
+    let h = tools_column(2400.0);
+    let column = tools_column_rect(&h);
     let first_row = tool_row(&h, "Export a PDF").rect();
-    let left = first_row.left() - dock.left();
-    let right = dock.right() - first_row.right();
+    let left = first_row.left() - column.left();
+    let right = column.right() - first_row.right();
     assert!((left - right).abs() <= 1.0, "a fitting list has even side margins");
-    assert!(dock.contains_rect(h.get_by_label("View more").rect()));
-    assert!(tools_scrollbar(&h, dock).is_none(), "a fitting collapsed list has no scrollbar");
-    h.get_by_label("View more").click();
-    h.run_steps(4);
-    assert!(h.state().all_tools_expanded);
-    assert!(dock.contains_rect(h.get_by_label("View less").rect()));
-    assert!(tools_scrollbar(&h, dock).is_none(), "a fitting expanded list has no scrollbar");
-    assert_eq!(tool_row(&h, "Export a PDF").rect(), first_row, "expanding a fitting list leaves its first row in place");
+    assert!(tools_scrollbar(&h, column).is_none(), "a fitting list has no scrollbar");
 }
 
+/// The Tools column lists every tool under its category's heading, and its search leaves the tools that match.
 #[test]
-fn every_catalog_tool_is_listed_after_view_more() {
-    let mut h = harness(|_| {});
-    h.get_by_label("View more").click();
-    h.run_steps(3);
+fn every_catalog_tool_is_listed_and_the_search_narrows_the_list() {
+    let mut h = tools_column(900.0);
+    let list = |h: &Harness<'static, MyAppApp>, label: &str| {
+        h.get_by_role_and_label(egui::accesskit::Role::List, "All tools").query_all_by_label_contains(label).count()
+    };
     for g in myapp_engine::catalog::TOOL_GROUPS {
-        assert!(h.query_all_by_label(g.label).count() >= 1, "tool {} missing from All tools", g.label);
+        assert!(list(&h, g.label) >= 1, "tool {} missing from All tools", g.label);
     }
+    for c in myapp_engine::catalog::TOOL_CATEGORIES {
+        assert!(list(&h, c.label) >= 1, "category {} missing from All tools", c.label);
+    }
+    h.get_by_role_and_label(egui::accesskit::Role::TextInput, "Search tools").focus();
+    h.run_steps(2);
+    h.event(egui::Event::Text("rotate".into()));
+    h.run_steps(3);
+    assert!(list(&h, "Organize pages") >= 1, "an item's name finds its tool");
+    assert_eq!(list(&h, "Redact a PDF"), 0, "the tools that don't match leave the list");
 }
 
 #[test]
 fn expanded_all_tools_lists_every_tool_by_category_and_searches() {
-    let mut h = harness(|_| {});
+    let mut h = tools_column(900.0);
     h.get_by_label("Expand all tools").click();
     h.run_steps(3);
     assert!(h.state().all_tools_full);
@@ -530,10 +425,11 @@ fn expanded_all_tools_lists_every_tool_by_category_and_searches() {
 #[test]
 fn collapse_and_escape_close_the_expanded_all_tools() {
     let mut h = harness(|app| app.set_option(&egui::Context::default(), "tools", "full").unwrap());
+    h.set_option("left", "open").unwrap();
     h.get_by_label("Collapse all tools").click();
     h.run_steps(3);
     assert!(!h.state().all_tools_full);
-    h.get_by_label("View more");
+    h.get_by_label("Close All tools");
     h.get_by_label("Expand all tools").click();
     h.run_steps(3);
     h.key_press(egui::Key::Escape);
@@ -679,6 +575,8 @@ fn opening_a_pdf_shows_comments_and_bookmarks() {
 fn closed_side_panes_stay_closed_after_a_restart_and_opening_a_pdf() {
     use myapp_ui_egui::RightPanel;
     let mut h = harness(|app| app.open_bytes(&egui::Context::default(), "fixture.pdf", None, FIXTURE.to_vec()).expect("fixture opens"));
+    h.set_option("left", "open").unwrap();
+    h.run_steps(3);
     assert_eq!(right(h.state()), Some(RightPanel::Comments));
     assert!(h.state().left_open());
     h.state_mut().choose_right_panel(None);
@@ -721,141 +619,6 @@ fn closed_right_panel_stays_closed_for_a_document_asking_for_its_outline() {
     assert_eq!(right(h.state()), None, "the closed right panel reopened after a restart");
 }
 
-#[test]
-fn navigation_rail_toggles_between_right_and_left_and_persists() {
-    let mut h = harness(|app| app.open_bytes(&egui::Context::default(), "fixture.pdf", None, FIXTURE.to_vec()).expect("fixture opens"));
-    assert_eq!(side(&mut h, "rail_side"), "right");
-    myapp_ui_egui::side_panels::command(h.state_mut(), false, &serde_json::json!({"rail_side": "left"})).unwrap();
-    h.run_steps(3);
-    assert_eq!(side(&mut h, "rail_side"), "left");
-    let saved = h.state().settings_snapshot();
-    let mut h2 = harness(move |app| app.apply_settings(&saved));
-    assert_eq!(side(&mut h2, "rail_side"), "left");
-    h2.set_option("dialog", "preferences").unwrap();
-    h2.run_steps(3);
-    pick_preference(&mut h2, None, "Navigation rail side", "Right");
-    h2.get_by_label("OK").click();
-    h2.run_steps(3);
-    assert_eq!(side(&mut h2, "rail_side"), "right");
-    h2.set_option("dialog", "preferences").unwrap();
-    h2.run_steps(3);
-    pick_preference(&mut h2, None, "Navigation rail side", "Left");
-    h2.get_by_label("OK").click();
-    h2.run_steps(3);
-    assert_eq!(side(&mut h2, "rail_side"), "left");
-}
-
-/// The page navigation panel (page number, page stepping, zoom) is a panel of the dock: a column at the window edge at
-/// first, and its buttons, Preferences and automation put it in a bar above or below the page or in a column at either
-/// side. It lays its controls out along the room it has, and the place persists.
-#[test]
-fn page_navigation_moves_to_each_side_and_persists() {
-    let mut h = harness(|app| app.open_bytes(&egui::Context::default(), "fixture.pdf", None, FIXTURE.to_vec()).expect("fixture opens"));
-    assert_eq!(side(&mut h, "navigation"), "right", "a new layout has the column at the window edge");
-    let page_box = |h: &Harness<'static, MyAppApp>| h.get_by_label("Current page").rect();
-    let zoom_in = |h: &Harness<'static, MyAppApp>| h.get_by_label("Zoom in").rect();
-    let (column_box, column_zoom) = (page_box(&h), zoom_in(&h));
-    assert!(column_zoom.top() > column_box.bottom(), "a column lays the controls one under another");
-    h.get_by_label("Page navigation at the Top").click();
-    h.run_steps(4);
-    assert_eq!(side(&mut h, "navigation"), "top");
-    let (bar_box, bar_zoom) = (page_box(&h), zoom_in(&h));
-    assert!(bar_zoom.left() > bar_box.right() && (bar_zoom.center().y - bar_box.center().y).abs() < bar_box.height(), "a bar lays them side by side");
-    assert!(bar_box.left() < column_box.left(), "above the page, not at its edge");
-    h.get_by_label("Show navigation controls in the Rail").click();
-    h.run_steps(4);
-    assert_eq!(side(&mut h, "navigation"), "right", "the bar's button puts the column back at the rail's side");
-    h.get_by_label("Page navigation on the Left").click();
-    h.run_steps(4);
-    assert_eq!(side(&mut h, "navigation"), "left");
-    assert!(page_box(&h).right() < bar_box.left(), "the column moved to the left");
-    myapp_ui_egui::side_panels::command(h.state_mut(), false, &serde_json::json!({"panel": "navigation", "place": "bottom"})).unwrap();
-    h.run_steps(4);
-    assert_eq!(side(&mut h, "navigation"), "bottom");
-    assert!(page_box(&h).top() > column_zoom.bottom(), "the bar moved under the page");
-    let saved = h.state().settings_snapshot();
-    let mut h2 = harness(move |app| {
-        app.apply_settings(&saved);
-        app.open_bytes(&egui::Context::default(), "fixture.pdf", None, FIXTURE.to_vec()).expect("fixture opens");
-    });
-    assert_eq!(side(&mut h2, "navigation"), "bottom", "the place came back after a restart");
-    h2.set_option("dialog", "preferences").unwrap();
-    h2.run_steps(3);
-    pick_preference(&mut h2, None, "Page navigation", "Top");
-    h2.get_by_label("OK").click();
-    h2.run_steps(3);
-    assert_eq!(side(&mut h2, "navigation"), "top");
-}
-
-/// Settings › General centres the page navigation bar's controls and makes them smaller, and both settings persist.
-#[test]
-fn the_page_navigation_bar_centres_and_shrinks() {
-    let mut h = harness(|app| app.open_bytes(&egui::Context::default(), "fixture.pdf", None, FIXTURE.to_vec()).expect("fixture opens"));
-    h.get_by_label("Page navigation at the Top").click();
-    h.run_steps(4);
-    let page_box = |h: &Harness<'static, MyAppApp>| h.get_by_label("Current page").rect();
-    let start = page_box(&h);
-    h.set_option("dialog", "preferences").unwrap();
-    h.run_steps(3);
-    h.get_by_label("Centre the page navigation bar").click();
-    h.run_steps(2);
-    pick_preference(&mut h, None, "Page navigation size", "Small");
-    h.get_by_label("OK").click();
-    h.run_steps(6);
-    let centred = page_box(&h);
-    assert!(centred.left() > start.left() + 100.0, "the controls moved into the bar's middle");
-    assert!(centred.height() < start.height(), "the controls are smaller");
-    let saved = h.state().settings_snapshot();
-    let mut h2 = harness(move |app| {
-        app.apply_settings(&saved);
-        app.open_bytes(&egui::Context::default(), "fixture.pdf", None, FIXTURE.to_vec()).expect("fixture opens");
-    });
-    h2.run_steps(6);
-    let again = page_box(&h2);
-    assert!(again.left() > start.left() + 100.0 && again.height() < start.height(), "both came back after a restart");
-}
-
-/// A layout saved before the page navigation was a panel gets it where its controls were: in the rail's column, or in
-/// the bar above the page.
-#[test]
-fn a_layout_from_before_gets_the_page_navigation_where_it_was() {
-    /// `node` without the page navigation panel: its split replaced by the other half, its column dropped.
-    fn without_navigation(node: &mut serde_json::Value) {
-        if let Some((_, split)) = node.as_object().and_then(|o| o.iter().next())
-            && let (Some(first), Some(second)) = (split.get("first"), split.get("second"))
-            && first.to_string().contains("navigation")
-            && !first.to_string().contains("document")
-        {
-            *node = second.clone();
-            return;
-        }
-        match node {
-            serde_json::Value::Object(map) => map.values_mut().for_each(without_navigation),
-            serde_json::Value::Array(items) => {
-                items.retain(|item| !(item.is_object() && item.to_string().contains("navigation") && !item.to_string().contains("comments")));
-                items.iter_mut().for_each(without_navigation);
-            }
-            _ => {}
-        }
-    }
-    for (top, place) in [(false, "right"), (true, "top")] {
-        let h = harness(|app| app.open_bytes(&egui::Context::default(), "fixture.pdf", None, FIXTURE.to_vec()).expect("fixture opens"));
-        let mut saved = h.state().settings_snapshot();
-        let mut workspace: serde_json::Value = serde_json::from_str(saved.dock.dock.as_deref().expect("a saved layout")).unwrap();
-        without_navigation(&mut workspace);
-        assert!(!workspace.to_string().contains("navigation"), "the old layout has no page navigation panel");
-        saved.dock.dock = Some(workspace.to_string());
-        saved.dock.rail_controls_top = Some(top);
-        let mut h2 = harness(move |app| {
-            app.apply_settings(&saved);
-            app.open_bytes(&egui::Context::default(), "fixture.pdf", None, FIXTURE.to_vec()).expect("fixture opens");
-        });
-        h2.run_steps(2);
-        assert_eq!(side(&mut h2, "navigation"), place);
-        assert!(h2.query_by_label("Current page").is_some(), "the page box is on screen");
-    }
-}
-
 /// View ▸ Left sidebar, a check row in the open View menu.
 fn toggle_left_sidebar(h: &mut Harness<'static, MyAppApp>) {
     support::open_menu(h, "View");
@@ -869,99 +632,43 @@ fn sidebar_thumbnail(h: &Harness<'static, MyAppApp>) -> Option<egui::Rect> {
     h.query_all_by_label("Page 1").map(|n| n.rect()).find(|r| r.right() < viewport.left())
 }
 
-/// The left sidebar holds the page thumbnails and the outline at the window's start edge, folded to its icons until
-/// View ▸ Left sidebar or an icon opens it; the quick toolbar stays in the page area's margin, and opening a side panel
-/// on the right folds the sidebar again (one side panel shows at a time).
+/// The left column opens beside the icon rail from View ▸ Left sidebar or an icon, holds one panel at a time, and gives
+/// its room back to the pages when it closes.
 #[test]
 fn the_left_sidebar_shows_page_thumbnails_and_the_outline() {
     let mut h = harness(|app| app.open_bytes(&egui::Context::default(), "fixture.pdf", None, FIXTURE.to_vec()).expect("fixture opens"));
+    h.state_mut().choose_right_panel(None);
     h.run_steps(4);
     let viewport = h.state().views[0].viewport_rect();
-    let (pages, comments) = (
-        h.get_by_role_and_label(egui::accesskit::Role::Button, "Page thumbnails").rect(),
-        h.get_by_role_and_label(egui::accesskit::Role::Button, "Comments").rect(),
-    );
-    assert!(pages.right() < viewport.left() && comments.left() > viewport.right(), "thumbnails left, comments right: {pages:?} {comments:?}");
+    let rail = h.get_by_role_and_label(egui::accesskit::Role::Button, "Page thumbnails").rect();
+    assert!(rail.right() < viewport.left(), "the rail stands before the pages: {rail:?}");
     assert!(sidebar_thumbnail(&h).is_none(), "the sidebar starts folded to its icons");
     toggle_left_sidebar(&mut h);
     assert_eq!(right(h.state()), Some(RightPanel::Pages));
     let thumbnail = sidebar_thumbnail(&h).expect("the page thumbnails show beside the pages");
-    let toolbar = h.get_by_label("Edit toolbar").rect();
-    assert!(toolbar.left() > thumbnail.right(), "the toolbar moved clear of the opened sidebar: {toolbar:?} {thumbnail:?}");
+    assert_eq!(h.get_by_role_and_label(egui::accesskit::Role::Button, "Page thumbnails").rect(), rail, "the rail stays where it is");
+    assert!(thumbnail.left() >= rail.right(), "the column opens between the rail and the pages: {rail:?} {thumbnail:?}");
     assert!(h.state().views[0].viewport_rect().left() > viewport.left(), "the pages make room for the sidebar");
-    // The outline is the sidebar's other tab.
+    // The outline is the column's next panel.
     h.get_by_role_and_label(egui::accesskit::Role::Button, "Bookmarks").click();
     h.run_steps(4);
     assert_eq!(right(h.state()), Some(RightPanel::Bookmarks));
     assert!(sidebar_thumbnail(&h).is_none(), "the outline took the thumbnails' place");
-    // Comments on the right folds the sidebar; the sidebar back folds Comments.
+    // Comments takes the column over too: it holds one panel at a time.
     h.set_option("panel", "comments").unwrap();
     h.run_steps(4);
     assert_eq!(right(h.state()), Some(RightPanel::Comments));
-    let folded = h.state().views[0].viewport_rect().left();
-    assert!((folded - viewport.left()).abs() < 1.0, "the sidebar folded and the pages took its place: {folded} {viewport:?}");
     toggle_left_sidebar(&mut h);
+    assert_eq!(right(h.state()), None);
+    let folded = h.state().views[0].viewport_rect().left();
+    assert!((folded - viewport.left()).abs() < 1.0, "the column closed and the pages took its place: {folded} {viewport:?}");
+    h.set_option("panel", "pages").unwrap();
+    h.run_steps(4);
     assert_eq!(right(h.state()), Some(RightPanel::Pages));
     assert!(sidebar_thumbnail(&h).is_some());
     toggle_left_sidebar(&mut h);
     assert_eq!(right(h.state()), None, "the menu row folds the sidebar again");
     assert!(sidebar_thumbnail(&h).is_none());
-}
-
-/// A layout saved before the left sidebar, with Pages and Bookmarks among the rail's panels, gets them in the sidebar.
-#[test]
-fn a_layout_from_before_gets_the_left_sidebar() {
-    let h = harness(|app| app.open_bytes(&egui::Context::default(), "fixture.pdf", None, FIXTURE.to_vec()).expect("fixture opens"));
-    let mut saved = h.state().settings_snapshot();
-    let mut workspace: serde_json::Value = serde_json::from_str(saved.dock.dock.as_deref().expect("a saved layout")).unwrap();
-    /// Moves Pages and Bookmarks from their own column into the rail's group, as layouts before the sidebar had them.
-    fn into_the_rail(node: &mut serde_json::Value) {
-        match node {
-            serde_json::Value::Object(map) => map.values_mut().for_each(into_the_rail),
-            serde_json::Value::Array(items) => {
-                items.retain(|item| {
-                    !item.to_string().starts_with(r#"{"groups":[{"active":0,"height":null,"minimized":false,"panels":["pages","bookmarks"]"#)
-                });
-                for item in items.iter_mut() {
-                    if let Some(panels) = item.get_mut("panels").and_then(|p| p.as_array_mut())
-                        && panels.first().is_some_and(|p| p == "comments")
-                    {
-                        panels.splice(1..1, [serde_json::json!("bookmarks"), serde_json::json!("pages")]);
-                    }
-                }
-                items.iter_mut().for_each(into_the_rail);
-            }
-            _ => {}
-        }
-    }
-    into_the_rail(&mut workspace);
-    assert_eq!(workspace.to_string().matches("\"pages\"").count(), 1, "pages is in the layout once: {workspace}");
-    assert!(workspace.to_string().contains(r#"["comments","bookmarks","pages""#), "the old layout has them in the rail: {workspace}");
-    saved.dock.dock = Some(workspace.to_string());
-    saved.dock.left_sidebar = None;
-    let mut h2 = harness(move |app| {
-        app.apply_settings(&saved);
-        app.open_bytes(&egui::Context::default(), "fixture.pdf", None, FIXTURE.to_vec()).expect("fixture opens");
-    });
-    h2.run_steps(4);
-    let viewport = h2.state().views[0].viewport_rect();
-    let (pages, comments) = (
-        h2.get_by_role_and_label(egui::accesskit::Role::Button, "Page thumbnails").rect(),
-        h2.get_by_role_and_label(egui::accesskit::Role::Button, "Comments").rect(),
-    );
-    assert!(pages.right() < viewport.left() && comments.left() > viewport.right(), "the sidebar moved left: {pages:?} {comments:?}");
-}
-
-#[test]
-fn external_rail_placement_survives_an_open_preferences_draft() {
-    let mut h = harness(|app| app.open_bytes(&egui::Context::default(), "fixture.pdf", None, FIXTURE.to_vec()).expect("fixture opens"));
-    h.set_option("dialog", "preferences").unwrap();
-    h.run_steps(3);
-    for place in ["left", "bottom", "top"] {
-        myapp_ui_egui::side_panels::command(h.state_mut(), false, &serde_json::json!({"panel": "navigation", "place": place})).unwrap();
-        h.run_steps(3);
-        assert_eq!(side(&mut h, "navigation"), place, "open Preferences must not undo the external placement");
-    }
 }
 
 /// Read mode hides the tools, not the navigation panes: the rail's Bookmarks button opens the
@@ -1049,7 +756,7 @@ fn read_mode_closes_the_panes_and_leaving_it_brings_them_back() {
     h.run_steps(2);
     h.get_by_label("Page thumbnails").click();
     h.run_steps(2);
-    h.get_by_label("All tools").click();
+    h.get_by_role_and_label(egui::accesskit::Role::Button, "Tools").click();
     h.run_steps(3);
     assert_eq!(right(h.state()), Some(RightPanel::Pages));
 }
@@ -1079,6 +786,8 @@ fn read_mode_hides_the_quick_toolbar() {
 fn edit_a_pdf_from_all_tools_turns_on_editing() {
     use myapp_ui_egui::{Mode, QuickTool};
     let mut h = harness(|app| app.open_bytes(&egui::Context::default(), "fixture.pdf", None, FIXTURE.to_vec()).expect("fixture opens"));
+    h.set_option("left", "open").unwrap();
+    h.run_steps(3);
     assert_eq!(h.state().mode, Mode::AllTools);
     assert_eq!(h.state().quick_tool, QuickTool::Select);
     h.get_by_label("Edit a PDF").click();
@@ -1140,8 +849,8 @@ fn a_pane_closed_in_read_mode_stays_closed_when_leaving_it() {
     h.run_steps(3);
     assert_eq!(right(h.state()), None);
     assert!(h.state().comments_panel_closed);
-    // Leave Read mode through the toolbar.
-    h.get_by_label("All tools").click();
+    // Leave Read mode through the page bar.
+    h.get_by_role_and_label(egui::accesskit::Role::Button, "Tools").click();
     h.run_steps(3);
     assert_eq!(h.state().mode, Mode::AllTools);
     assert_eq!(right(h.state()), None, "the pane closed in Read mode stays closed");
@@ -1288,7 +997,8 @@ fn the_wheel_reveals_overflowing_document_tabs_without_switching_documents() {
     assert_eq!(h.state().active_ids().map(|(_, id)| id), Some(active));
     h.get_by_label("More tabs").click();
     h.run_steps(3);
-    h.get_by_label(&name(0)); // The active document still appears in the overflow menu.
+    // The active document still appears in the overflow menu, beside its name on the page bar.
+    assert_eq!(h.query_all_by_label(&name(0)).count(), 2);
     h.key_press(egui::Key::Escape);
     h.run_steps(3);
     let expected = h.state().views[revealed].id;
@@ -2190,8 +1900,8 @@ fn long_german_tool_labels_stay_within_the_sidebar() {
     h.run_steps(4);
     let heading =
         painted_text(&h).into_iter().find(|(s, ..)| s.starts_with("Ausfüllen und")).expect("translated heading is painted, whole or elided");
-    assert!(heading.2.right() <= 330.0, "translated heading runs past the sidebar: {:?}", heading.2);
-    // A long sub-tool name must stop before its status chip, not paint over the PDF.
+    assert!(heading.2.right() <= h.ctx.content_rect().right(), "translated heading runs past the column: {:?}", heading.2);
+    // A long sub-tool name must stop before its status chip, inside its row.
     h.set_option("tool", "protect").unwrap();
     h.run_steps(4);
     let label = "Ausgeblendete Informationen entfernen";
@@ -2204,7 +1914,7 @@ fn long_german_tool_labels_stay_within_the_sidebar() {
             !prefix.is_empty() && label.starts_with(prefix) && row.contains(bounds.center())
         })
         .expect("the translated sub-tool has a painted label in its accessible row");
-    assert!(item.2.right() <= 330.0, "translated tool item runs past the sidebar: {:?}", item.2);
+    assert!(item.2.right() <= row.right(), "translated tool item runs past its row: {:?}", item.2);
 }
 
 #[test]
@@ -2443,10 +2153,10 @@ fn pinned_tabs_cannot_be_closed_with_middle_click() {
     assert!(h.state().views[0].pinned);
 }
 
-/// The Edit tab turns on Edit text & images at once, as Acrobat does, so every paragraph and image
-/// is boxed and editable with one click; another tab puts the tool down again.
+/// The Edit button turns on Edit text & images at once, so every paragraph and image is boxed and editable with one
+/// click; pressed again it puts the tool down.
 #[test]
-fn the_edit_tab_turns_on_edit_text_and_images() {
+fn the_edit_button_turns_on_edit_text_and_images() {
     use myapp_ui_egui::{Mode, QuickTool};
     let mut h = harness(|app| app.open_bytes(&egui::Context::default(), "fixture.pdf", None, FIXTURE.to_vec()).expect("fixture opens"));
     assert_eq!(h.state().quick_tool, QuickTool::Select);
@@ -2454,7 +2164,7 @@ fn the_edit_tab_turns_on_edit_text_and_images() {
     h.run_steps(3);
     assert_eq!(h.state().mode, Mode::Edit);
     assert_eq!(h.state().quick_tool, QuickTool::EditText);
-    h.get_by_label("All tools").click();
+    support::outside_menus(&h, "Edit").click();
     h.run_steps(3);
     assert_eq!(h.state().mode, Mode::AllTools);
     assert_eq!(h.state().quick_tool, QuickTool::Select);
@@ -2462,7 +2172,7 @@ fn the_edit_tab_turns_on_edit_text_and_images() {
     support::outside_menus(&h, "Edit").click();
     h.run_steps(3);
     h.state_mut().quick_tool = QuickTool::Hand;
-    h.get_by_label("Convert").click();
+    h.set_option("mode", "convert").unwrap();
     h.run_steps(3);
     assert_eq!(h.state().quick_tool, QuickTool::Hand);
 }
@@ -2538,54 +2248,26 @@ fn page_rail_value_is_centred_and_page_size_hint_fits() {
     assert!(!text.1 && area.contains_rect(text.2), "whole size {text:?} inside {area:?}");
 }
 
-/// #3282: in a short window the rail's panel buttons are never drawn under the page navigation: the page navigation is
-/// a column of its own beside them, and each column scrolls its own controls into view.
+/// #3282: in a short window the icon rail keeps its panel buttons in view, clear of the page bar, and scrolls its tools.
 #[test]
-fn short_window_rail_buttons_scroll_clear_of_page_navigation() {
-    // The page navigation starts on the right; automation moves it to the left (its own button is below the fold).
-    for on_left in [false, true] {
-        let (width, height) = (1000.0, 560.0);
-        let mut h = Harness::builder().with_size(egui::vec2(width, height)).build_eframe(move |cc| {
-            crate::support::install_runtime(&cc.egui_ctx);
-            {
-                let mut app = crate::control::new_app();
-                app.set_option(&egui::Context::default(), "language", "en").unwrap();
-                app.open_bytes(&egui::Context::default(), "short.pdf", None, FIXTURE.to_vec()).unwrap();
-                app
-            }
-        });
-        crate::support::settle(&mut h);
-        if on_left {
-            myapp_ui_egui::side_panels::command(h.state_mut(), false, &serde_json::json!({"panel": "navigation", "place": "left"})).unwrap();
-            crate::support::settle(&mut h);
-        }
-        let page = h.get(By::new().role(egui::accesskit::Role::TextInput).label("Current page")).rect();
-        let at_edge = if on_left { page.left() < 60.0 } else { page.right() > width - 60.0 };
-        assert!(at_edge && page.bottom() <= height, "page field {page:?} in the column at the window edge");
-        let icon =
-            |h: &Harness<'static, MyAppApp>, label: &str| h.query_all_by_label(label).map(|n| n.rect()).next().unwrap_or_else(|| panic!("{label}"));
-        for label in ["Comments", "Tags"] {
-            assert!(!icon(&h, label).intersects(page), "{label} is not drawn over the page field");
-        }
-        // The column's last control is below the fold of a short window: scrolling the column brings it into view.
-        let last = if on_left { "Page navigation on the Right" } else { "Page navigation on the Left" };
-        assert!(icon(&h, last).bottom() > height, "the window is short enough that the column must scroll");
-        h.event(egui::Event::PointerMoved(page.center()));
-        for _ in 0..8 {
-            h.event(egui::Event::MouseWheel {
-                unit: egui::MouseWheelUnit::Point,
-                delta: egui::vec2(0.0, -200.0),
-                phase: egui::TouchPhase::Move,
-                modifiers: egui::Modifiers::NONE,
-                source: egui::MouseWheelSource::Unknown,
-            });
-            h.run_steps(4);
-        }
-        let button = icon(&h, last);
-        assert!(button.top() >= 0.0 && button.bottom() <= height, "{last} {button:?} scrolls into the window");
-        let tags = icon(&h, "Tags");
-        assert!(tags.bottom() <= height, "Tags {tags:?} stays reachable");
+fn short_window_rail_keeps_its_panels_and_scrolls_its_tools() {
+    let (width, height) = (1000.0, 420.0);
+    let mut h = harness(|app| app.open_bytes(&egui::Context::default(), "short.pdf", None, FIXTURE.to_vec()).unwrap());
+    h.set_size(egui::vec2(width, height));
+    crate::support::settle(&mut h);
+    let button = |h: &Harness<'static, MyAppApp>, label: &str| h.get_by_role_and_label(egui::accesskit::Role::Button, label).rect();
+    let page = h.get(By::new().role(egui::accesskit::Role::TextInput).label("Current page")).rect();
+    let mut under = page.bottom();
+    for label in ["Bookmarks", "Page thumbnails", "Search", "Comments", "Select"] {
+        let rect = button(&h, label);
+        assert!(rect.top() >= under && rect.bottom() <= height, "{label} {rect:?} stands under the last one and inside the window");
+        under = rect.top();
     }
+    h.get_by_role_and_label(egui::accesskit::Role::Button, "Edit toolbar").scroll_to_me();
+    h.run_steps(20);
+    let gear = button(&h, "Edit toolbar");
+    assert!(gear.bottom() <= height, "the last tool scrolls into view: {gear:?}");
+    assert!(gear.top() > button(&h, "Comments").bottom(), "under the panels, which stay: {gear:?}");
 }
 
 /// A PDF with `n` empty 200×300 pt pages.
@@ -2810,7 +2492,7 @@ fn unused_document_tab_space_moves_and_zooms_the_window(os: craft::window::polic
     });
     h.run_steps(6);
     let strip = h.get_by_label("Documents").rect();
-    let open = h.get_by_label("Open…").rect();
+    let open = title_bar_open(&h);
     let empty = egui::pos2((open.right() + strip.right()) / 2.0, strip.center().y);
     assert!(strip.contains(empty) && !open.contains(empty));
     let button = |pressed| egui::Event::PointerButton { pos: empty, button: egui::PointerButton::Primary, pressed, modifiers: Default::default() };

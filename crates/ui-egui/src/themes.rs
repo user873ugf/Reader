@@ -1,11 +1,12 @@
-//! MyApp's own interface themes: cool-toned colour sets, four light and five dark, plus the person's own themes made
-//! from a background, a text and an accent colour. Settings ▸ Appearance picks one light and one dark theme; the window
-//! wears the light one in light mode and the dark one in dark mode.
+//! MyApp's own interface themes: four quiet neutral sets, [`BASES`], that wear any of the [`ACCENTS`]; the cool-toned sets
+//! of earlier versions, [`PALETTES`]; and the person's own themes made from a background, a text and an accent colour.
+//! Settings ▸ Appearance picks one light and one dark theme; the window wears the light one in light mode and the dark one
+//! in dark mode.
 //!
-//! Every colour is chosen here, not derived by the framework, and each set keeps body, secondary and accent text at
+//! The colours are set here, not derived by the framework, and each set keeps body, secondary and accent text at
 //! 4.5:1 or more against every surface it sits on (a test checks it).
 
-use std::sync::{Arc, Mutex, OnceLock};
+use std::sync::{Arc, Mutex};
 
 use craft::theme::ThemeDef;
 
@@ -23,9 +24,13 @@ struct Palette {
 }
 
 /// The light theme a fresh install shows.
-pub const DEFAULT_LIGHT: &str = "gelo";
+pub const DEFAULT_LIGHT: &str = "white";
 /// The dark theme a fresh install shows.
-pub const DEFAULT_DARK: &str = "meia-noite";
+pub const DEFAULT_DARK: &str = "gray";
+/// The themes a fresh install of an earlier version showed, light and dark.
+pub const EARLIER_DEFAULTS: (&str, &str) = ("gelo", "meia-noite");
+/// The accent choice that leaves each theme its own accent.
+pub const OWN_ACCENT: &str = "theme";
 
 /// The id prefix of a theme the person made.
 pub const CUSTOM_PREFIX: &str = "custom:";
@@ -66,10 +71,108 @@ impl CustomTheme {
     }
 }
 
+/// A neutral theme that wears the accent the person picks. The arrangement of greys and the accent hues follow roszena's
+/// themes, with its author credited in `docs/contributors.md`; the texts and lines that were hard to read there are
+/// moved until they read (see [`base_json`]).
+struct Base {
+    id: &'static str,
+    dark: bool,
+    /// The accent the theme wears by itself, an [`ACCENTS`] id.
+    accent: &'static str,
+    /// The window behind the panels.
+    window: [u8; 3],
+    /// The room around the pages.
+    canvas: [u8; 3],
+    /// The bars and the columns.
+    panel: [u8; 3],
+    /// Menus and popovers.
+    raised: [u8; 3],
+    hover: [u8; 3],
+    pressed: [u8; 3],
+    text: [u8; 3],
+    muted: [u8; 3],
+    faint: [u8; 3],
+}
+
+/// The neutral themes, light first.
+const BASES: [Base; 4] = [
+    Base {
+        id: "white",
+        dark: false,
+        accent: "oxblood",
+        window: [0xf4, 0xf6, 0xf9],
+        canvas: [0xf4, 0xf6, 0xf9],
+        panel: [0xff, 0xff, 0xff],
+        raised: [0xff, 0xff, 0xff],
+        hover: [0xf0, 0xf2, 0xf6],
+        pressed: [0xe8, 0xec, 0xf2],
+        text: [0x16, 0x1b, 0x24],
+        muted: [0x52, 0x5c, 0x6b],
+        faint: [0x8b, 0x95, 0xa3],
+    },
+    Base {
+        id: "gray",
+        dark: true,
+        accent: "oxblood",
+        window: [0x18, 0x18, 0x18],
+        canvas: [0x18, 0x18, 0x18],
+        panel: [0x1e, 0x1e, 0x1e],
+        raised: [0x24, 0x24, 0x24],
+        hover: [0x2a, 0x2a, 0x2a],
+        pressed: [0x32, 0x32, 0x32],
+        text: [0xe8, 0xe8, 0xe8],
+        muted: [0xa6, 0xa6, 0xa6],
+        faint: [0x71, 0x71, 0x71],
+    },
+    Base {
+        id: "graphite",
+        dark: true,
+        accent: "oxblood",
+        window: [0x10, 0x10, 0x10],
+        canvas: [0x13, 0x13, 0x13],
+        panel: [0x17, 0x17, 0x17],
+        raised: [0x1d, 0x1d, 0x1d],
+        hover: [0x24, 0x24, 0x24],
+        pressed: [0x2c, 0x2c, 0x2c],
+        text: [0xec, 0xec, 0xec],
+        muted: [0xa3, 0xa3, 0xa3],
+        faint: [0x6b, 0x6b, 0x6b],
+    },
+    Base {
+        id: "nk",
+        dark: true,
+        accent: "amber",
+        window: [0x1c, 0x1c, 0x1c],
+        canvas: [0x2e, 0x2e, 0x2e],
+        panel: [0x26, 0x26, 0x26],
+        raised: [0x2e, 0x2e, 0x2e],
+        hover: [0x36, 0x36, 0x36],
+        pressed: [0x3e, 0x3e, 0x3e],
+        text: [0xc4, 0xc4, 0xc4],
+        muted: [0x80, 0x80, 0x80],
+        faint: [0x80, 0x80, 0x80],
+    },
+];
+
+/// The accents the neutral themes wear: the id the settings keep and the colour.
+const ACCENTS: [(&str, [u8; 3]); 11] = [
+    ("oxblood", [0x98, 0x34, 0x34]),
+    ("amber", [0xe7, 0x82, 0x0d]),
+    ("rust", [0xc2, 0x41, 0x0c]),
+    ("ochre", [0xb7, 0x79, 0x1f]),
+    ("moss", [0x3f, 0x7d, 0x4e]),
+    ("teal", [0x2f, 0x7d, 0x7a]),
+    ("cobalt", [0x3b, 0x63, 0xc4]),
+    ("blue", [0x7a, 0xa2, 0xff]),
+    ("violet", [0x6d, 0x4f, 0xc2]),
+    ("plum", [0xb5, 0x42, 0x7a]),
+    ("slate", [0x5b, 0x64, 0x72]),
+];
+
 /// Status hues, the same in every theme.
 const STATUS: [(&str, &str); 4] = [("bad", "#ff6259"), ("good", "#3fd6b8"), ("info", "#4b8bf5"), ("warn", "#ffc14d")];
 
-/// The themes, light first. Light panels and raised surfaces stay white, as the page's paper is: the page view lays the
+/// The themes of earlier versions, light first. Light panels and raised surfaces stay white, as the page's paper is: the page view lays the
 /// panel colour over it in places, and the cool tint lives in the window background, the canvas, the lines and the accent.
 const PALETTES: [Palette; 9] = [
     Palette {
@@ -324,6 +427,10 @@ pub fn name(id: &str) -> Option<&'static str> {
 
 fn name_of(id: &str) -> Option<&'static str> {
     Some(match id {
+        "white" => tl!("White"),
+        "gray" => tl!("Gray"),
+        "graphite" => tl!("Graphite"),
+        "nk" => "Nk",
         "gelo" => tl!("Ice"),
         "ardosia-clara" => tl!("Light slate"),
         "nevoa" => tl!("Mist"),
@@ -337,9 +444,40 @@ fn name_of(id: &str) -> Option<&'static str> {
     })
 }
 
-/// The ids of the light themes (`dark` false) or the dark ones, in the order the settings list them.
+/// The name the settings show for accent `id`, in the interface language; `None` for an id no accent has.
+fn accent_name(id: &str) -> Option<&'static str> {
+    Some(match id {
+        OWN_ACCENT => tl!("The theme's own"),
+        "oxblood" => tl!("Oxblood"),
+        "amber" => tl!("Amber"),
+        "rust" => tl!("Rust red"),
+        "ochre" => tl!("Ochre"),
+        "moss" => tl!("Moss"),
+        "teal" => tl!("Teal"),
+        "cobalt" => tl!("Cobalt"),
+        "blue" => tl!("Blue"),
+        "violet" => tl!("Violet"),
+        "plum" => tl!("Plum"),
+        "slate" => tl!("Slate"),
+        _ => return None,
+    })
+}
+
+/// The accents for a choice: id and name, the theme's own first.
+pub fn accents() -> impl Iterator<Item = (&'static str, &'static str)> {
+    std::iter::once(OWN_ACCENT).chain(ACCENTS.iter().map(|(id, _)| *id)).filter_map(|id| Some((id, accent_name(id)?)))
+}
+
+/// `id` when it names an accent, else the choice of the theme's own.
+pub fn known_accent(id: &str) -> &'static str {
+    ACCENTS.iter().map(|(known, _)| *known).find(|known| *known == id).unwrap_or(OWN_ACCENT)
+}
+
+/// The ids of the light themes (`dark` false) or the dark ones, in the order the settings list them: the neutral ones,
+/// then those of earlier versions.
 pub fn ids(dark: bool) -> impl Iterator<Item = &'static str> {
-    PALETTES.iter().filter(move |p| p.dark == dark).map(|p| p.id)
+    let earlier = PALETTES.iter().filter(move |p| p.dark == dark).map(|p| p.id);
+    BASES.iter().filter(move |b| b.dark == dark).map(|b| b.id).chain(earlier)
 }
 
 /// `id` when it names a theme of that kind (light or dark), one of MyApp's or one of `custom`, else the default one.
@@ -353,10 +491,16 @@ pub fn known(id: &str, dark: bool, custom: &[CustomTheme]) -> String {
     (if dark { DEFAULT_DARK } else { DEFAULT_LIGHT }).to_owned()
 }
 
-/// The themes of one kind (light or dark) for a choice: id and name, MyApp's first, then the person's own.
+/// The themes of one kind (light or dark) for a choice: id and name, MyApp's first (those of earlier versions marked so),
+/// then the person's own.
 pub fn entries(dark: bool, custom: &[CustomTheme]) -> Vec<(String, String)> {
     ids(dark)
-        .filter_map(|id| Some((id.to_owned(), name(id)?.to_owned())))
+        .filter_map(|id| {
+            let name = name(id)?;
+            let earlier = PALETTES.iter().any(|p| p.id == id);
+            let label = if earlier { crate::i18n::fmt(tl!("{name} (earlier theme)"), &[("name", name)]) } else { name.to_owned() };
+            Some((id.to_owned(), label))
+        })
         .chain(custom.iter().filter(|t| t.dark == dark).map(|t| (t.id(), t.name.clone())))
         .collect()
 }
@@ -377,7 +521,7 @@ pub fn refused(saved: &[CustomTheme], theme: &CustomTheme) -> Option<&'static st
         return Some(tl!("There are already 30 themes. Delete one first."));
     }
     let taken = |other: &str| other.eq_ignore_ascii_case(&name);
-    if saved.iter().any(|t| taken(&t.name)) || PALETTES.iter().filter_map(|p| name_of(p.id)).any(taken) {
+    if saved.iter().any(|t| taken(&t.name)) || ids(false).chain(ids(true)).filter_map(name_of).any(taken) {
         return Some(tl!("A theme has this name already."));
     }
     if !readable(theme) {
@@ -472,6 +616,53 @@ fn build_custom(t: &CustomTheme) -> Option<ThemeDef> {
     build_from("custom", (t.accent, mode.clone()), mode)
 }
 
+/// `colour` moved towards `end` only as far as it takes to stand `least`:1 against every one of `surfaces`.
+fn readable_on(colour: [u8; 3], end: [u8; 3], surfaces: &[[u8; 3]], least: f32) -> [u8; 3] {
+    (0..=40).map(|step| mix(colour, end, step as f32 / 40.0)).find(|c| surfaces.iter().all(|s| contrast_rgb(*c, *s) >= least)).unwrap_or(end)
+}
+
+/// The colours of the neutral theme `b` wearing `accent`, as the theme format writes them. Text keeps 4.5:1 and the accent's
+/// lines 3:1 on every surface: a colour short of that is moved towards the text's end of the scale.
+fn base_json(b: &Base, accent: [u8; 3]) -> serde_json::Value {
+    const LINE_CONTRAST: f32 = 3.0;
+    let end = if b.dark { [0xff; 3] } else { [0; 3] };
+    let selected = mix(b.panel, accent, if b.dark { 0.3 } else { 0.12 });
+    let soft = mix(b.panel, accent, if b.dark { 0.38 } else { 0.16 });
+    let surfaces = [b.window, b.canvas, b.panel, b.raised, b.hover, b.pressed, selected, soft];
+    let text = |colour| hex(readable_on(colour, end, &surfaces, MIN_CONTRAST + 0.1));
+    let (white, black) = ([0xff; 3], [0x12; 3]);
+    let on_accent = if contrast_rgb(white, accent) >= contrast_rgb(black, accent) { white } else { black };
+    let solid = readable_on(accent, if on_accent == white { [0; 3] } else { [0xff; 3] }, &[on_accent], MIN_CONTRAST + 0.1);
+    serde_json::json!({
+        "seeds": { "accent": hex(accent), "neutral": hex(b.text) },
+        "surface.background": hex(b.window),
+        "surface.canvas": hex(b.canvas),
+        "surface.chrome": hex(b.panel),
+        "surface.panel": hex(b.panel),
+        "surface.raised": hex(b.raised),
+        "surface.sunken": hex(if b.dark { b.window } else { b.panel }),
+        "line.border": hex(mix(b.panel, if b.dark { end } else { b.text }, 0.17)),
+        "line.divider": hex(mix(b.panel, if b.dark { end } else { b.text }, 0.09)),
+        "line.focus": hex(readable_on(accent, end, &surfaces, LINE_CONTRAST + 0.1)),
+        "state.hover": hex(b.hover),
+        "state.pressed": hex(b.pressed),
+        "state.selected": hex(selected),
+        "accent.solid": hex(solid),
+        "accent.soft": hex(soft),
+        "accent.text": text(accent),
+        "text.normal": hex(b.text),
+        "text.muted": text(b.muted),
+        "text.faint": text(b.faint),
+        "text.on_accent": hex(on_accent),
+    })
+}
+
+/// The accent the neutral theme `b` wears with `accent` chosen.
+fn accent_of(b: &Base, accent: &str) -> [u8; 3] {
+    let find = |id: &str| ACCENTS.iter().find(|(known, _)| *known == id).map(|(_, colour)| *colour);
+    find(accent).or_else(|| find(b.accent)).unwrap_or(ACCENTS[0].1)
+}
+
 /// The colours of one mode as the theme format writes them.
 fn mode_json(p: &Palette) -> serde_json::Value {
     let mut map = serde_json::Map::new();
@@ -480,11 +671,6 @@ fn mode_json(p: &Palette) -> serde_json::Value {
         map.insert(token.into(), colour.into());
     }
     serde_json::Value::Object(map)
-}
-
-/// The theme that shows `light` in light mode and `dark` in dark mode; `None` when either is unknown.
-fn build(light: &Palette, dark: &Palette) -> Option<ThemeDef> {
-    build_from(&format!("{}.{}", light.id, dark.id), (rgb(light.accent), mode_json(light)), mode_json(dark))
 }
 
 /// `#rrggbb` as bytes; black for anything else.
@@ -520,47 +706,36 @@ fn build_from(key: &str, (accent, light): ([u8; 3], serde_json::Value), dark: se
     }
 }
 
-/// Every light and dark pairing, built once.
-fn pairs() -> &'static [(&'static str, &'static str, Arc<ThemeDef>)] {
-    static PAIRS: OnceLock<Vec<(&'static str, &'static str, Arc<ThemeDef>)>> = OnceLock::new();
-    PAIRS.get_or_init(|| {
-        let mut out = Vec::new();
-        for light in PALETTES.iter().filter(|p| !p.dark) {
-            for dark in PALETTES.iter().filter(|p| p.dark) {
-                if let Some(def) = build(light, dark) {
-                    out.push((light.id, dark.id, Arc::new(def)));
-                }
-            }
-        }
-        out
-    })
+/// The accent and the colours of the theme `id`, one of MyApp's wearing `accent` or one of `custom`.
+fn colours_of(id: &str, accent: &str, custom: &[CustomTheme]) -> Option<([u8; 3], serde_json::Value)> {
+    if let Some(base) = BASES.iter().find(|b| b.id == id) {
+        let accent = accent_of(base, accent);
+        return Some((accent, base_json(base, accent)));
+    }
+    if let Some(palette) = PALETTES.iter().find(|p| p.id == id) {
+        return Some((rgb(palette.accent), mode_json(palette)));
+    }
+    custom.iter().find(|t| t.id() == id).map(|t| (t.accent, custom_json(t)))
 }
 
-/// The theme the window wears with `light` and `dark` chosen, either of them MyApp's or one of `custom`: unknown ids
-/// stand for the defaults. `None` only if the pairing could not be built.
-pub fn theme(light: &str, dark: &str, custom: &[CustomTheme]) -> Option<Arc<ThemeDef>> {
-    let (light, dark) = (known(light, false, custom), known(dark, true, custom));
-    let mine = |id: &str| custom.iter().find(|t| t.id() == id);
-    let (light_own, dark_own) = (mine(&light), mine(&dark));
-    if light_own.is_none() && dark_own.is_none() {
-        return pairs().iter().find(|(l, d, _)| *l == light && *d == dark).map(|(.., def)| Arc::clone(def));
-    }
-    // The window asks every frame: a pairing with a theme of the person's is built once and kept while it is chosen.
-    static LAST: Mutex<Option<(String, Arc<ThemeDef>)>> = Mutex::new(None);
-    let mode = |own: Option<&CustomTheme>, id: &str| match own {
-        Some(t) => Some((t.accent, custom_json(t))),
-        None => PALETTES.iter().find(|p| p.id == id).map(|p| (rgb(p.accent), mode_json(p))),
-    };
-    let (light_mode, dark_mode) = (mode(light_own, &light)?, mode(dark_own, &dark)?);
-    let key = format!("{light_mode:?}{dark_mode:?}");
+/// The theme the window wears with `light` and `dark` chosen, either of them MyApp's or one of `custom`, and the accent
+/// `accent` on the neutral ones: unknown ids stand for the defaults. `None` only if the pairing could not be built.
+pub fn theme(light: &str, dark: &str, accent: &str, custom: &[CustomTheme]) -> Option<Arc<ThemeDef>> {
+    // The window asks every frame: a pairing is built once and kept while it is chosen.
+    type Chosen = (String, String, String, Vec<CustomTheme>);
+    static LAST: Mutex<Option<(Chosen, Arc<ThemeDef>)>> = Mutex::new(None);
     let mut last = LAST.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
-    if let Some((k, def)) = last.as_ref()
-        && *k == key
+    if let Some(((l, d, a, own), def)) = last.as_ref()
+        && (l.as_str(), d.as_str(), a.as_str(), own.as_slice()) == (light, dark, accent, custom)
     {
         return Some(Arc::clone(def));
     }
-    let def = Arc::new(build_from("custom", light_mode, dark_mode.1)?);
-    *last = Some((key, Arc::clone(&def)));
+    let (light_id, dark_id) = (known(light, false, custom), known(dark, true, custom));
+    let (light_mode, dark_mode) = (colours_of(&light_id, accent, custom)?, colours_of(&dark_id, accent, custom)?);
+    let own = [&light_id, &dark_id].into_iter().any(|id| id.starts_with(CUSTOM_PREFIX));
+    let key = if own { "custom".to_owned() } else { format!("{light_id}.{dark_id}.{}", known_accent(accent)) };
+    let def = Arc::new(build_from(&key, light_mode, dark_mode.1)?);
+    *last = Some(((light.to_owned(), dark.to_owned(), accent.to_owned(), custom.to_vec()), Arc::clone(&def)));
     Some(def)
 }
 
@@ -573,10 +748,12 @@ mod tests {
     /// not only the colours written above.
     #[test]
     fn every_pairing_builds_and_its_text_reads_on_every_surface() {
-        let lights: Vec<_> = ids(false).collect();
-        let darks: Vec<_> = ids(true).collect();
-        assert_eq!(pairs().len(), lights.len() * darks.len(), "every pairing builds");
-        for (light, dark, def) in pairs() {
+        let mut choices: Vec<(&str, &str, &str)> = ids(false).flat_map(|light| ids(true).map(move |dark| (light, dark, OWN_ACCENT))).collect();
+        for (accent, _) in ACCENTS {
+            choices.extend([("white", "gray", accent), ("white", "graphite", accent), ("white", "nk", accent)]);
+        }
+        for (light, dark, accent) in choices {
+            let def = &*theme(light, dark, accent, &[]).expect("every pairing builds");
             for mode in [Mode::Light, Mode::Dark] {
                 let appearance =
                     Appearance { mode, contrast: Contrast::Standard, size: Default::default(), text_size: Default::default(), reduced_motion: false };
@@ -585,25 +762,37 @@ mod tests {
                 for (what, text) in [("normal", c.text.normal), ("muted", c.text.muted), ("faint", c.text.faint), ("accent", c.accent.text)] {
                     for surface in surfaces {
                         let ratio = contrast(text, surface);
-                        assert!(ratio >= 4.5, "{light}/{dark} {mode:?}: {what} text at {ratio:.2}:1");
+                        assert!(ratio >= 4.5, "{light}/{dark}/{accent} {mode:?}: {what} text at {ratio:.2}:1");
+                    }
+                }
+                // The earlier themes keep the lines they had.
+                if !dark_or_light_is_earlier(light, dark, mode) {
+                    for surface in surfaces {
+                        let ratio = contrast(c.line.focus, surface);
+                        assert!(ratio >= 3.0, "{light}/{dark}/{accent} {mode:?}: accent lines at {ratio:.2}:1");
                     }
                 }
                 let on_accent = contrast(c.text.on_accent, c.accent.solid);
-                assert!(on_accent >= 4.5, "{light}/{dark} {mode:?}: text on the accent at {on_accent:.2}:1");
+                assert!(on_accent >= 4.5, "{light}/{dark}/{accent} {mode:?}: text on the accent at {on_accent:.2}:1");
             }
         }
+    }
+
+    fn dark_or_light_is_earlier(light: &str, dark: &str, mode: Mode) -> bool {
+        let id = if mode == Mode::Light { light } else { dark };
+        PALETTES.iter().any(|p| p.id == id)
     }
 
     /// The light choice shows in light mode and the dark one in dark mode.
     #[test]
     fn each_mode_wears_its_own_choice() {
-        let def = theme("nevoa", "oceano", &[]).expect("builds");
+        let def = theme("nevoa", "oceano", OWN_ACCENT, &[]).expect("builds");
         let bg = |mode| {
             let appearance =
                 Appearance { mode, contrast: Contrast::Standard, size: Default::default(), text_size: Default::default(), reduced_motion: false };
             craft::theme::resolve(&def, appearance, None).tokens.color.surface.canvas
         };
-        let other = theme("gelo", "indigo", &[]).expect("builds");
+        let other = theme("gelo", "indigo", OWN_ACCENT, &[]).expect("builds");
         let other_bg = |mode| {
             let appearance =
                 Appearance { mode, contrast: Contrast::Standard, size: Default::default(), text_size: Default::default(), reduced_motion: false };
@@ -611,7 +800,10 @@ mod tests {
         };
         assert_ne!(bg(Mode::Light), other_bg(Mode::Light), "the light choice changes light mode");
         assert_ne!(bg(Mode::Dark), other_bg(Mode::Dark), "the dark choice changes dark mode");
-        assert_eq!(theme("unknown", "also-unknown", &[]).map(|d| d.id.clone()), theme(DEFAULT_LIGHT, DEFAULT_DARK, &[]).map(|d| d.id.clone()));
+        assert_eq!(
+            theme("unknown", "also-unknown", OWN_ACCENT, &[]).map(|d| d.id.clone()),
+            theme(DEFAULT_LIGHT, DEFAULT_DARK, OWN_ACCENT, &[]).map(|d| d.id.clone())
+        );
     }
 
     /// A theme the person made is worn in its mode, and colours that would be hard to read are refused.
@@ -626,12 +818,12 @@ mod tests {
         let saved = [mine.clone()];
         assert_eq!(known(&mine.id(), true, &saved), mine.id());
         assert_eq!(known(&mine.id(), false, &saved), DEFAULT_LIGHT, "a dark theme is not a light one");
-        let def = theme(DEFAULT_LIGHT, &mine.id(), &saved).expect("builds");
+        let def = theme(DEFAULT_LIGHT, &mine.id(), OWN_ACCENT, &saved).expect("builds");
         let appearance =
             |mode| Appearance { mode, contrast: Contrast::Standard, size: Default::default(), text_size: Default::default(), reduced_motion: false };
         let panel = craft::theme::resolve(&def, appearance(Mode::Dark), None).tokens.color.surface.panel;
         assert_eq!([panel.0[0], panel.0[1], panel.0[2]], mine.background, "dark mode wears the person's background");
-        let stock = theme(DEFAULT_LIGHT, DEFAULT_DARK, &[]).expect("builds");
+        let stock = theme(DEFAULT_LIGHT, DEFAULT_DARK, OWN_ACCENT, &[]).expect("builds");
         assert_eq!(
             craft::theme::resolve(&def, appearance(Mode::Light), None).tokens.color.surface.panel,
             craft::theme::resolve(&stock, appearance(Mode::Light), None).tokens.color.surface.panel,
