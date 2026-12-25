@@ -2609,9 +2609,6 @@ fn delete_with_a_menu_open_and_escape_closing_a_thumbnail_menu_leave_the_pages_p
     let pages = |h: &Harness<'static, MyAppApp>| h.state().session.get(h.state().views[0].id).unwrap().info.pages.len();
     assert_eq!(pages(&h), 3, "Delete with a menu open deleted pages");
     assert_eq!(h.state().views[0].selected, selected, "Delete with a menu open dropped the page selection");
-    // View is a submenu of the title bar's Menu: Escape closes one, then the other.
-    h.key_press(Key::Escape);
-    h.run_steps(3);
     h.key_press(Key::Escape);
     h.run_steps(3);
     assert!(h.query_all_by_role(egui::accesskit::Role::Menu).next().is_none(), "Escape closed the menu");

@@ -49,7 +49,7 @@ other values before changing the preference. This changes interface settings onl
 ## Interface appearance
 
 Display theme saves System, Light or Dark separately from the palette currently drawn. New
-installations still default to Light. System follows native appearance events on macOS and
+installations start in Dark with the Gray theme. System follows native appearance events on macOS and
 Windows. The native window keeps its inherited appearance in every mode; both egui style branches
 use the selected application palette, so desktop changes cannot override a manual choice.
 

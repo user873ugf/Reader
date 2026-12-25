@@ -189,10 +189,11 @@ fn click_center(h: &mut Harness<'static, MyAppApp>, c: &ControlClient, widget: &
     h.run_steps(2);
 }
 
-/// Clicks the mode tab labelled `label` with the pointer.
-fn click_tab(h: &mut Harness<'static, MyAppApp>, c: &ControlClient, label: &str) {
-    let tab = ok(h, c, "ui.inspect", json!({ "query": label, "role": "Tab" }));
-    click_center(h, c, &tab["widgets"][0]);
+/// Clicks the button labelled `label` with the pointer.
+fn click_button(h: &mut Harness<'static, MyAppApp>, c: &ControlClient, label: &str) {
+    let found = ok(h, c, "ui.inspect", json!({ "query": label, "role": "Button" }));
+    let button = found["widgets"].as_array().unwrap().iter().find(|w| w["label"] == label).expect("the button");
+    click_center(h, c, button);
 }
 
 /// Scrolls the open drop-down list with the mouse wheel until the option `label` is shown, as a
@@ -568,8 +569,10 @@ fn language_switch_preserves_document_and_command_ids() {
         let lang = i18n::Lang::from_code(code).unwrap();
         // A title without an ASCII letter shows its mnemonic after it ("ファイル(F)").
         let file = i18n::tr(lang, "File");
-        h.get_by(|n| n.role() == egui::accesskit::Role::MenuItem && n.label().is_some_and(|l| l.starts_with(file))).click();
-        h.run_steps(2);
+        for title in [i18n::tr(lang, "Menu"), file] {
+            h.get_by(|n| n.role() == egui::accesskit::Role::MenuItem && n.label().is_some_and(|l| l.starts_with(title))).click();
+            h.run_steps(2);
+        }
         // The mnemonic goes before an ellipsis: "開く(O)…".
         let open = i18n::tr(lang, "Open…").trim_end_matches('…');
         let open_row = |n: &egui_kittest::kittest::AccessKitNode<'_>| {
@@ -928,7 +931,7 @@ fn inverted_middle_drag_moves_the_view_the_way_the_pointer_goes() {
     assert!(!h.state().session.get(h.state().views[0].id).unwrap().dirty);
 }
 
-/// In a Japanese interface, the mode tabs and Preferences show Japanese labels, the command
+/// In a Japanese interface, the page bar and Preferences show Japanese labels, the command
 /// palette finds commands by their Japanese or English names or their ids, and switching back to
 /// English keeps the tabs working.
 #[test]
@@ -943,8 +946,8 @@ fn japanese_controls_and_search_keep_command_ids() {
     ok(&mut h, &c, "ui.set", json!({ "key": "language", "value": "ja" }));
     assert_eq!(ok(&mut h, &c, "ui.state", json!({}))["language"], "ja");
     h.run_steps(2);
-    click_tab(&mut h, &c, "変換");
-    assert_eq!(ok(&mut h, &c, "ui.state", json!({}))["mode"], "Convert");
+    click_button(&mut h, &c, myapp_ui_egui::i18n::tr(myapp_ui_egui::i18n::Lang::from_code("ja").unwrap(), "Edit"));
+    assert_eq!(ok(&mut h, &c, "ui.state", json!({}))["mode"], "Edit");
 
     ok(&mut h, &c, "ui.command", json!({ "id": "app.preferences" }));
     // The command sets the dialog; its content reaches the accessibility tree in the next pass.
@@ -965,11 +968,11 @@ fn japanese_controls_and_search_keep_command_ids() {
     assert_eq!(ok(&mut h, &c, "ui.state", json!({}))["documents"][0]["name"], "doc.pdf");
     ok(&mut h, &c, "ui.set", json!({ "key": "language", "value": "en" }));
     h.run_steps(2);
-    click_tab(&mut h, &c, "All tools");
-    assert_eq!(ok(&mut h, &c, "ui.state", json!({}))["mode"], "AllTools");
+    click_button(&mut h, &c, "Notes");
+    assert_eq!(ok(&mut h, &c, "ui.state", json!({}))["side_panels"]["notes_open"], true);
 }
 
-/// In a German interface, the mode tabs and Preferences show German labels, the language
+/// In a German interface, the page bar and Preferences show German labels, the language
 /// selector switches to English and back, and the command palette finds Split document by its
 /// German name, its English name or its command id.
 #[test]
@@ -980,8 +983,8 @@ fn german_preferences_and_search_keep_command_ids() {
     let (mut h, c) = harness();
     ok(&mut h, &c, "ui.set", json!({ "key": "language", "value": "de" }));
     h.run_steps(2);
-    click_tab(&mut h, &c, "Konvertieren");
-    assert_eq!(ok(&mut h, &c, "ui.state", json!({}))["mode"], "Convert");
+    click_button(&mut h, &c, myapp_ui_egui::i18n::tr(myapp_ui_egui::i18n::Lang::from_code("de").unwrap(), "Edit"));
+    assert_eq!(ok(&mut h, &c, "ui.state", json!({}))["mode"], "Edit");
     ok(&mut h, &c, "ui.command", json!({ "id": "app.preferences" }));
     h.run_steps(2);
     let prefs = ok(&mut h, &c, "ui.inspect", json!({ "query": "Sprache der Oberfläche" }));
@@ -1084,6 +1087,8 @@ fn preferences_menu_and_shortcut_allow_switching_interface_languages() {
             n.role() == egui::accesskit::Role::MenuItem && n.label().is_some_and(|l| l.starts_with(text))
         }
     };
+    h.get_by(menu_row(myapp_ui_egui::i18n::tr(ja, "Menu"))).click();
+    h.run_steps(2);
     h.get_by(menu_row(menu)).click();
     h.run_steps(2);
     // The row, not the menu's title (in Japanese 設定(T) and 設定(S)… start with the same word on macOS).
@@ -2138,4 +2143,31 @@ fn format_text_size_field_keeps_room_for_its_value() {
     assert!(size.width() >= 64.0, "the size field is {} wide: {size:?}", size.width());
     let align = h.get_by_label_contains("Alignment").rect();
     assert!(align.max.x <= h.ctx.content_rect().right(), "the alignment menu stays inside the pane: {align:?}");
+}
+
+/// Escape closes the Menu button's menu, with one of its submenus open too, by the pointer or by an accessibility click.
+#[test]
+fn escape_closes_the_menu_with_a_submenu_open() {
+    use egui::accesskit::Role;
+    let items = |h: &Harness<'static, MyAppApp>| h.query_all_by(|n| n.role() == Role::MenuItem).count();
+    for pointer in [false, true] {
+        let (mut h, c) = harness();
+        h.run_steps(2);
+        let closed = items(&h);
+        for title in ["Menu", "File"] {
+            let before = items(&h);
+            let row = h.get_by_role_and_label(Role::MenuItem, title);
+            if pointer {
+                let at = row.rect().center();
+                ok(&mut h, &c, "ui.click", json!({ "x": at.x, "y": at.y }));
+            } else {
+                row.click();
+            }
+            h.run_steps(2);
+            assert!(items(&h) > before, "{title} opened (pointer: {pointer})");
+        }
+        h.key_press(egui::Key::Escape);
+        h.run_steps(3);
+        assert_eq!(items(&h), closed, "the menu closed (pointer: {pointer})");
+    }
 }

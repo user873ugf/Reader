@@ -228,8 +228,8 @@ fn the_open_button_is_in_the_interface_language() {
     h.set_option("home", "").unwrap();
     h.set_option("language", "de").unwrap();
     h.run_steps(2);
-    assert!(h.query_by_label(&expected).is_some(), "the Open… button is in the interface language: {expected:?}");
-    assert!(h.query_by_label("Open…").is_none(), "the Open… button is not in English when the translation exists");
+    assert!(h.query_all_by_label(&expected).next().is_some(), "the Open… button is in the interface language: {expected:?}");
+    assert!(h.query_all_by_label("Open…").next().is_none(), "the Open… button is not in English when the translation exists");
 }
 
 /// #8526: the page bar's Edit button is the way into Edit a PDF and out of it, by click, key and accessibility action, and

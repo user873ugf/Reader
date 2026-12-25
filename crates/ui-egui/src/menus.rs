@@ -10,6 +10,7 @@
 use craft::keymap::{Key, Mods};
 use craft::menu::{Chord, CommandRef, Document, Gate, Item, ItemRole, ItemState, Layout, LayoutOptions, Menu, MenuBar, MenuRole, Node, Target};
 use craft::ui::runtime::commands::{FireSource, fire, resolve};
+use craft::ui::runtime::keys::{Intent, with_window_intents};
 use myapp_engine::catalog::{Availability, TOOL_GROUPS};
 use myapp_engine::commands::{self, Shortcut};
 
@@ -594,6 +595,11 @@ impl MyAppApp {
         let modal = gated(self);
         if *self.window_menu_bar != bar {
             *self.window_menu_bar = bar;
+        }
+        // The framework gives Escape to the topmost menu only while the focus is in it. The menus here are submenus,
+        // which open with the focus still in their parent, so Escape closes them all from here.
+        if craft::ui::menu::bar::is_open(&ctx) && with_window_intents(&ctx, false, |keys| keys.take(Intent::Cancel)) {
+            craft::ui::runtime::overlay::close_popups(&ctx);
         }
         craft::menu::MenuBarUi::new(&self.window_menu_bar).target(target).keyboard(!modal).icons(false).compact(true).show(ui);
     }
