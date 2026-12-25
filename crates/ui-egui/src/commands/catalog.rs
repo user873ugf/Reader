@@ -61,6 +61,7 @@ fn kind_of(id: &str) -> CommandKind {
         | "view.split"
         | "view.rulers"
         | menus::RAIL
+        | menus::LIBRARY_SIDE
         | menus::PAGE_BAR => CommandKind::Toggle,
         _ => CommandKind::Command,
     }
@@ -244,6 +245,9 @@ fn enabled(app: &MyAppApp, ctx: &egui::Context, command: &CommandRef) -> bool {
         SELECT_ALL | DELETE => has_doc || app.combine_showing() && !app.combine_draft.is_empty(),
         id if id.starts_with("view.zoom.") || id.starts_with("view.rotate.") => has_doc,
         menus::RAIL | menus::PAGE_BAR | menus::SIDEBAR | menus::REFLOW | menus::NEXT_PROFILE | menus::READING_PROFILE => has_doc,
+        menus::LIBRARY_SIDE => !has_doc,
+        menus::LARGER | menus::SMALLER => true,
+        menus::USUAL_SIZE => app.ui_scale.is_some(),
         PANEL => menus::panel(command).is_some(),
         id => enabled_id(id),
     }
@@ -266,6 +270,7 @@ fn checked(app: &MyAppApp, command: &CommandRef) -> Option<bool> {
         "view.tools_pane" => app.left_open(),
         "view.split" => app.panes.split.is_some(),
         menus::SIDEBAR => crate::side_panels::left_sidebar_open(app),
+        menus::LIBRARY_SIDE => !app.library.side_hidden,
         menus::RAIL => app.columns.is_open(crate::side_panels::PanelId::Toolbar),
         menus::PAGE_BAR => app.columns.is_open(crate::side_panels::PanelId::Navigation),
         menus::REFLOW => app.reflow_on(),

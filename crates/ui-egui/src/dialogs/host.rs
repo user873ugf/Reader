@@ -53,6 +53,8 @@ fn windows(app: &mut MyAppApp, ui: &mut egui::Ui) {
 fn results(app: &mut MyAppApp, ctx: &egui::Context) {
     // Dialogs.
     app.rename_pass(ctx);
+    #[cfg(not(target_arch = "wasm32"))]
+    app.book_rename_pass(ctx);
     app.properties_pass(ctx);
     app.page_dialogs_pass(ctx);
 

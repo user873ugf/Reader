@@ -180,13 +180,8 @@ impl MyAppApp {
         match self.session.rename_file(id, typed) {
             Ok(new) if new != old => {
                 let name = self.session.get(id).map(|d| d.name.clone()).unwrap_or_default();
-                for recent in self.recent.iter_mut().filter(|r| r.path == old) {
-                    recent.path = new.clone();
-                    recent.name = name.clone();
-                }
-                for closed in self.closed_tabs.iter_mut().filter(|p| **p == old) {
-                    *closed = new.clone();
-                }
+                #[cfg(not(target_arch = "wasm32"))]
+                self.book_moved(&old, &new);
                 // The renamed file is the version the document came from: not a change on disk.
                 #[cfg(not(target_arch = "wasm32"))]
                 self.watch.known_now(id, std::path::Path::new(&new));

@@ -12,7 +12,7 @@ use craft::ui::shell::{RecentFile, StartAction, StartPlace, StartScreen};
 use crate::{MyAppApp, panels::human_size};
 
 pub mod folders_ui;
-mod side;
+pub(crate) mod side;
 
 /// Draw the library page.
 pub fn show(app: &mut MyAppApp, ui: &mut egui::Ui) {

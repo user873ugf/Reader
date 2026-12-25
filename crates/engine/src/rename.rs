@@ -294,6 +294,38 @@ mod rooted {
     }
 }
 
+/// What to tell the user when the move to `target` failed.
+fn refused_move(e: &std::io::Error, target: &Path) -> RenameError {
+    match e.kind() {
+        std::io::ErrorKind::AlreadyExists => RenameError::Exists(target.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default()),
+        std::io::ErrorKind::PermissionDenied => RenameError::Failed("it is open in another program, or you don't have permission".into()),
+        std::io::ErrorKind::NotFound => RenameError::Failed("it is no longer where it was opened from".into()),
+        _ => RenameError::Failed(e.to_string()),
+    }
+}
+
+/// Rename the file at `current`, open in no document, to `typed` (see [`rename_target`]) in its own folder. Never replaces
+/// another file. Returns the path it has now.
+pub fn rename_closed(current: &Path, typed: &str) -> Result<PathBuf, RenameError> {
+    let Some(target) = rename_target(current, typed)? else { return Ok(current.to_path_buf()) };
+    move_no_replace(current, &target).map_err(|e| refused_move(&e, &target))?;
+    Ok(target)
+}
+
+/// The PDF `bytes` with `title` as its document title. `None` when the file keeps its bytes: it is signed (the change
+/// would void the signature), needs a password, or can't be edited.
+pub fn retitled(bytes: std::sync::Arc<Vec<u8>>, title: &str) -> Option<std::sync::Arc<Vec<u8>>> {
+    let mut session = Session::new();
+    let id = session.open("book.pdf", None, bytes, None).ok()?;
+    if session.get(id)?.is_signed() {
+        return None;
+    }
+    session.apply(id, crate::Edit::SetInfo { key: "Title".into(), value: title.to_owned() }).ok()?;
+    let out = session.save_bytes(id).ok()?;
+    session.check_save(id, &out).ok()?;
+    Some(out)
+}
+
 impl Session {
     /// Rename the file of document `id` to `typed` (see [`rename_target`]), in its own folder. The
     /// document must have a file and no unsaved changes. Returns the new path; the document keeps
@@ -333,14 +365,7 @@ impl Session {
         };
         #[cfg(not(target_os = "linux"))]
         let moved = move_no_replace(&current, &target);
-        moved.map_err(|e| match e.kind() {
-            std::io::ErrorKind::AlreadyExists => {
-                RenameError::Exists(target.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default())
-            }
-            std::io::ErrorKind::PermissionDenied => RenameError::Failed("it is open in another program, or you don't have permission".into()),
-            std::io::ErrorKind::NotFound => RenameError::Failed("it is no longer where it was opened from".into()),
-            _ => RenameError::Failed(e.to_string()),
-        })?;
+        moved.map_err(|e| refused_move(&e, &target))?;
         let path = target.to_string_lossy().into_owned();
         if let Ok(doc) = self.doc_mut(id) {
             doc.name = target.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_else(|| path.clone());

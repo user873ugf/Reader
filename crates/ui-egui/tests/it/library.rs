@@ -113,7 +113,7 @@ fn a_section_shows_its_books_and_those_of_its_subsections() {
     let mut s = session(ScriptedFiles::new(), move |app| {
         app.set_library_root(Some(&root));
     });
-    s.h.get_by_role_and_label(egui::accesskit::Role::List, "Library sections").get_by_label_contains("Novels").click();
+    s.h.get_by_role_and_label(egui::accesskit::Role::List, "Library sections").get_by_role_and_label(egui::accesskit::Role::TreeItem, "Novels").click();
     s.h.run_steps(3);
     assert_eq!(s.h.state().library.section, "Novels");
     assert_eq!(s.titles(), ["Dune", "Emma"]);
@@ -184,4 +184,96 @@ fn a_library_folder_from_settings_must_be_an_absolute_path() {
         app.apply_settings(&saved);
     });
     assert!(s.h.state().library.root.is_none());
+}
+
+/// The library's book named `file`.
+fn book(s: &Session, file: &str) -> Option<serde_json::Value> {
+    s.library()["books"].as_array().unwrap().iter().find(|b| b["path"].as_str().unwrap().ends_with(file)).cloned()
+}
+
+#[test]
+fn renaming_a_book_renames_its_file_and_title_and_keeps_its_note_and_never_replaces_another() {
+    let shelf = Shelf::new("rename");
+    let (root, notes) = (shelf.path(), shelf.0.join("app-notes"));
+    let mut s = session(ScriptedFiles::new(), move |app| {
+        app.notes.dir = Some(notes);
+        app.set_library_root(Some(&root));
+    });
+    let note = shelf.0.join("_Notes/Plato - The Republic.md");
+    std::fs::create_dir_all(note.parent().unwrap()).unwrap();
+    std::fs::write(&note, "my note").unwrap();
+    let old = book(&s, "The Republic.pdf").unwrap()["path"].as_str().unwrap().to_owned();
+    let ask = |name: &str| serde_json::json!({ "book": old, "name": name }).to_string();
+
+    std::fs::write(shelf.0.join("Plato - Taken.pdf"), b"another book").unwrap();
+    assert!(s.h.set_option("library_rename", &ask("Taken")).is_err());
+    assert_eq!(std::fs::read(shelf.0.join("Plato - Taken.pdf")).unwrap(), b"another book");
+
+    s.h.set_option("library_rename", &ask("Politeia: a new title")).unwrap();
+    s.settle();
+    let new = shelf.0.join("Plato - Politeia- a new title.pdf");
+    assert!(new.is_file() && !std::path::Path::new(&old).exists());
+    let renamed = book(&s, "Politeia- a new title.pdf").expect("the shelf shows the renamed book");
+    assert_eq!(renamed["title"], "Politeia: a new title", "the PDF's own title says so too");
+
+    // The note keeps its file, so links to it in Obsidian keep working, and still opens with the book.
+    let path = new.to_string_lossy().into_owned();
+    s.h.state_mut().open_recent(&path);
+    s.settle();
+    s.h.set_option("panel", "notes").unwrap();
+    s.settle();
+    assert_eq!(s.h.state().notes_state()["text"], "my note");
+}
+
+#[test]
+fn a_book_shows_the_cover_chosen_until_it_is_taken_off_again() {
+    let shelf = Shelf::new("cover");
+    let (root, covers) = (shelf.path(), shelf.0.join("app-covers"));
+    let mut s = session(ScriptedFiles::new(), move |app| {
+        app.library.own.dir = Some(covers);
+        app.set_library_root(Some(&root));
+    });
+    let path = book(&s, "Dune.pdf").unwrap()["path"].as_str().unwrap().to_owned();
+    let before = std::fs::read(&path).unwrap();
+    let picture = shelf.0.join("wide.png");
+    let pixels = craft_image_codecs::Image::from_u8(2000, 1000, craft_image_codecs::ChannelLayout::Rgba, vec![200; 2000 * 1000 * 4]).unwrap();
+    let png = craft_image_codecs::encode(&pixels, craft_image_codecs::Format::Png, &craft_image_codecs::EncodeOptions::default()).unwrap();
+    std::fs::write(&picture, png).unwrap();
+
+    s.h.set_option("library_cover", &serde_json::json!({ "book": path, "picture": picture }).to_string()).unwrap();
+    s.settle();
+    assert_eq!(book(&s, "Dune.pdf").unwrap()["own_cover"], true);
+    assert_eq!(std::fs::read(&path).unwrap(), before, "the book's file stays as it is");
+    std::fs::remove_file(&picture).unwrap();
+    assert!(s.h.state().library.own.get(&path).is_some_and(|c| shelf.0.join("app-covers").join(&c.file).is_file()), "the app has its own copy");
+
+    std::fs::write(&picture, b"not a picture").unwrap();
+    s.h.set_option("library_cover", &serde_json::json!({ "book": path, "picture": picture }).to_string()).unwrap();
+    s.settle();
+    assert_eq!(book(&s, "Dune.pdf").unwrap()["own_cover"], true, "a file that is no picture changes nothing");
+
+    s.h.set_option("library_cover", &serde_json::json!({ "book": path }).to_string()).unwrap();
+    assert_eq!(book(&s, "Dune.pdf").unwrap()["own_cover"], false);
+}
+
+#[test]
+fn folding_a_section_hides_its_subfolders_and_the_places_can_be_hidden() {
+    let shelf = Shelf::new("fold");
+    let root = shelf.path();
+    let mut s = session(ScriptedFiles::new(), move |app| {
+        app.set_library_root(Some(&root));
+    });
+    let list = |s: &Session, label: &str| {
+        s.h.query_by_role_and_label(egui::accesskit::Role::List, "Library sections").is_some_and(|l| l.query_by_role_and_label(egui::accesskit::Role::TreeItem, label).is_some())
+    };
+    assert!(list(&s, "Classics"));
+    s.h.set_option("library_folded", r#"["Novels"]"#).unwrap();
+    s.h.run_steps(2);
+    assert!(list(&s, "Novels") && !list(&s, "Classics"));
+    s.h.get_by_label("Hide the library folders").click();
+    s.h.run_steps(3);
+    assert!(!list(&s, "Novels"));
+    s.h.get_by_label("Show the library folders").click();
+    s.h.run_steps(3);
+    assert!(list(&s, "Novels"));
 }

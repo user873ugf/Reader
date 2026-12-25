@@ -746,19 +746,42 @@ fn colours_of(id: &str, accent: &str, custom: &[CustomTheme]) -> Option<([u8; 3]
 /// The theme the window wears with `light` and `dark` chosen, either of them MyApp's or one of `custom`, and the accent
 /// `accent` on the neutral ones: unknown ids stand for the defaults. `None` only if the pairing could not be built.
 pub fn theme(light: &str, dark: &str, accent: &str, custom: &[CustomTheme]) -> Option<Arc<ThemeDef>> {
-    // The window asks every frame: a pairing is built once and kept while it is chosen.
-    type Chosen = (String, String, String, Vec<CustomTheme>);
-    static LAST: Mutex<Option<(Chosen, Arc<ThemeDef>)>> = Mutex::new(None);
-    let mut last = LAST.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+    static LAST: Kept = Mutex::new(None);
+    kept(&LAST, light, dark, accent, custom, false)
+}
+
+/// [`theme`] for the library's shelf: the books lie on the page itself, with no card behind them.
+pub(crate) fn shelf_theme(light: &str, dark: &str, accent: &str, custom: &[CustomTheme]) -> Option<Arc<ThemeDef>> {
+    static LAST: Kept = Mutex::new(None);
+    kept(&LAST, light, dark, accent, custom, true)
+}
+
+/// A pairing's choices: light, dark, accent and the person's own themes.
+type Chosen = (String, String, String, Vec<CustomTheme>);
+/// The pairing built last. The window asks every frame: a pairing is built once and kept while it is chosen.
+type Kept = Mutex<Option<(Chosen, Arc<ThemeDef>)>>;
+
+fn kept(last: &Kept, light: &str, dark: &str, accent: &str, custom: &[CustomTheme], shelf: bool) -> Option<Arc<ThemeDef>> {
+    let mut last = last.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
     if let Some(((l, d, a, own), def)) = last.as_ref()
         && (l.as_str(), d.as_str(), a.as_str(), own.as_slice()) == (light, dark, accent, custom)
     {
         return Some(Arc::clone(def));
     }
     let (light_id, dark_id) = (known(light, false, custom), known(dark, true, custom));
-    let (light_mode, dark_mode) = (colours_of(&light_id, accent, custom)?, colours_of(&dark_id, accent, custom)?);
+    let (mut light_mode, mut dark_mode) = (colours_of(&light_id, accent, custom)?, colours_of(&dark_id, accent, custom)?);
+    if shelf {
+        for (_, mode) in [&mut light_mode, &mut dark_mode] {
+            if let Some(page) = mode.get("surface.background").cloned() {
+                for token in ["surface.raised", "surface.sunken", "line.border", "line.frame"] {
+                    mode[token] = page.clone();
+                }
+            }
+        }
+    }
     let own = [&light_id, &dark_id].into_iter().any(|id| id.starts_with(CUSTOM_PREFIX));
     let key = if own { "custom".to_owned() } else { format!("{light_id}.{dark_id}.{}", known_accent(accent)) };
+    let key = if shelf { format!("shelf.{key}") } else { key };
     let def = Arc::new(build_from(&key, light_mode, dark_mode.1)?);
     *last = Some(((light.to_owned(), dark.to_owned(), accent.to_owned(), custom.to_vec()), Arc::clone(&def)));
     Some(def)

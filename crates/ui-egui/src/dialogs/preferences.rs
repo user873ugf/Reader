@@ -1504,7 +1504,7 @@ impl Prefs<'_> {
     /// Settings › Library: the library folder, chosen or given up at once (not with the page's other changes, since
     /// choosing one opens a picker).
     fn library_page(&mut self, ui: &mut Ui) {
-        Text::new(tl!("Home shows the PDFs in this folder as a library: its subfolders are the sections, each book shows its cover, title, author and how far you read. MyApp only reads the folder; it never changes your files. Reset puts the shelf's order and cover size back and keeps the folder.")).show(ui);
+        Text::new(tl!("Home shows the PDFs in this folder as a library: its subfolders are the sections, each book shows its cover, title, author and how far you read. MyApp changes a file here only when you rename a book. Reset puts the shelf's order and cover size back and keeps the folder.")).show(ui);
         ui.add_space(6.0);
         let root = self.app.library.root.clone();
         match &root {

@@ -130,7 +130,7 @@ fn wake_of(ctx: &egui::Context) -> Wake {
 }
 
 /// A queue of the app's over the host's jobs, named `name` for its lanes.
-fn queue<K: Clone + Eq + Hash + Send + 'static, R: Send + 'static>(host: &Host, wake: &Wake, name: &'static str) -> JobQueue<K, R> {
+pub(crate) fn queue<K: Clone + Eq + Hash + Send + 'static, R: Send + 'static>(host: &Host, wake: &Wake, name: &'static str) -> JobQueue<K, R> {
     JobQueue::new(host.jobs_shared().clone(), wake.clone(), QueueOptions { name, ..QueueOptions::default() })
 }
 
@@ -260,11 +260,7 @@ impl MyAppApp {
             #[cfg(not(target_arch = "wasm32"))]
             pending_destinations: Vec::new(),
             pinned_jobs: queue(&host, &wake, "myapp-pinned-folders"),
-            library: crate::library::Library::new(
-                queue(&host, &wake, "myapp-library-scan"),
-                queue(&host, &wake, "myapp-library-books"),
-                queue(&host, &wake, "myapp-library-index"),
-            ),
+            library: crate::library::Library::new(&host, &wake),
             notes: crate::notes::Notes::new(queue(&host, &wake, "myapp-notes-find"), queue(&host, &wake, "myapp-notes-save")),
             recent_check: persist::recent_check::RecentCheck::new(queue(&host, &wake, "myapp-recent-check")),
             text_copies: queue(&host, &wake, "myapp-copy-text"),

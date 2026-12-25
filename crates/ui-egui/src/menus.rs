@@ -55,6 +55,12 @@ pub(crate) const EXTRA: &[(&str, &str, Option<Shortcut>)] = &[
     (SIDEBAR, "Left sidebar", None),
     (RAIL, "Icon rail", None),
     (PAGE_BAR, "Page bar", None),
+    // The places beside the library's shelf.
+    (LIBRARY_SIDE, "Library folders", None),
+    // The whole interface, a size up or down (Settings › General › Interface size).
+    (LARGER, "Larger interface", None),
+    (SMALLER, "Smaller interface", None),
+    (USUAL_SIZE, "Usual interface size", None),
     // The document's text reflowed in the reader's font and size, or its pages again.
     (REFLOW, "Reflow text", Some(Shortcut::cmd("4"))),
     (NEXT_PROFILE, "Next reading profile", Some(Shortcut::cmd_shift("Y"))),
@@ -62,6 +68,12 @@ pub(crate) const EXTRA: &[(&str, &str, Option<Shortcut>)] = &[
 
 /// View ▸ Reflow text: the active tab's text in one flowing column, or its pages again (`crate::reflow`).
 pub(crate) const REFLOW: &str = "view.reflow";
+/// View ▸ Library folders: hides or shows the places beside the library's shelf.
+pub(crate) const LIBRARY_SIDE: &str = "library.sidebar";
+/// View ▸ Interface size: everything the app draws, a step larger or smaller, or as the display asks.
+pub(crate) const LARGER: &str = "view.interface.larger";
+pub(crate) const SMALLER: &str = "view.interface.smaller";
+pub(crate) const USUAL_SIZE: &str = "view.interface.usual";
 /// View ▸ Reading profile ▸ Next reading profile: the active document in the next profile.
 pub(crate) const NEXT_PROFILE: &str = "view.reading_profile.next";
 /// View ▸ Reading profile ▸ a profile, `{"id": id}` (`crate::reading`).
@@ -189,9 +201,10 @@ const DISPLAY: &[&str] = &[
     "view.fit_width_scrolling",
     "view.fit_one_page",
 ];
+const INTERFACE: &[&str] = &[LARGER, SMALLER, USUAL_SIZE];
 const THEMES: &[&str] = &["view.theme.system", "view.theme.light", "view.theme.dark"];
 const SHOW_HIDE: &[&str] = &["view.rulers"];
-const PANES: &[&str] = &["view.side_panel", SIDEBAR, "view.tools_pane", RAIL, PAGE_BAR, "view.split"];
+const PANES: &[&str] = &["view.side_panel", SIDEBAR, "view.tools_pane", RAIL, PAGE_BAR, LIBRARY_SIDE, "view.split"];
 const PANE_COMMANDS: &[&str] = &["comment.list", "form.fields"];
 const MODES: &[&str] = &["view.full_screen", "view.full_screen_with_menu_bar", "view.read_mode", crate::viewer_prefs::TOGGLE];
 const PAGES: &[&str] = &[
@@ -283,6 +296,7 @@ pub(crate) fn menu_path(id: &str) -> Option<&'static [&'static str]> {
         (PANE_COMMANDS, &["View"]),
         (MODES, &["View"]),
         (THEMES, &["View", "Display theme"]),
+        (INTERFACE, &["View", "Interface size"]),
         (&["view.palette"], &["View"]),
     ];
     if id == SEP {
@@ -463,6 +477,7 @@ impl MyAppApp {
         profiles.extend(list(&[NEXT_PROFILE], &mut used));
         view.push(Node::submenu(tl!("Reading profile"), profiles));
         view.push(Node::submenu(tl!("Display theme"), list(THEMES, &mut used)));
+        view.push(Node::submenu(tl!("Interface size"), list(INTERFACE, &mut used)));
         view.push(Node::Separator);
         view.push(Node::submenu(tl!("Tools"), self.tools_menu(&used, mac)));
         view.extend(list(&["view.palette"], &mut used));

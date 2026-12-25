@@ -347,7 +347,34 @@ fn write(file: &Path, text: &str, book: &str, print: Option<u64>, dir: Option<&P
     None
 }
 
+/// The book at `old` is at `new` now: the index of `dir` finds its note there. A note kept without an entry, where the
+/// old name puts it, gets one.
+fn index_moved(old: &Path, new: &Path, library: Option<&Path>, dir: &Path) -> std::io::Result<()> {
+    let mut index = Index::read(Some(dir));
+    let key = |path: &Path| path.to_string_lossy().into_owned();
+    let note = index.by_path.remove(&key(old)).or_else(|| default_file(old, library, None)).filter(|f| f.is_file());
+    let Some(note) = note else { return Ok(()) };
+    if let Some(print) = fingerprint(new) {
+        index.by_print.insert(format!("{print:016x}"), note.clone());
+    }
+    index.by_path.insert(key(new), note);
+    index.write(dir)
+}
+
 impl MyAppApp {
+    /// The book whose file was `old` is `new` now (absolute paths): its note stays its note.
+    pub(crate) fn note_book_moved(&mut self, old: &str, new: &str) {
+        if let Some(open) = self.notes.open.as_mut().filter(|o| o.book == old) {
+            open.book = new.to_owned();
+        }
+        let library = self.library.root.clone().map(PathBuf::from);
+        if let Some(dir) = &self.notes.dir
+            && let Err(e) = index_moved(Path::new(old), Path::new(new), library.as_deref(), dir)
+        {
+            self.notify_error(e);
+        }
+    }
+
     /// The active document's book key ([`book_key`]); `None` with no document open.
     pub(crate) fn active_book(&self) -> Option<String> {
         let (_, id) = self.active_ids()?;

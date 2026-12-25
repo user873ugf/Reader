@@ -38,6 +38,10 @@ pub struct Layout {
     pub library_sort: Option<String>,
     /// The size of the library's covers.
     pub library_zoom: Option<f64>,
+    /// The library's sections whose subfolders are folded away.
+    pub library_folded: Option<Vec<String>>,
+    /// The column of places beside the library's shelf is hidden.
+    pub library_side_hidden: Option<bool>,
     pub theme: Option<ModeChoice>,
     /// The light theme's id (`crate::themes`).
     pub light_theme: Option<String>,
@@ -663,6 +667,8 @@ pub fn import_json(text: &str) -> (MyAppSettings, Vec<SectionError>) {
             library_section: r.string("library_section"),
             library_sort: r.string("library_sort"),
             library_zoom: r.typed("library_zoom"),
+            library_folded: r.list("library_folded"),
+            library_side_hidden: r.bool("library_side_hidden"),
             theme,
             light_theme: r.string("light_theme"),
             dark_theme: r.string("dark_theme"),

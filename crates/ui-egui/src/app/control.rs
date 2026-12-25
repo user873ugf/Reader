@@ -71,7 +71,7 @@ impl MyAppApp {
     /// This is the seed of the UI control channel (M3.9): the same verbs become `ui.set` calls.
     pub fn set_option(&mut self, ctx: &egui::Context, key: &str, value: &str) -> Result<(), String> {
         if key.starts_with("library_") {
-            return self.set_library_option(key, value);
+            return self.set_library_option(ctx, key, value);
         }
         if key.starts_with("note_") {
             return self.set_notes_option(key, value, ctx.input(|i| i.time));

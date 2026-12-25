@@ -183,6 +183,18 @@ impl MyAppApp {
         ctx.request_repaint();
     }
 
+    /// Draws the whole interface one of the offered sizes larger or smaller than it is now.
+    fn step_interface(&mut self, ctx: &egui::Context, larger: bool) {
+        use crate::ui_scale;
+        let system = craft::ui::runtime::env::system_text_scale(ctx).unwrap_or(1.0);
+        let now = ui_scale::drawn(self.ui_scale, system, ctx.native_pixels_per_point().unwrap_or(1.0));
+        if let Some(next) = ui_scale::step(now, larger) {
+            self.ui_scale = Some(next);
+            let message = crate::i18n::fmt(tl!("Interface size {n}%"), &[("n", &ui_scale::percent(next).to_string())]);
+            craft::ui::runtime::access::announce(ctx, message, craft::ui::runtime::access::Politeness::Polite);
+        }
+    }
+
     /// View › Reflow text and the reading profiles.
     fn run_reading_command(&mut self, fired: &Fired) {
         match fired.command.id.as_str() {
@@ -251,6 +263,10 @@ impl MyAppApp {
             crate::menus::RAIL => self.toggle_bar(ctx, crate::side_panels::PanelId::Toolbar),
             crate::menus::PAGE_BAR => self.toggle_bar(ctx, crate::side_panels::PanelId::Navigation),
             crate::menus::SIDEBAR => crate::side_panels::toggle_left_sidebar(self),
+            crate::menus::LIBRARY_SIDE => self.toggle_library_side(),
+            crate::menus::LARGER => self.step_interface(ctx, true),
+            crate::menus::SMALLER => self.step_interface(ctx, false),
+            crate::menus::USUAL_SIZE => self.ui_scale = None,
             crate::menus::REFLOW | crate::menus::NEXT_PROFILE | crate::menus::READING_PROFILE => self.run_reading_command(fired),
             "home.unpin_tool" => {
                 // PLAN: assumed params `{ "tool": <group id> }` and `MyAppApp::unpin_tool(&mut self, &str)` (pdf-chrome-w9).

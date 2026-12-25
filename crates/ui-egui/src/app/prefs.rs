@@ -130,6 +130,8 @@ impl MyAppApp {
             library_section: Some(self.library.section.clone()),
             library_sort: Some(self.library.sort.id().to_owned()),
             library_zoom: Some(self.library.zoom),
+            library_folded: Some(self.library.folded.iter().cloned().collect()),
+            library_side_hidden: Some(self.library.side_hidden),
             theme: Some(self.theme_preference),
             light_theme: Some(self.light_theme.clone()),
             dark_theme: Some(self.dark_theme.clone()),
@@ -350,6 +352,10 @@ impl MyAppApp {
         self.pinned.restore(&parsed(&s.pinned_folders).unwrap_or(serde_json::Value::Null));
         self.pinned.restore_collapsed(&parsed(&s.pinned_folders_collapsed).unwrap_or(serde_json::Value::Null));
         self.library.restore(s.library_root.as_deref(), s.library_section.as_deref(), s.library_sort.as_deref(), s.library_zoom);
+        if let Some(folded) = &s.library_folded {
+            self.library.folded = folded.iter().cloned().collect();
+        }
+        self.library.side_hidden = s.library_side_hidden.unwrap_or(self.library.side_hidden);
         if let Some(items) = &s.pinned_tools {
             let mut tools: Vec<String> = Vec::new();
             for id in items {
