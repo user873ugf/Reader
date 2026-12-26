@@ -118,8 +118,8 @@ impl MyAppApp {
         {
             return;
         }
-        // The OCR Verify screen keeps the window's toolbars and owns F8 and Shift+F8 (the next
-        // and previous word to review), so they don't show or hide the interface there.
+        // The OCR Verify screen keeps the window's toolbars and its panes, so nothing shows or
+        // hides the interface there.
         if id == crate::viewer_prefs::TOGGLE && self.ocr_verify.open {
             return;
         }
@@ -269,6 +269,7 @@ impl MyAppApp {
             crate::menus::USUAL_SIZE => self.ui_scale = None,
             crate::menus::REFLOW | crate::menus::NEXT_PROFILE | crate::menus::READING_PROFILE => self.run_reading_command(fired),
             crate::menus::TEMPLATES => self.open_paper_editor(),
+            crate::menus::PREVIEW => self.preview_template(None),
             crate::menus::PAPER_COPY => self.save_paper_copy(),
             "home.unpin_tool" => {
                 // PLAN: assumed params `{ "tool": <group id> }` and `MyAppApp::unpin_tool(&mut self, &str)` (pdf-chrome-w9).
@@ -791,8 +792,9 @@ impl MyAppApp {
                 let Some(tool) = crate::comments::CommentTool::from_command(tool) else { return Some(false) };
                 self.comment_prefs.group_tool[tool.group()] = tool;
                 self.quick_tool = crate::QuickTool::Comment(tool);
-                // Acrobat opens the Comments panel with the commenting tools, unless the user closed it.
-                if self.left_panel().is_none() && !self.comments_panel_closed {
+                // The Comments panel opens with the commenting tools, unless the user closed it or its column shows
+                // something else: the notes being written, say.
+                if self.columns.is_free_for(RightPanel::Comments.into()) && !self.comments_panel_closed {
                     self.choose_right_panel(Some(RightPanel::Comments));
                 }
                 // A text selection made before picking a markup tool is marked right away, on

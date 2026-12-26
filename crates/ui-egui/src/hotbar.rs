@@ -1,4 +1,4 @@
-//! The tools of the icon rail, with a searchable drawer that edits which commands sit on it.
+//! The tools of the icon rail, and which commands stand on it in what order (`crate::dialogs::toolbar_editor` edits them).
 use craft::behavior::IconId;
 use craft::keymap::CommandRef;
 use craft::theme::Srgba;
@@ -7,10 +7,10 @@ use craft::ui::choice::Swatch;
 use craft::ui::contract::{Bind, Entry, Props as _, Show, Sizing, Tracked};
 use craft::ui::form::SliderField;
 use craft::ui::pickers::Select;
-use craft::ui::rails::{DrawerGroup, DrawerKind, LastUsed, RailTool, SlotId, ToolRail, ToolSlot, ToolbarDrawer, apply_toolbar_edit};
+use craft::ui::rails::{LastUsed, RailTool, SlotId, ToolRail, ToolSlot};
 use craft::ui::runtime::env::UnitKind;
 use craft::ui::value_drag::SliderScale;
-use myapp_engine::commands::{COMMANDS, command};
+use myapp_engine::commands::command;
 use myapp_engine::{Edit, Rgb};
 use serde::{Deserialize, Serialize};
 
@@ -45,9 +45,15 @@ pub(crate) struct Hotbar {
     /// The tool each slot showed last.
     #[serde(skip)]
     last_used: LastUsed<String>,
-    /// Whether the drawer that edits the toolbar is open.
-    #[serde(skip)]
-    drawer_open: bool,
+    /// The app's own tools the person took off the toolbar.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub hidden: Vec<String>,
+    /// The buttons ([`ToolButton::key`]) in the person's order; the ones not named keep their usual place.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub order: Vec<String>,
+    /// The buttons a line stands after, once the person chose them.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub lines: Option<Vec<String>>,
     /// The rail's slots as last shown, written only when they change, so a settled rail repaints its last run.
     #[serde(skip)]
     rail_slots: Tracked<Vec<ToolSlot<String>>>,
@@ -59,19 +65,107 @@ pub(crate) struct Hotbar {
 impl Hotbar {
     /// Drops tool ids the command registry no longer has, and duplicates.
     pub fn normalize(&mut self) {
-        let mut seen = std::collections::HashSet::new();
-        self.tools.retain(|id| command(id).is_some() && seen.insert(id.clone()));
+        let once = |ids: &mut Vec<String>| {
+            let mut seen = std::collections::HashSet::new();
+            ids.retain(|id| command(id.trim_start_matches('@')).is_some() && seen.insert(id.clone()));
+        };
+        once(&mut self.tools);
+        once(&mut self.hidden);
+        once(&mut self.order);
+        if let Some(lines) = &mut self.lines {
+            once(lines);
+        }
+    }
+
+    /// Whether the toolbar is as the app has it by itself.
+    pub fn is_usual(&self) -> bool {
+        self.tools.is_empty() && self.hidden.is_empty() && self.order.is_empty() && self.lines.is_none()
+    }
+
+    /// Puts the toolbar back as the app has it by itself.
+    pub fn reset(&mut self) {
+        self.tools.clear();
+        self.hidden.clear();
+        self.order.clear();
+        self.lines = None;
+    }
+
+    /// Whether a button of the toolbar has the command `id`.
+    pub fn has(&self, id: &str) -> bool {
+        self.tools.iter().any(|tool| tool == id) || (is_built_in(id) && !self.hidden.iter().any(|hidden| hidden == id))
+    }
+
+    /// Puts the command `id` on the toolbar: a tool of the app's goes back to its place, any other command to the end.
+    pub fn add(&mut self, id: &str) {
+        if self.has(id) || command(id).is_none() {
+            return;
+        }
+        if is_built_in(id) {
+            self.hidden.retain(|hidden| hidden != id);
+        } else {
+            self.tools.push(id.to_owned());
+        }
+    }
+
+    /// Gives a tool that shares a button one of its own too.
+    pub fn add_alone(&mut self, id: &str) {
+        if command(id).is_some() && !self.tools.iter().any(|tool| tool == id) {
+            self.tools.push(id.to_owned());
+        }
+    }
+
+    /// Takes `tool` off the button `key`, which goes with its last tool.
+    pub fn remove(&mut self, key: &str, tool: &str) {
+        if key.starts_with('@') {
+            if !self.hidden.iter().any(|hidden| hidden == tool) {
+                self.hidden.push(tool.to_owned());
+            }
+        } else {
+            self.tools.retain(|id| id != key);
+            self.order.retain(|id| id != key);
+        }
+    }
+
+    /// Takes the command `id` off every button.
+    pub fn remove_everywhere(&mut self, id: &str) {
+        self.remove(id, id);
+        if is_built_in(id) {
+            self.remove("@", id);
+        }
+    }
+
+    /// Moves the button `key` to the place `to` counts, 0 the first.
+    pub fn move_to(&mut self, key: &str, to: usize) {
+        let mut keys: Vec<String> = buttons(self).into_iter().map(|button| button.key).collect();
+        let Some(from) = keys.iter().position(|k| k == key) else { return };
+        let moved = keys.remove(from);
+        keys.insert(to.min(keys.len()), moved);
+        self.order = keys;
+    }
+
+    /// Draws a line after the button `key`, or takes it away.
+    pub fn set_line(&mut self, key: &str, line: bool) {
+        let mut lines: Vec<String> = buttons(self).into_iter().filter(|b| b.line && b.key != key).map(|b| b.key).collect();
+        if line {
+            lines.push(key.to_owned());
+        }
+        self.lines = Some(lines);
     }
 
     /// Parse and validate a comma-separated list of command identifiers for the hotbar.
     pub fn set_tools(&mut self, value: &str) -> Result<(), String> {
-        let tools: Vec<String> = value.split(',').map(str::trim).filter(|s| !s.is_empty()).map(str::to_owned).collect();
-        if let Some(id) = tools.iter().find(|id| command(id).is_none()) {
-            return Err(format!("Unknown hotbar command: {id}"));
-        }
-        self.tools = tools;
+        self.tools = ids(value)?;
         self.normalize();
         Ok(())
+    }
+}
+
+/// The commands of a comma-separated list, each known to the registry (an `@` before a button of the app's own).
+pub(crate) fn ids(value: &str) -> Result<Vec<String>, String> {
+    let ids: Vec<String> = value.split(',').map(str::trim).filter(|id| !id.is_empty()).map(str::to_owned).collect();
+    match ids.iter().find(|id| command(id.trim_start_matches('@')).is_none()) {
+        Some(id) => Err(format!("Unknown hotbar command: {id}")),
+        None => Ok(ids),
     }
 }
 
@@ -88,6 +182,11 @@ pub(crate) fn migrate_legacy(value: &serde_json::Value) -> Vec<String> {
     };
     bar.normalize();
     bar.tools
+}
+
+/// Whether the app puts the tool `id` on the toolbar by itself.
+pub(crate) fn is_built_in(id: &str) -> bool {
+    built_in().iter().any(|button| button.tools.contains(&id))
 }
 
 fn rail_tool(id: &str) -> RailTool<String> {
@@ -120,59 +219,82 @@ fn last_used(app: &MyAppApp) -> LastUsed<String> {
     last
 }
 
-/// The built-in slots, then one slot for each of `user` commands.
-fn slots_with(app: &MyAppApp, user: &[String]) -> Vec<ToolSlot<String>> {
-    let mut slots = vec![
-        ToolSlot::new(SLOT_SELECT, vec![rail_tool(TOOL_SELECT)]),
-        ToolSlot::new(SLOT_HAND, vec![rail_tool(TOOL_HAND)]),
-        ToolSlot::ending_group(SLOT_CITE, vec![rail_tool(TOOL_CITE)]),
-    ];
+/// A button of the toolbar: a tool of the app's or a group of them, or a command the person added.
+#[derive(Clone, Debug, PartialEq)]
+pub(crate) struct ToolButton {
+    /// What the button is called in [`Hotbar::order`] and [`Hotbar::lines`]: the command's id, after an `@` for the
+    /// buttons the app has by itself.
+    pub key: String,
+    id: SlotId,
+    /// The commands behind the button; more than one open as a list.
+    pub tools: Vec<&'static str>,
+    /// A line stands after the button.
+    pub line: bool,
+}
+
+/// The buttons the app has by itself, all of their tools listed.
+pub(crate) fn built_in() -> Vec<ToolButton> {
+    let button = |id: SlotId, tools: Vec<&'static str>, line: bool| {
+        let key = format!("@{}", tools.first().copied().unwrap_or_default());
+        ToolButton { key, id, tools, line }
+    };
+    let mut buttons =
+        vec![button(SLOT_SELECT, vec![TOOL_SELECT], false), button(SLOT_HAND, vec![TOOL_HAND], false), button(SLOT_CITE, vec![TOOL_CITE], true)];
     let groups = comments::GROUPS.len();
     for (g, tools) in comments::GROUPS.iter().enumerate() {
-        let tools = tools.iter().map(|tool| rail_tool(tool.command())).collect();
-        let id = SLOT_COMMENT + g as SlotId;
         // A line after the text marks and after the shapes.
-        slots.push(if matches!(g, 2 | 7) || g + 1 == groups { ToolSlot::ending_group(id, tools) } else { ToolSlot::new(id, tools) });
+        let line = matches!(g, 2 | 7) || g + 1 == groups;
+        buttons.push(button(SLOT_COMMENT + g as SlotId, tools.iter().map(|tool| tool.command()).collect(), line));
     }
-    if app.mode == Mode::Edit || app.quick_tool == QuickTool::EditText {
-        slots.push(ToolSlot::new(SLOT_EDIT_TEXT, vec![rail_tool(TOOL_EDIT_TEXT)]));
-    }
-    // Crop is with the pages (Organize pages, Edit ▸ Pages); its button shows while it is the tool.
-    if app.quick_tool == QuickTool::Crop {
-        slots.push(ToolSlot::new(SLOT_CROP, vec![rail_tool(TOOL_CROP)]));
-    }
-    slots.push(ToolSlot::ending_group(SLOT_FILL, FILL_TOOLS.iter().map(|tool| rail_tool(tool.command())).collect()));
-    for (i, id) in user.iter().enumerate() {
-        slots.push(ToolSlot::new(SLOT_USER + i as SlotId, vec![rail_tool(id)]));
-    }
-    slots
+    buttons.push(button(SLOT_FILL, FILL_TOOLS.iter().map(|tool| tool.command()).collect(), true));
+    buttons
 }
 
-/// The toolbar's slots: the built-in tools and the user's commands.
-pub(crate) fn slots(app: &MyAppApp) -> Vec<ToolSlot<String>> {
-    slots_with(app, &app.hotbar.tools)
-}
-
-/// The registry's commands grouped by family (the id up to its first dot) for the drawer.
-fn drawer_groups() -> Vec<DrawerGroup<String>> {
-    let mut families: Vec<(&str, Vec<RailTool<String>>)> = Vec::new();
-    for spec in COMMANDS {
-        let family = spec.id.split('.').next().unwrap_or(spec.id);
-        match families.iter_mut().find(|(name, _)| *name == family) {
-            Some((_, tools)) => tools.push(rail_tool(spec.id)),
-            None => families.push((family, vec![rail_tool(spec.id)])),
+/// The buttons of the toolbar as `bar` has them, in order; a button with no tool left is not listed.
+pub(crate) fn buttons(bar: &Hotbar) -> Vec<ToolButton> {
+    let mut listed = built_in();
+    for button in &mut listed {
+        button.tools.retain(|tool| !bar.hidden.iter().any(|hidden| hidden == tool));
+    }
+    for (i, id) in bar.tools.iter().enumerate() {
+        if let Some(spec) = command(id) {
+            listed.push(ToolButton { key: id.clone(), id: SLOT_USER + i as SlotId, tools: vec![spec.id], line: false });
         }
     }
-    families
-        .into_iter()
-        .map(|(family, tools)| {
-            let mut name = family.to_owned();
-            if let Some(first) = name.get_mut(..1) {
-                first.make_ascii_uppercase();
-            }
-            DrawerGroup::new(name, tools)
-        })
-        .collect()
+    if let Some(lines) = &bar.lines {
+        for button in &mut listed {
+            button.line = lines.contains(&button.key);
+        }
+    }
+    // The ones the person placed stand in that order; one they never moved stays after the button it follows by itself.
+    let mut placed: Vec<ToolButton> = bar.order.iter().filter_map(|key| listed.iter().find(|button| button.key == *key).cloned()).collect();
+    for (i, button) in listed.iter().enumerate() {
+        if placed.iter().any(|p| p.key == button.key) {
+            continue;
+        }
+        let after = i.checked_sub(1).and_then(|before| listed.get(before)).and_then(|b| placed.iter().position(|p| p.key == b.key));
+        placed.insert(after.map_or(0, |at| at + 1), button.clone());
+    }
+    placed.retain(|button| !button.tools.is_empty());
+    placed
+}
+
+/// The toolbar's slots: the buttons as the person arranged them, with the tools that show only in their own mode.
+pub(crate) fn slots(app: &MyAppApp) -> Vec<ToolSlot<String>> {
+    let slot = |id: SlotId, tools: &[&str], line: bool| {
+        let tools = tools.iter().map(|tool| rail_tool(tool)).collect();
+        if line { ToolSlot::ending_group(id, tools) } else { ToolSlot::new(id, tools) }
+    };
+    let mut slots: Vec<ToolSlot<String>> = buttons(&app.hotbar).iter().map(|button| slot(button.id, &button.tools, button.line)).collect();
+    let before_fill = slots.iter().position(|slot| slot.id == SLOT_FILL).unwrap_or(slots.len());
+    // Crop is with the pages (Organize pages, Edit ▸ Pages); its button shows while it is the tool.
+    if app.quick_tool == QuickTool::Crop {
+        slots.insert(before_fill, slot(SLOT_CROP, &[TOOL_CROP], false));
+    }
+    if app.mode == Mode::Edit || app.quick_tool == QuickTool::EditText {
+        slots.insert(before_fill, slot(SLOT_EDIT_TEXT, &[TOOL_EDIT_TEXT], false));
+    }
+    slots
 }
 
 /// The rail's slots and last-used tools as `app` stands, taken out of the app while the rail's footer borrows it
@@ -224,70 +346,23 @@ pub(crate) fn show_rail(app: &mut MyAppApp, ui: &mut egui::Ui) {
 }
 
 /// The rail of the slots `toolbar`.
-fn rail_of<'a>(
-    toolbar: &'a Tracked<Vec<ToolSlot<String>>>,
-    current: &'a String,
-    last_used: &'a Tracked<LastUsed<String>>,
-    editing: bool,
-) -> ToolRail<'a, String> {
-    let rail = ToolRail::new(tl!("Toolbar").to_string(), toolbar, current, last_used)
+fn rail_of<'a>(toolbar: &'a Tracked<Vec<ToolSlot<String>>>, current: &'a String, last_used: &'a Tracked<LastUsed<String>>) -> ToolRail<'a, String> {
+    ToolRail::new(tl!("Toolbar").to_string(), toolbar, current, last_used)
         .edit_toolbar(tl!("Edit toolbar").to_string())
-        .edit_icon(IconId::new("settings"));
-    if editing { rail.editing() } else { rail }
+        .edit_icon(IconId::new("settings"))
 }
 
 /// [`show_rail`] over the rail's slots `toolbar` and its last-used tools `last_used`.
 fn show_rail_over(app: &mut MyAppApp, ui: &mut egui::Ui, toolbar: &Tracked<Vec<ToolSlot<String>>>, last_used: &Tracked<LastUsed<String>>) {
     let current = current_tool(app);
-    let editing = app.hotbar.drawer_open;
-    // With height to spare the tools stand in the middle of it.
-    let natural = rail_of(toolbar, &current, last_used, editing).measure_rail(ui, ui.available_width(), |ui, _footer| footer_controls(ui, app)).y;
-    ui.add_space(((ui.available_height() - natural) / 2.0).max(0.0).floor());
     // The rail ends with the window: without the height for them all the tools scroll and its foot stays in view.
-    let output = rail_of(toolbar, &current, last_used, editing).sizing(Sizing::Fill).show_rail(ui, |ui, _footer| footer_controls(ui, app));
+    let output = rail_of(toolbar, &current, last_used).sizing(Sizing::Fill).show_rail(ui, |ui, _footer| footer_controls(ui, app));
     if let Some(next) = output.last_used {
         app.hotbar.last_used = next;
     }
     // A click by the pointer or by keyboard activation.
     if output.edit_toolbar.as_ref().is_some_and(craft::ui::contract::clicked) {
-        app.hotbar.drawer_open = true;
-    }
-    if !app.hotbar.drawer_open {
-        return;
-    }
-    let groups = drawer_groups();
-    let toolbar: &[ToolSlot<String>] = toolbar;
-    let mut drawer = ToolbarDrawer::new(output.response.rect, &groups, toolbar, output.dropped)
-        .kind(DrawerKind::Searchable)
-        // A tool held only inside a group stays draggable, so it can get a slot of its own (L-323).
-        .grouped_tools_drag();
-    // The pass a drop adds a slot lays the Edit Toolbar button out anew and has no response for it yet: the drawer
-    // stays open, anchored to the rail, and finds its opener again next pass.
-    if let Some(opener) = output.edit_toolbar.as_ref() {
-        drawer = drawer.opened_by(opener);
-    }
-    let drawer = drawer.show(ui);
-    let defaults = slots_with(app, &[]);
-    let mut edited: Option<Vec<ToolSlot<String>>> = None;
-    for edit in &drawer.edits {
-        let base = edited.as_deref().unwrap_or(toolbar);
-        edited = Some(apply_toolbar_edit(base, edit, &defaults));
-    }
-    if let Some(edited) = edited {
-        // Built-in slots are not the user's list; only commands the registry has are kept.
-        app.hotbar.tools = edited
-            .iter()
-            .filter(|slot| !defaults.iter().any(|built_in| built_in.id == slot.id))
-            .flat_map(|slot| slot.tools.iter())
-            .map(|tool| tool.id.clone())
-            .collect();
-        app.hotbar.normalize();
-    }
-    if let Some(id) = drawer.select {
-        app.execute(ui.ctx(), &id);
-    }
-    if drawer.closed {
-        app.hotbar.drawer_open = false;
+        app.open_toolbar_editor();
     }
 }
 
@@ -555,6 +630,33 @@ fn comment_controls(ui: &mut egui::Ui, app: &mut MyAppApp, tool: comments::Comme
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn keys(bar: &Hotbar) -> Vec<String> {
+        buttons(bar).into_iter().map(|button| button.key).collect()
+    }
+
+    /// What the editor does to the toolbar: a moved button stays where it was put when others come and go, a button goes
+    /// with its last tool, and adding the tool again brings it back to its place.
+    #[test]
+    fn the_toolbar_keeps_the_persons_order_as_tools_come_and_go() {
+        let mut bar = Hotbar::default();
+        let usual = keys(&bar);
+        bar.add("page.rotate");
+        assert_eq!(keys(&bar).last().map(String::as_str), Some("page.rotate"), "an added command stands last");
+        bar.move_to("page.rotate", 0);
+        assert_eq!(keys(&bar).first().map(String::as_str), Some("page.rotate"));
+
+        bar.remove("@view.hand_tool", "view.hand_tool");
+        assert!(!bar.has("view.hand_tool") && !keys(&bar).contains(&"@view.hand_tool".to_owned()));
+        bar.remove("@comment.highlight", "comment.highlight");
+        assert!(keys(&bar).contains(&"@comment.highlight".to_owned()), "the group keeps its other tool");
+        bar.add("view.hand_tool");
+        bar.add("comment.highlight");
+        assert_eq!(keys(&bar)[1..], usual, "the tools are back in their places, under the moved button");
+
+        bar.reset();
+        assert_eq!(keys(&bar), usual);
+    }
 
     /// An old `hotbar` object keeps its tools and drops its place and size.
     #[test]

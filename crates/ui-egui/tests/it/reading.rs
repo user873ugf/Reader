@@ -32,7 +32,7 @@ fn shown_colors(h: &Harness<'static, MyAppApp>) -> Option<ReadingColors> {
 fn menu_row(h: &mut Harness<'static, MyAppApp>, path: &[&str]) {
     crate::support::open_menu(h, path[0]);
     for label in &path[1..] {
-        h.get_by(|n| n.label().as_deref() == Some(*label) && n.role() != Role::Label).click();
+        h.get_by(|n| n.label().as_deref() == Some(*label) && !matches!(n.role(), Role::Label | Role::Button)).click();
         h.run_steps(3);
     }
 }
@@ -69,7 +69,7 @@ fn the_reflow_view_shows_the_text_and_goes_back_to_its_page() {
 fn a_reading_profile_picked_for_a_file_comes_back_with_it() {
     let mut h = harness(|app| open(app, "/books/a.pdf"));
     assert_eq!(shown_colors(&h), Some(ReadingColors::default()), "the default profile is Off");
-    menu_row(&mut h, &["View", "Reading profile", "Night"]);
+    menu_row(&mut h, &["View", "Paper", "Night"]);
     let night = shown_colors(&h).expect("a document");
     assert!(night.params.is_some_and(|p| p.background != [255, 255, 255]), "Night darkens the page");
     let saved = h.state().settings_snapshot();
@@ -93,25 +93,29 @@ fn custom_colours_save_as_a_named_profile() {
         open(app, "/books/a.pdf");
         app.set_option(&egui::Context::default(), "dialog", "preferences").unwrap();
     });
-    crate::support::settings_tab(&mut h, "Reading");
-    h.get_by_role_and_label(Role::ComboBox, "Reading colours").click();
+    crate::support::settings_tab(&mut h, "Paper");
+    h.get_by_role_and_label(Role::ComboBox, "Paper theme").click();
     h.run_steps(3);
     h.get_all_by_label("Custom").last().expect("the Custom option").click();
     h.run_steps(3);
-    h.get_by_role_and_label(Role::TextInput, "New profile name").click();
-    h.run_steps(2);
-    h.get_by_role_and_label(Role::TextInput, "New profile name").type_text("Evening");
+    h.get_by_role_and_label(Role::TextInput, "Name of the new theme").scroll_to_me();
     h.run_steps(3);
-    h.get_by_label("Save the custom colours as a profile").click();
+    h.get_by_role_and_label(Role::TextInput, "Name of the new theme").click();
+    h.run_steps(2);
+    h.get_by_role_and_label(Role::TextInput, "Name of the new theme").type_text("Evening");
+    h.run_steps(3);
+    h.get_by_label("Save the custom colours as a theme").scroll_to_me();
+    h.run_steps(3);
+    h.get_by_label("Save the custom colours as a theme").click();
     h.run_steps(3);
     h.get_by_label("OK").click();
     h.run_steps(3);
     let custom = h.state().reading_colors;
     assert_eq!(h.state().reading_profiles, vec![ReadingProfile { name: "Evening".into(), colors: custom, typography: None }]);
     crate::support::open_menu(&mut h, "View");
-    h.get_by(|n| n.label().as_deref() == Some("Reading profile") && n.role() != Role::Label).click();
+    h.get_by(|n| n.label().as_deref() == Some("Paper") && n.role() == Role::MenuItem).click();
     h.run_steps(3);
-    assert!(h.query_by_label("Evening").is_some(), "View ▸ Reading profile lists it");
+    assert!(h.query_by_label("Evening").is_some(), "View ▸ Paper lists it");
 }
 
 /// Changing a colour in Settings leaves the panels where the person arranged them. Every change used to put the
@@ -125,11 +129,25 @@ fn a_colour_change_in_settings_leaves_the_panels_as_arranged() {
         app.set_option(&egui::Context::default(), "dialog", "preferences").unwrap();
     });
     let before = h.state().settings_snapshot().panels;
-    crate::support::settings_tab(&mut h, "Reading");
-    h.get_by_role_and_label(Role::ComboBox, "Reading colours").click();
+    crate::support::settings_tab(&mut h, "Paper");
+    h.get_by_role_and_label(Role::ComboBox, "Paper theme").click();
     h.run_steps(3);
     h.get_all_by_label("Sepia").last().expect("the Sepia option").click();
     h.run_steps(3);
     assert_ne!(shown_colors(&h), Some(ReadingColors::default()), "the colours apply");
     assert_eq!(h.state().settings_snapshot().panels, before, "the panels stay as they were");
+}
+
+/// A row of the bar's Paper menu shows the open document in that profile, and marks it as the one chosen.
+#[test]
+fn the_paper_menu_shows_the_document_in_the_profile_pressed() {
+    let mut h = harness(|app| open(app, "/books/a.pdf"));
+    for name in ["Sepia", "Night"] {
+        let before = shown_colors(&h);
+        h.get_by_role_and_label(Role::Button, "Paper").click();
+        h.run_steps(4);
+        h.get_by(|n| n.label().as_deref() == Some(name) && n.role() != Role::Label).click();
+        h.run_steps(4);
+        assert_ne!(shown_colors(&h), before, "{name} changes the page's colours");
+    }
 }

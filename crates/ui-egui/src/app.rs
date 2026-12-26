@@ -333,6 +333,7 @@ impl MyAppApp {
             colour_picks: Default::default(),
             hotbar: Default::default(),
             shortcut_overrides: Default::default(),
+            keys_in_effect: None,
             // A fresh install follows the desktop's appearance (#1248); saved settings override.
             theme_preference: craft::theme::ModeChoice::Dark,
             light_theme: crate::themes::DEFAULT_LIGHT.to_string(),
@@ -543,6 +544,7 @@ impl MyAppApp {
             initials: None,
             sign_graphic: sign_ui::SignGraphic::Name,
             comment_props: None,
+            toolbar_editor: false,
             paper_editor: None,
             redact_prefs: RedactPrefs::default(),
             redact_defaults: RedactPrefs::default(),
@@ -714,6 +716,7 @@ impl MyAppApp {
             || self.pending_link.is_some()
             || self.pending_remote_link.is_some()
             || self.preferences.is_some()
+            || self.toolbar_editor
             || self.paper_editor.is_some()
             || self.shortcuts.is_some()
             || self.redact_props.is_some()

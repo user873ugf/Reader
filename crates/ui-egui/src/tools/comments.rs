@@ -42,7 +42,11 @@ use bridge::hover_tip;
 /// The comment thread of the annotation at `(page, index)`: the key the Comments panel files it under.
 pub use bridge::thread_id;
 pub(crate) use bridge::{PageMap, delete_selected, id_of, key_of, kind_of, parts, pdf_date_seconds, rgb8};
-pub(crate) use colours::{RecentColours, border_choice, fill_choice, palette, to_rgb};
+use colours::usual_marks;
+pub(crate) use colours::{
+    MAX_MARKS, RecentColours, border_choice, colour_dot, colour_name, fill_choice, mark_bytes, mark_names, mark_of, mark_rgb, palette, swatch_bytes,
+    to_rgb, to_srgba,
+};
 pub(crate) use composer::composer;
 pub(crate) use geometry::caret_snap;
 pub(crate) use geometry::page_rotation;
@@ -278,7 +282,7 @@ impl CommentTool {
     }
 
     /// Text comments may have no border while retaining visible text or fill.
-    fn min_width(self) -> f64 {
+    pub(crate) fn min_width(self) -> f64 {
         if matches!(self, Self::TextBox | Self::Callout) { 0.0 } else { 0.5 }
     }
 
@@ -365,6 +369,8 @@ pub struct CommentPrefs {
     pub pinned: bool,
     /// The tool each flyout group shows (the last one used).
     pub group_tool: [CommentTool; GROUPS.len()],
+    /// The colours the highlighter offers.
+    pub marks: Vec<[u8; 3]>,
     /// Hide hover previews on highlight annotations when they contain no comment text beyond the author.
     pub hide_empty_highlight_hover: bool,
 }
@@ -377,6 +383,7 @@ impl Default for CommentPrefs {
             font_sizes: ALL.iter().filter_map(|t| t.default_font_size().map(|s| (*t, s))).collect(),
             pinned: false,
             group_tool: GROUPS.map(|group| group.first().copied().unwrap_or(CommentTool::Note)),
+            marks: usual_marks(),
             hide_empty_highlight_hover: false,
         }
     }
@@ -390,6 +397,17 @@ impl CommentPrefs {
     /// Every tool with its current default style (the persisted settings read this).
     pub fn styles(&self) -> impl Iterator<Item = (CommentTool, &Style)> {
         self.styles.iter().map(|(t, s)| (*t, s))
+    }
+
+    /// The colours the highlighter offers: each once, and at least one.
+    pub(crate) fn set_marks(&mut self, marks: Vec<[u8; 3]>) {
+        let mut kept: Vec<[u8; 3]> = Vec::new();
+        for mark in marks {
+            if !kept.contains(&mark) && kept.len() < MAX_MARKS {
+                kept.push(mark);
+            }
+        }
+        self.marks = if kept.is_empty() { usual_marks() } else { kept };
     }
 
     pub fn set_color(&mut self, tool: CommentTool, c: Rgb) {

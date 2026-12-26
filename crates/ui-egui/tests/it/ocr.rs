@@ -429,8 +429,8 @@ fn ocr_verify_screen_controls_keyboard_and_accept() {
     }
     h.run_steps(3);
     assert_eq!(h.state().ocr_verify.phase, Phase::ReviewReady);
-    // F8 walks to the Low-band word; the inspector shows it.
-    h.key_press(egui::Key::F8);
+    // Ctrl+J walks to the Low-band word; the inspector shows it.
+    h.key_press_modifiers(egui::Modifiers::COMMAND, egui::Key::J);
     h.run_steps(2);
     assert_eq!(h.state().ocr_verify.selected, Some((0, 0)));
     h.get_by_label("Remove").click();
@@ -457,7 +457,7 @@ fn ocr_verify_screen_controls_keyboard_and_accept() {
     assert!(toast.contains("one undoable step"), "{toast}");
 }
 
-/// F8 with nothing to review is a no-op: the walk never invents a selection. The recognition is
+/// Ctrl+J with nothing to review is a no-op: the walk never invents a selection. The recognition is
 /// loaded directly (no models needed).
 #[test]
 fn ocr_verify_screen_empty_walk() {
@@ -480,8 +480,8 @@ fn ocr_verify_screen_empty_walk() {
         app.ocr_verify.load(id, job.guard.clone(), vec![page]);
     }
     h.run_steps(3);
-    // Nothing asks for review: F8 selects nothing instead of wrapping into an error.
-    h.key_press(egui::Key::F8);
+    // Nothing asks for review: Ctrl+J selects nothing instead of wrapping into an error.
+    h.key_press_modifiers(egui::Modifiers::COMMAND, egui::Key::J);
     h.run_steps(2);
     assert_eq!(h.state().ocr_verify.selected, None);
 }

@@ -440,11 +440,8 @@ fn clicking_the_page_gives_the_keyboard_back_from_a_highlight_note() {
     // A click on an empty part of the page gives the keyboard back to the page.
     click_pt(&mut h, (250.0, 20.0));
     type_key(&mut h, egui::Key::V, "v");
-    assert_eq!(h.state().quick_tool, QuickTool::Select, "V picks the Select tool");
     assert_eq!(note(&h).as_deref(), Some("Note"), "V is not typed into the note");
-    type_key(&mut h, egui::Key::H, "h");
-    assert_eq!(h.state().quick_tool, QuickTool::Hand, "H picks the Hand tool");
-    assert_eq!(note(&h).as_deref(), Some("Note"), "nor is H");
+    h.state_mut().quick_tool = QuickTool::Hand;
     // Clicking back into the note types into it again, and the letters are text there.
     note_editor(&h).click();
     h.run_steps(2);
@@ -470,8 +467,8 @@ fn drawing_another_comment_takes_the_keyboard_from_a_highlight_note() {
     drag_pt(&mut h, (40.0, 100.0), (140.0, 40.0));
     assert_eq!(comments(&h).len(), 2);
     assert_eq!(note(&h), None, "the empty note closed");
-    type_key(&mut h, egui::Key::H, "h");
-    assert_eq!(h.state().quick_tool, QuickTool::Hand, "H picks the Hand tool");
+    pick_hand(&mut h);
+    assert_eq!(h.state().quick_tool, QuickTool::Hand, "the page has the keyboard: its keys pick the Hand tool");
     // A note with text in it stays open with its text, but lets the keyboard go.
     h.state_mut().quick_tool = QuickTool::Comment(CommentTool::Highlight);
     drag_pt(&mut h, (160.0, 100.0), (260.0, 40.0));
@@ -485,8 +482,13 @@ fn drawing_another_comment_takes_the_keyboard_from_a_highlight_note() {
     assert_eq!(comments(&h).len(), 4);
     assert_eq!(note(&h).as_deref(), Some("Note"), "a note with text stays open");
     type_key(&mut h, egui::Key::H, "h");
-    assert_eq!(h.state().quick_tool, QuickTool::Hand, "H picks the Hand tool");
     assert_eq!(note(&h).as_deref(), Some("Note"), "H is not typed into the note");
+}
+
+/// Picks the Hand tool with its keys.
+fn pick_hand(h: &mut Harness<'static, MyAppApp>) {
+    h.key_press_modifiers(egui::Modifiers::COMMAND | egui::Modifiers::SHIFT, egui::Key::D);
+    h.run_steps(2);
 }
 
 #[test]
@@ -561,6 +563,42 @@ fn selected_text_shows_actions_and_underlines_without_changing_tools() {
     assert_eq!(c[0].subtype, "Underline");
     assert!(h.state().views[0].selected_text().is_none());
     assert_eq!(h.state().quick_tool, QuickTool::Select);
+}
+
+/// Chosen words are marked in the colour of the dot pressed, a dot over the page changes what the highlighter draws in,
+/// and the colours are the person's own, kept with the settings.
+#[test]
+fn highlights_take_the_colour_of_the_dot_pressed() {
+    let mut h = harness(|_| {});
+    let mark = |h: &mut Harness<'static, MyAppApp>, name: &str| {
+        h.state_mut().views[0].select_text(0, 4, 8);
+        h.run_steps(3);
+        h.get_by_role_and_label(Role::Group, "Selection").get_by_label(name).click();
+        h.run_steps(3);
+        let made = comments(h).last().expect("a highlight").clone();
+        assert_eq!(made.subtype, "Highlight");
+        made.color.expect("a colour")
+    };
+    let green = mark(&mut h, "Highlight in Green");
+    let pink = mark(&mut h, "Highlight in Pink");
+    assert!(green[1] > green[0] && green[1] > green[2], "{green:?} is a green");
+    assert!(pink[0] > pink[1] && pink[2] > pink[1], "{pink:?} is a pink");
+
+    h.execute("comment.highlight");
+    h.run_steps(3);
+    h.get_by_role_and_label(Role::Group, "Colour of the marks").get_by_label("Green").click();
+    h.run_steps(3);
+    h.state_mut().quick_tool = QuickTool::Select;
+    h.run_steps(2);
+    assert_eq!(mark(&mut h, "Highlight"), green, "the highlighter keeps the colour of the bar");
+
+    h.set_option("mark-colours", "#0000ff").unwrap();
+    h.run_steps(3);
+    let saved = h.state().settings_snapshot();
+    let mut again = harness(move |app| app.apply_settings(&saved));
+    again.state_mut().views[0].select_text(0, 4, 8);
+    again.run_steps(3);
+    assert!(again.query_by_label("Highlight in Green").is_none(), "only the person's own colours are offered");
 }
 
 #[test]
@@ -4486,40 +4524,36 @@ fn freehand_highlighter_draws_translucent_yellow_ink() {
     assert!(h.state().views[0].session.comments.selection().is_empty());
 }
 
-/// The rail drawer's search field: a `TextField::search`, which reports a text input named for the
-/// search (the framework has no separate search role).
-fn drawer_search<'a>(h: &'a Harness<'static, MyAppApp>) -> Option<egui_kittest::Node<'a>> {
-    h.query_all_by(|n| n.role() == Role::TextInput && n.label().is_some_and(|l| l.to_lowercase().contains("search"))).next()
+/// The search field of the toolbar editor.
+fn editor_search<'a>(h: &'a Harness<'static, MyAppApp>) -> Option<egui_kittest::Node<'a>> {
+    h.query_all_by(|n| n.role() == Role::TextInput && n.label().is_some_and(|l| l == "Search the tools")).next()
 }
 
+/// The gear opens the toolbar editor, where a search finds a tool that shares a button and gives it one of its own, and
+/// another tool is taken off; the toolbar keeps both across a restart.
 #[test]
-fn hotbar_picker_adds_and_runs_freehand_highlight() {
+fn the_toolbar_editor_adds_and_removes_tools() {
     let mut h = harness(|_| {});
     h.get_by_label("Edit toolbar").click();
     h.run_steps(3);
-    drawer_search(&h).expect("the drawer's search field").click();
-    h.run_steps(2);
-    drawer_search(&h).expect("the drawer's search field").type_text("freehand");
-    h.run_steps(3);
-    let drag_to_rail = |h: &mut Harness<'static, MyAppApp>, label: &str| {
-        let from = h.get_by_role_and_label(Role::ListItem, label).rect().center();
-        let opener = h.get_by_label("Edit toolbar").rect().center();
-        // A new slot is created by dropping on the leading third of an existing slot.
-        let slot = h
-            .query_all_by_role_and_label(Role::Button, "Select")
-            .find(|button| (button.rect().center().x - opener.x).abs() < 8.0)
-            .expect("the rail's Select slot")
-            .rect();
-        let to = egui::pos2(slot.center().x, slot.top() + slot.height() * 0.1);
-        drag(h, from, to);
+    for name in ["Freehand-Highlight", "Draw freehand"] {
+        let alone = format!("Give {name} a button of its own");
+        h.get_by_label(&alone).scroll_to_me();
         h.run_steps(3);
-    };
-    drag_to_rail(&mut h, "Freehand-Highlight");
-    drag_to_rail(&mut h, "Draw freehand");
-    // The drawer stays open after adding a tool; the opener closes it.
-    assert!(drawer_search(&h).is_some(), "the drawer stays open");
-    h.get_by_label("Edit toolbar").click();
+        h.get_by_label(&alone).click();
+        h.run_steps(3);
+    }
+    editor_search(&h).expect("the editor's search field").click();
+    h.run_steps(2);
+    editor_search(&h).expect("the editor's search field").type_text("draw an oval");
     h.run_steps(3);
+    h.get_all_by_label("Take Draw an oval off the toolbar").last().expect("the tool's switch").click();
+    h.run_steps(3);
+    h.get_by_label("Add Draw an oval to the toolbar");
+    h.get_by_label("Done").click();
+    h.run_steps(3);
+    assert!(editor_search(&h).is_none(), "Done closes the editor");
+    assert!(h.query_by_role_and_label(Role::Button, "Draw an oval").is_none(), "the oval is off the toolbar");
     // The slots are kept across a restart.
     let saved = h.state().settings_snapshot();
     drop(h);
@@ -5224,27 +5258,25 @@ fn edit_copy_is_off_for_a_selected_comment_while_preparing_a_form() {
     assert!(crate::support::menu_row(&h, "Copy").accesskit_node().is_disabled(), "Edit ▸ Copy is greyed out while preparing a form");
 }
 
-/// Full screen hides the rail and its drawer, which don't come back with the rail: back from full
-/// screen, a Delete on the pass that shows the rail again removes the selected comment with
-/// nothing over it. The drawer came back, drawn after that pass's keys.
+/// The toolbar editor keeps the window to itself: a command from a native menu and a Delete wait until it closes, and
+/// then act on the page again.
 #[test]
-fn full_screen_closes_the_hotbar_tools_window() {
+fn the_toolbar_editor_keeps_commands_from_the_page_until_it_closes() {
     let mut h = selected_square();
     h.get_by_label("Edit toolbar").click();
     h.run_steps(3);
-    assert!(drawer_search(&h).is_some(), "the rail's drawer is open");
+    assert!(editor_search(&h).is_some(), "the editor is open");
     support::fire_menu(&mut h, "view.full_screen");
     h.run_steps(4);
-    assert!(h.state().full_screen(), "full screen");
-    assert!(h.query_by_label("Edit toolbar").is_none() && drawer_search(&h).is_none(), "the rail and its drawer are hidden");
-    h.run_steps(3);
-    assert!(drawer_search(&h).is_none(), "and stay hidden");
-    // Back, as a native menu's click is, between passes.
-    support::fire_menu(&mut h, "view.full_screen");
     h.key_press(egui::Key::Delete);
     h.run_steps(4);
-    assert!(!h.state().full_screen(), "back from full screen");
-    assert!(drawer_search(&h).is_none(), "the drawer didn't come back");
+    assert!(!h.state().full_screen() && editor_search(&h).is_some(), "the editor stays in front");
+    assert!(!comments(&h).is_empty(), "Delete left the comment alone");
+    h.key_press(egui::Key::Escape);
+    h.run_steps(4);
+    assert!(editor_search(&h).is_none(), "Escape closes it");
+    h.key_press(egui::Key::Delete);
+    h.run_steps(4);
     assert!(comments(&h).is_empty(), "Delete removed the comment");
 }
 

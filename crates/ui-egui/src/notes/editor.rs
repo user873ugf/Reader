@@ -20,10 +20,11 @@ use egui::{Align2, Color32, CornerRadius, Rect, Response, Sense, Shape, Stroke, 
 use super::NotesStyle;
 use super::blocks::{self, Embed, Kind};
 use super::cite::Target;
+use super::cite_look::{CiteLook, PageInks};
 use super::embeds::{self, Embeds, WebPage};
 use super::markdown::{self, Block, Edited, Wrap};
-use super::page::{self, BOX_PAD, Drawing, Page, PartAt};
-use super::panel::{Inks, editor_id, select, selection};
+use super::page::{self, Drawing, Page, PartAt};
+use super::panel::{Inks, editor_id, select, selection, title_id};
 
 /// The room beside the page for the blocks' handles.
 const GUTTER: f32 = 40.0;
@@ -56,6 +57,14 @@ const TURNS: [Block; 13] = [
     Block::Formula,
     Block::Divider,
 ];
+
+/// Where the note's text stands in a panel `room` wide: from its left edge, and its width. The room at both sides is the
+/// same, with place for the handles.
+pub(super) fn column(room: f32, style: &NotesStyle) -> (f32, f32) {
+    let margin = (room * style.margin).max(GUTTER);
+    let width = (room - 2.0 * margin).min(style.width).max(80.0);
+    (((room - width) * 0.5).max(GUTTER), width)
+}
 
 /// A cell of a table being typed in.
 #[derive(Clone, Debug)]
@@ -97,6 +106,13 @@ pub(crate) struct State {
     page: Option<(u64, Arc<Page>)>,
 }
 
+impl State {
+    /// The note's file is `file` now: its undo history stays.
+    pub(crate) fn renamed(&mut self, file: &Path) {
+        self.note = Some(file.to_path_buf());
+    }
+}
+
 /// What the note asks the app for, done once the panel is drawn.
 #[derive(Debug)]
 pub(super) enum Ask {
@@ -122,6 +138,8 @@ pub(super) struct Editor<'a> {
     pub style: &'a NotesStyle,
     pub file: Option<&'a Path>,
     pub reading: bool,
+    /// The colours of the book's page.
+    pub page: Option<PageInks>,
     pub state: &'a mut State,
     pub embeds: &'a mut Embeds,
 }
@@ -167,7 +185,7 @@ fn held_keys() -> egui::Id {
 pub(crate) fn hold_caret_keys(ctx: &egui::Context, raw: &mut egui::RawInput) {
     let Some(focused) = ctx.memory(|m| m.focused()) else { return };
     let cell = ctx.data(|d| d.get_temp::<egui::Id>(cell_field()));
-    if focused != editor_id() && Some(focused) != cell {
+    if focused != editor_id() && focused != title_id() && Some(focused) != cell {
         return;
     }
     let mut held = Vec::new();
@@ -201,7 +219,7 @@ fn over_text() -> Sense {
 }
 
 /// Leaves the keys with the field `id` that `had` them, in a pass that draws it disabled.
-fn keep_focus(ui: &Ui, id: egui::Id, had: bool) {
+pub(super) fn keep_focus(ui: &Ui, id: egui::Id, had: bool) {
     if had && !ui.is_enabled() {
         let layer = ui.layer_id();
         ui.ctx().memory_mut(|m| {
@@ -255,7 +273,7 @@ fn fold_mark(ui: &Ui, at: egui::Pos2, open: bool, ink: Color32) {
 impl Editor<'_> {
     pub fn show(mut self, ui: &mut Ui) -> Out {
         let ctx = ui.ctx().clone();
-        let inks = Inks::of(ui, self.style);
+        let inks = Inks::of(ui, self.style, self.page);
         let mut out = Out::default();
         if self.state.note.as_deref() != self.file {
             // Another note: its own undo history, and no caret yet.
@@ -271,9 +289,8 @@ impl Editor<'_> {
             self.state.left = ctx.input(|i| i.key_pressed(egui::Key::ArrowLeft));
             self.state.stepped = false;
         }
-        let gutter = if self.reading { 4.0 } else { GUTTER };
         let full = ui.available_rect_before_wrap();
-        let width = (full.width() - gutter - 4.0).min(self.style.width).max(80.0);
+        let (left, width) = column(full.width(), self.style);
         if writing && let Some(edit) = self.keys(&ctx) {
             self.text.clone_from(&edit.text);
             select(&ctx, edit.anchor, edit.caret);
@@ -287,8 +304,9 @@ impl Editor<'_> {
         }
         let page = self.page(ui, inks, width);
         // The grounds of boxes lie under the words.
-        let ground: Vec<_> = page.parts.iter().map(|_| ui.painter().add(Shape::Noop)).collect();
-        let origin = pos2(full.left() + gutter, full.top());
+        let ground: Vec<_> = (0..page.parts.len() + 4).map(|_| ui.painter().add(Shape::Noop)).collect();
+        let origin = pos2(full.left() + left, full.top());
+        let before = out.ask.is_none().then(|| self.text.clone());
         let had_focus = focused;
         let response = {
             let rect = Rect::from_min_size(origin, vec2(width, page.size().y.max(self.style.size * 2.0)));
@@ -340,8 +358,14 @@ impl Editor<'_> {
         let tail = Rect::from_min_size(pos2(full.left(), bottom), vec2(full.width(), (full.bottom() - bottom).max(self.style.size * 6.0)));
         ui.allocate_rect(Rect::from_min_max(full.min, pos2(full.right(), tail.bottom())), Sense::hover());
         if out.changed {
-            // The blocks below are drawn from the page as it was: the next pass has the new one.
             ctx.request_repaint();
+            // What the blocks have beside their words is drawn for the page as it is now, so nothing blinks or stands
+            // where the words were.
+            if let Some(before) = before {
+                self.state.lit = self.state.lit.map(|c| markdown::byte_of(self.text, markdown::char_of(&before, c.min(before.len()))));
+                let page = self.page(ui, inks, width);
+                self.dress_all(ui, &page, (origin, width), &ground, inks);
+            }
             self.typed(&ctx, &mut out);
             return out;
         }
@@ -358,15 +382,8 @@ impl Editor<'_> {
                 out.ask = Some(Ask::Edit(Edited { text, anchor: end, caret: end }));
             }
         }
-        let clip = ui.clip_rect();
-        for (index, (part, under)) in page.parts.iter().zip(&ground).enumerate() {
-            let rect = Rect::from_min_max(origin + vec2(0.0, part.top), origin + vec2(width, part.bottom));
-            if !rect.expand(40.0).intersects(clip) {
-                continue;
-            }
-            if let Some(ask) = self.dress(ui, &page, index, rect, *under, inks) {
-                out.ask = Some(ask);
-            }
+        if let Some(ask) = self.dress_all(ui, &page, (origin, width), &ground, inks) {
+            out.ask = Some(ask);
         }
         if writing {
             if let Some(ask) = self.handles(ui, &page, origin, width, inks) {
@@ -386,6 +403,26 @@ impl Editor<'_> {
         out
     }
 
+    /// [`Self::dress`] for every block in sight.
+    fn dress_all(
+        &mut self,
+        ui: &mut Ui,
+        page: &Page,
+        (origin, width): (egui::Pos2, f32),
+        ground: &[egui::layers::ShapeIdx],
+        inks: Inks,
+    ) -> Option<Ask> {
+        let clip = ui.clip_rect();
+        let mut asked = None;
+        for (index, (part, under)) in page.parts.iter().zip(ground).enumerate() {
+            let rect = Rect::from_min_max(origin + vec2(0.0, part.top), origin + vec2(width, part.bottom));
+            if rect.expand(40.0).intersects(clip) {
+                asked = self.dress(ui, page, index, rect, *under, inks).or(asked);
+            }
+        }
+        asked
+    }
+
     /// The page for the text as it is, kept while nothing about it changes.
     fn page(&mut self, ui: &Ui, inks: Inks, width: f32) -> Arc<Page> {
         let mut hasher = std::hash::DefaultHasher::new();
@@ -396,7 +433,7 @@ impl Editor<'_> {
         for n in [self.style.size, self.style.spacing, width, ui.pixels_per_point()] {
             n.to_bits().hash(&mut hasher);
         }
-        self.style.mono.hash(&mut hasher);
+        (self.style.mono, self.style.cite).hash(&mut hasher);
         self.style.face.hash(&mut hasher);
         inks.hash(&mut hasher);
         let mut heights: Vec<(u64, u32)> = self.state.heights.iter().map(|(k, h)| (*k, h.to_bits())).collect();
@@ -723,14 +760,36 @@ impl Editor<'_> {
     ) -> Option<Ask> {
         let part = page.parts.get(index)?;
         let source = self.text.get(part.part.range.clone())?;
-        let tint = if part.cites { inks.quote } else { page::box_colour(name, inks) };
-        let ground = Shape::rect_filled(rect, CornerRadius::same(6), tint.gamma_multiply(0.10));
-        ui.painter().set(under, ground);
-        ui.painter().rect_filled(Rect::from_min_size(rect.min, vec2(3.0, rect.height())), CornerRadius::same(2), tint);
-        let first = page.lines.get(part.lines.start)?;
+        let tint = if part.cites { inks.cite.tint } else { page::box_colour(name, inks) };
         let size = self.style.size;
+        let bar = Rect::from_min_size(rect.min, vec2(3.0, rect.height()));
+        let fill = |ground: Color32| Shape::rect_filled(rect, CornerRadius::same(6), ground);
+        match self.style.cite {
+            _ if !part.cites => {
+                ui.painter().set(under, fill(tint.gamma_multiply(0.10)));
+                ui.painter().rect_filled(bar, CornerRadius::same(2), tint);
+            }
+            CiteLook::Card => {
+                ui.painter().set(under, fill(inks.cite.ground));
+                ui.painter().rect_filled(bar, CornerRadius { nw: 6, sw: 6, ne: 0, se: 0 }, tint);
+            }
+            CiteLook::Frame => {
+                ui.painter().set(under, fill(inks.cite.ground));
+                ui.painter().rect_stroke(rect, CornerRadius::same(6), Stroke::new(1.0, tint), egui::StrokeKind::Inside);
+            }
+            CiteLook::Line => {
+                ui.painter().rect_filled(bar, CornerRadius::same(2), tint);
+            }
+            CiteLook::Marks => {
+                let font = page::font(self.style, &markdown::Look { bold: true, ..Default::default() });
+                let font = egui::FontId::new(size * 3.4, font.family);
+                ui.painter().text(rect.left_top() + vec2(size * 0.3, 0.0), Align2::LEFT_TOP, "“", font, tint);
+            }
+            CiteLook::Marker => {}
+        }
+        let first = page.lines.get(part.lines.start)?;
         let title = first.range.end > first.range.start + first.lead;
-        let y = rect.top() + BOX_PAD + size * self.style.spacing * 0.5;
+        let y = rect.top() + first.top - part.top + (first.bottom - first.top).min(size * self.style.spacing) * 0.5;
         if !title {
             // A box with no title is named by its kind, as Obsidian does.
             let mut shown = name.to_owned();
@@ -1278,6 +1337,17 @@ impl Editor<'_> {
         ctx.request_repaint();
         let at = markdown::byte_of(self.text, caret);
         let Some(line) = page.line_at(at) else { return };
+        // The address after a citation's source doesn't show either: the caret steps over it.
+        let source = page.parts.iter().find(|p| p.cites && page.lines.get(p.lines.start).is_some_and(|l| l.range == line.range));
+        if let Some(shown) = source.and_then(|_| self.text[line.range.clone()].find("](")).map(|end| line.range.start + end)
+            && at > shown
+            && at < line.range.end
+        {
+            let (shown, end) = (markdown::char_of(self.text, shown), markdown::char_of(self.text, line.range.end));
+            let to = if before.is_some_and(|b| b >= end) { shown } else { end };
+            self.move_caret(ctx, to);
+            return;
+        }
         let words = line.range.start + line.lead;
         if at >= words {
             return;
@@ -1285,6 +1355,10 @@ impl Editor<'_> {
         let words_char = markdown::char_of(self.text, words);
         let left = before == Some(words_char) && self.state.left && line.range.start > 0;
         let to = if left { markdown::char_of(self.text, line.range.start - 1) } else { words_char };
+        self.move_caret(ctx, to);
+    }
+
+    fn move_caret(&mut self, ctx: &egui::Context, to: usize) {
         self.state.caret = Some(to);
         let mut kept = TextEditState::load(ctx, editor_id()).unwrap_or_default();
         kept.cursor.set_char_range(Some(CCursorRange::one(CCursor::new(to))));

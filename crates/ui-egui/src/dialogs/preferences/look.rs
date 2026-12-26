@@ -277,6 +277,30 @@ impl Prefs<'_> {
         Text::new(tl!("What is hidden stays in the menus and in the search of commands. Reset puts everything back in its usual place.")).show(ui);
     }
 
+    /// The Paper themes as small pages, a press on one making it the theme every document opens in, and buttons to the
+    /// preview on the open book and to the templates.
+    pub(super) fn paper_themes(&mut self, ui: &mut Ui) -> bool {
+        let looks = crate::reading::looks(&self.draft.reading_profiles);
+        let now = if self.draft.custom_reading_colors {
+            None
+        } else {
+            crate::reading::id_of(&self.draft.reading_profiles, self.draft.reading_colors, self.draft.reading_text.as_ref())
+        };
+        let picked = crate::dialogs::paper_preview::cards(ui, &looks, now.as_deref().unwrap_or_default());
+        ui.horizontal_wrapped(|ui| {
+            for (label, command) in
+                [(tl!("Preview on a page of the book…"), crate::menus::PREVIEW), (tl!("Paper templates…"), crate::menus::TEMPLATES)]
+            {
+                if Button::new(label).show(ui).clicks > 0 {
+                    self.asked = Some(command);
+                }
+            }
+        });
+        let Some(id) = picked else { return false };
+        self.set("appearance.reading.mode", PrefValue::Choice(id));
+        true
+    }
+
     /// The typeface of notes, and a sample of a note in the look chosen.
     pub(super) fn note_look(&mut self, ui: &mut Ui) -> bool {
         let mut changed = false;
@@ -289,7 +313,11 @@ impl Prefs<'_> {
         {
             let mut style = self.draft.notes;
             style.face = style.face.ready(ui.ctx());
-            crate::notes::panel::sample(ui, &style);
+            let page = self.app.active_look().map(|look| {
+                let (paper, words, heading) = crate::dialogs::paper_preview::inks(&look);
+                [paper, words, heading]
+            });
+            crate::notes::panel::sample(ui, &style, page);
         }
         changed
     }

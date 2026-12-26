@@ -5,23 +5,25 @@
 use std::cell::RefCell;
 use std::sync::{Arc, Mutex};
 
+use craft::behavior::IconId;
 use craft::theme::ModeChoice;
 use craft::theme::TypeRole;
 use craft::theme::color::{Rgba, Srgba};
 use craft::theme::selection::MotionChoice;
 use craft::theme::variant::Tone;
 use craft::ui::buttons::Button;
-use craft::ui::choice::Segmented;
 use craft::ui::contract::{Bind, Entry, Props as _, SaveKey, Show as _, ShowContainer as _};
 use craft::ui::dialog::{Dialog, DialogHost, DialogOutput};
-use craft::ui::display::Text;
+use craft::ui::display::{Icon, Text};
 use craft::ui::layout_components::Row;
 use craft::ui::notices::{Notice, NoticeLayout};
 use craft::ui::patterns::preferences::{
     GroupSpec, PageSpec, PrefValue, PreferencesDraft, PreferencesLayout, PreferencesModel, PreferencesPage, PreferencesState, PreferencesWords,
     RowKind, RowSpec,
 };
+use craft::ui::primitives::IconSpec;
 use craft::ui::runtime::env::{Env, Label};
+use craft::ui::runtime::requests::ColorRequest;
 use craft::ui::runtime::words::CommonWords;
 use craft::ui::sections::{DialogRole, FooterButton};
 use craft::ui::text::TextField;
@@ -29,12 +31,14 @@ use craft::window::policy::TitleBarPref;
 use egui::Ui;
 
 mod look;
+mod marks;
 
 use crate::MyAppApp;
 use crate::canvas::{Fit, PageDisplay, ViewDefaults};
 use crate::colour_picker::PickerHost;
 use crate::i18n::{self, Lang};
 use crate::scroll_speed::ScrollSpeed;
+use crate::side_panels::PanelId;
 use crate::state::Mode;
 use crate::ui_scale;
 use crate::units::Unit;
@@ -478,50 +482,90 @@ impl MyAppApp {
     }
 }
 
-/// The size the settings window opens at until the user resizes it: room for the row of tabs and one column of cards.
-const WINDOW_SIZE: egui::Vec2 = egui::vec2(820.0, 720.0);
+/// The size the settings window opens at until the user resizes it: room for the list of sections and one column of cards.
+const WINDOW_SIZE: egui::Vec2 = egui::vec2(1000.0, 740.0);
 /// The least size the settings window may be resized to.
 const WINDOW_MIN_SIZE: egui::Vec2 = egui::vec2(480.0, 360.0);
 
-/// The tabs of the settings window, left to right.
+/// The sections of the settings window, top to bottom. Each bears the name of what it sets, as the rest of the app calls it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub(crate) enum SettingsTab {
     General,
     Appearance,
-    Reading,
+    Layout,
+    Paper,
+    Notes,
+    Marks,
     Documents,
     Library,
+    FillSign,
+    Shortcuts,
     Advanced,
     About,
-    Shortcuts,
 }
 
 impl SettingsTab {
-    const ALL: [SettingsTab; 8] =
-        [Self::General, Self::Appearance, Self::Reading, Self::Documents, Self::Library, Self::Advanced, Self::About, Self::Shortcuts];
+    const ALL: [SettingsTab; 12] = [
+        Self::General,
+        Self::Appearance,
+        Self::Layout,
+        Self::Paper,
+        Self::Notes,
+        Self::Marks,
+        Self::Documents,
+        Self::Library,
+        Self::FillSign,
+        Self::Shortcuts,
+        Self::Advanced,
+        Self::About,
+    ];
 
     fn label(self) -> &'static str {
         match self {
             Self::General => tl!("General"),
             Self::Appearance => tl_ctx!("theme", "Appearance"),
-            Self::Reading => tl!("Reading"),
+            Self::Layout => tl!("Columns and toolbar"),
+            Self::Paper => tl!("Paper"),
+            Self::Notes => tl!("Notes"),
+            Self::Marks => tl!("Highlights and comments"),
             Self::Documents => tl!("Documents"),
             Self::Library => tl!("Library"),
+            Self::FillSign => tl!("Fill & Sign"),
+            Self::Shortcuts => tl!("Shortcuts"),
             Self::Advanced => tl!("Advanced"),
             Self::About => tl!("About"),
-            Self::Shortcuts => tl!("Shortcuts"),
         }
     }
 
-    /// The tab that shows page `page` (the id its `PageSpec` has); General for a page no tab names.
+    fn icon(self) -> IconId {
+        IconId::new(match self {
+            Self::General => "settings-2",
+            Self::Appearance => "layout-template",
+            Self::Layout => "columns-3",
+            Self::Paper => "palette",
+            Self::Notes => "notebook-pen",
+            Self::Marks => "highlighter",
+            Self::Documents => "file-text",
+            Self::Library => "library",
+            Self::FillSign => "signature",
+            Self::Shortcuts => "square-terminal",
+            Self::Advanced => "wrench",
+            Self::About => "circle-help",
+        })
+    }
+
+    /// The section that shows page `page` (the id its `PageSpec` has); General for a page no section names.
     pub(crate) fn holding(page: &str) -> Self {
         match page {
-            "appearance" | TEXT_PAGE | COLUMNS_PAGE | THEME_MAKER_PAGE | CUSTOM_THEMES_PAGE => Self::Appearance,
-            READING_PAGE | PROFILES_PAGE | PAPER_PAGE | REFLOW_PAGE => Self::Reading,
+            "appearance" | TEXT_PAGE | THEME_MAKER_PAGE | CUSTOM_THEMES_PAGE => Self::Appearance,
+            COLUMNS_PAGE | TOOLBAR_PAGE | BARS_PAGE => Self::Layout,
+            READING_PAGE | PROFILES_PAGE | REFLOW_PAGE => Self::Paper,
+            NOTES_PAGE => Self::Notes,
+            "comment" | MARKS_PAGE => Self::Marks,
             "documents" => Self::Documents,
-            // Notes are kept beside the library's books, so their look is set on the Library tab too.
-            LIBRARY_PAGE | NOTES_PAGE => Self::Library,
-            "comment" | "fill" | "javascript" => Self::Advanced,
+            LIBRARY_PAGE => Self::Library,
+            "fill" => Self::FillSign,
+            "javascript" => Self::Advanced,
             ABOUT_PAGE => Self::About,
             crate::dialogs::shortcuts::PAGE => Self::Shortcuts,
             #[cfg(not(target_arch = "wasm32"))]
@@ -531,24 +575,30 @@ impl SettingsTab {
     }
 }
 
-/// The id of the Library tab's page.
+/// The id of the Library section's page.
 pub(crate) const LIBRARY_PAGE: &str = "library";
-/// The id of the notes page, on the Library tab.
+/// The id of the notes page.
 pub(crate) const NOTES_PAGE: &str = "notes";
-/// The id of the About tab's page.
+/// The id of the About section's page.
 const ABOUT_PAGE: &str = "about";
-/// The Appearance tab's pages for the interface's size and text, and for its columns.
+/// The page for the interface's size and text.
 const TEXT_PAGE: &str = "interface_text";
+/// The pages of Columns and toolbar: the bars that show, the columns' buttons, and the toolbar's tools.
+const BARS_PAGE: &str = "bars";
 const COLUMNS_PAGE: &str = "columns";
-/// The Appearance tab's pages for the person's own themes: making one, and the saved ones.
+const TOOLBAR_PAGE: &str = "toolbar";
+/// The highlight colours and the look of new marks.
+const MARKS_PAGE: &str = "marks";
+/// The colour keys of the highlight colours, by number, and of the tools' colours, by command.
+const MARK: &str = "marks.colour.";
+const LOOK: &str = "marks.look.";
+/// The Appearance section's pages for the person's own themes: making one, and the saved ones.
 const THEME_MAKER_PAGE: &str = "theme_maker";
 const CUSTOM_THEMES_PAGE: &str = "custom_themes";
-/// The Reading tab's pages: the reading colours, the saved profiles and the reflow view's text.
+/// The Paper section's pages: the theme documents open in, the person's own themes and the reflowed text.
 const READING_PAGE: &str = "reading";
 const PROFILES_PAGE: &str = "reading_profiles";
 const REFLOW_PAGE: &str = "reflow";
-/// How pages are set again: opens the template editor.
-const PAPER_PAGE: &str = "paper";
 
 /// What one pass of the settings window did.
 struct WindowOutput {
@@ -559,8 +609,8 @@ struct WindowOutput {
 /// The colour quotes start from once they don't follow the theme.
 const QUOTE: [u8; 3] = [0x6f, 0x9f, 0xc8];
 
-/// The settings window for one pass: the row of tabs, then the search and the cards of the tab's pages (of every
-/// page while the search has text), with OK under them. Each change applies as it is made; Escape and OK close the
+/// The settings window for one pass: the list of sections, beside it the search and the cards of the section's pages (of
+/// every page while the search has text), with OK under them. Each change applies as it is made; Escape and OK close the
 /// window with the changes kept, and Escape keeps the typing in the focused field.
 fn settings_window(ui: &mut Ui, state: &mut PreferencesState, tab: &mut SettingsTab, prefs: &mut Prefs<'_>) -> WindowOutput {
     let env = Env::of(ui);
@@ -572,7 +622,6 @@ fn settings_window(ui: &mut Ui, state: &mut PreferencesState, tab: &mut Settings
     if !can_ok {
         ok = ok.disabled_reason(words.cannot_ok.clone());
     }
-    let entries: Vec<Entry<SettingsTab>> = SettingsTab::ALL.iter().map(|t| Entry::new(*t, t.label())).collect();
     let error = state.error.clone();
     let mut open = true;
     let mut pick_color = None;
@@ -598,20 +647,22 @@ fn settings_window(ui: &mut Ui, state: &mut PreferencesState, tab: &mut Settings
             // The settings hold still while a colour picker is open over them; the picker itself is drawn after them,
             // outside that, so it takes the pointer (it was drawn inside the disabled settings and ignored every drag).
             ui.add_enabled_ui(!nested, |ui| {
-                let before = **tab;
-                Segmented::new(tl!("Settings sections"), Bind::bound(&mut **tab), &entries).show(ui);
-                if **tab != before {
-                    // A tab picked while searching shows its own pages.
-                    state.search.clear();
-                    state.selected.clear();
-                    state.scrolled_to.clear();
-                }
-                prefs.tab = **tab;
-                prefs.searching = !state.search.trim().is_empty();
-                let shown = PreferencesPage::new(Bind::bound(&mut **state)).layout(PreferencesLayout::Cards).show(ui, &mut **prefs);
-                if shown.pick_color.is_some() {
-                    pick_color = shown.pick_color;
-                }
+                ui.horizontal_top(|ui| {
+                    let before = **tab;
+                    sections(ui, tab);
+                    ui.vertical(|ui| {
+                        if **tab != before {
+                            // A tab picked while searching shows its own pages.
+                            state.search.clear();
+                            state.selected.clear();
+                            state.scrolled_to.clear();
+                        }
+                        prefs.tab = **tab;
+                        prefs.searching = !state.search.trim().is_empty();
+                        let shown = PreferencesPage::new(Bind::bound(&mut **state)).layout(PreferencesLayout::Cards).show(ui, &mut **prefs);
+                        pick_color = prefs.pick.take().or(shown.pick_color);
+                    });
+                });
             });
             prefs.nested(ui);
             // A refused change is tried again once the draft changes, so one refusal does not stop the settings after
@@ -634,6 +685,84 @@ fn settings_window(ui: &mut Ui, state: &mut PreferencesState, tab: &mut Settings
         });
     let DialogOutput { closed, .. } = shown.output;
     WindowOutput { closed: closed.is_some() && !nested, pick_color }
+}
+
+/// The width of the list of sections, and its width in a narrow window, where only the icons show.
+const SECTIONS: f32 = 196.0;
+const SECTIONS_NARROW: f32 = 40.0;
+
+/// The list of the sections down the window's side, the one shown marked. The arrows step through it.
+fn sections(ui: &mut Ui, tab: &mut SettingsTab) {
+    let narrow = ui.available_width() < 700.0;
+    let width = if narrow { SECTIONS_NARROW } else { SECTIONS };
+    let height = ui.available_height();
+    let tokens = &Env::of(ui).tokens;
+    let accent = {
+        let [r, g, b, a] = tokens.color.accent.solid.0;
+        egui::Color32::from_rgba_unmultiplied(r, g, b, a)
+    };
+    ui.allocate_ui_with_layout(egui::vec2(width, height), egui::Layout::top_down(egui::Align::Min), |ui| {
+        ui.ctx().accesskit_node_builder(ui.unique_id(), |node| {
+            node.set_role(egui::accesskit::Role::RadioGroup);
+            node.set_label(tl!("Settings sections"));
+        });
+        ui.set_width(width);
+        ui.spacing_mut().item_spacing.y = 2.0;
+        egui::ScrollArea::vertical().id_salt("settings-sections").show(ui, |ui| {
+            let mut step = None;
+            for (at, section) in SettingsTab::ALL.into_iter().enumerate() {
+                let (rect, response) = ui.allocate_exact_size(egui::vec2(width - 8.0, 32.0), egui::Sense::click());
+                let chosen = *tab == section;
+                let label = section.label();
+                response.widget_info(|| egui::WidgetInfo::selected(egui::Role::RadioButton, ui.is_enabled(), chosen, label));
+                let visuals = ui.visuals();
+                if chosen || response.hovered() {
+                    let ground = if chosen { visuals.widgets.active.weak_bg_fill } else { visuals.widgets.hovered.weak_bg_fill };
+                    ui.painter().rect_filled(rect, 6.0, ground);
+                }
+                if chosen {
+                    let mark = egui::Rect::from_min_size(rect.left_top() + egui::vec2(0.0, 8.0), egui::vec2(3.0, rect.height() - 16.0));
+                    ui.painter().rect_filled(mark, 1.5, accent);
+                }
+                if response.has_focus() {
+                    ui.painter().rect_stroke(rect, 6.0, egui::Stroke::new(1.5, accent), egui::StrokeKind::Inside);
+                    let (up, down) = ui.input_mut(|i| {
+                        let none = egui::Modifiers::NONE;
+                        (i.consume_key(none, egui::Key::ArrowUp), i.consume_key(none, egui::Key::ArrowDown))
+                    });
+                    if up || down {
+                        step = Some(if up { at.saturating_sub(1) } else { at + 1 });
+                    }
+                }
+                let icon = egui::Rect::from_center_size(egui::pos2(rect.left() + 18.0, rect.center().y), egui::Vec2::splat(18.0));
+                let mut spot = ui.new_child(
+                    egui::UiBuilder::new().id_salt(at).max_rect(icon).layout(egui::Layout::centered_and_justified(egui::Direction::TopDown)),
+                );
+                Icon::new(IconSpec::svg(section.icon())).show(&mut spot);
+                if narrow {
+                    _ = response.clone().on_hover_text(label);
+                } else {
+                    let ink = if chosen { ui.visuals().strong_text_color() } else { ui.visuals().text_color() };
+                    let font = egui::TextStyle::Body.resolve(ui.style());
+                    let galley = ui.painter().layout(label.to_owned(), font, ink, rect.width() - 44.0);
+                    ui.painter().galley(egui::pos2(rect.left() + 36.0, rect.center().y - galley.size().y / 2.0), galley, ink);
+                }
+                if response.clicked() {
+                    *tab = section;
+                    response.request_focus();
+                }
+                if step.is_some_and(|to| to == at) {
+                    *tab = section;
+                    response.request_focus();
+                    step = None;
+                }
+            }
+            // A step up lands on a row already drawn this pass.
+            if let Some(section) = step.and_then(|to| SettingsTab::ALL.get(to)) {
+                *tab = *section;
+            }
+        });
+    });
 }
 
 /// Strings the pages borrow, built once per pass from the app and the draft.
@@ -715,8 +844,10 @@ struct Prefs<'a> {
     tab: SettingsTab,
     /// The search has text: every tab's pages are listed, each with the settings that match.
     searching: bool,
-    /// A command a button of the About tab asked for.
+    /// A command a button of a page asked for.
     asked: Option<&'static str>,
+    /// A colour a page asks the picker for.
+    pick: Option<ColorRequest>,
     /// The AI Integrations page, when the window lets agents in.
     #[cfg(not(target_arch = "wasm32"))]
     agents: Option<&'a mut AgentsPart>,
@@ -735,6 +866,7 @@ impl<'a> Prefs<'a> {
             tab: SettingsTab::General,
             searching: false,
             asked: None,
+            pick: None,
             #[cfg(not(target_arch = "wasm32"))]
             agents: None,
         }
@@ -837,16 +969,24 @@ impl PreferencesModel for Prefs<'_> {
     fn pages(&self) -> Vec<PageSpec<'_>> {
         let mut pages = vec![self.general_page(), self.appearance_page()];
         pages.push(PageSpec::custom(TEXT_PAGE, tl!("Size and text")).keywords("interface size scale zoom typeface font text spacing larger smaller"));
-        pages.push(PageSpec::custom(COLUMNS_PAGE, tl!("Columns")).keywords("columns bars rail buttons left right top order hide width side panels"));
         pages.push(self.theme_maker_page());
         pages.push(PageSpec::custom(CUSTOM_THEMES_PAGE, tl!("Your themes")).keywords("custom themes colours colors delete"));
-        pages.push(self.reading_page());
-        pages.push(PageSpec::custom(PROFILES_PAGE, tl!("Saved reading profiles")).keywords("reading profiles colours colors save delete"));
+        pages.push(self.bars_page());
+        pages.push(PageSpec::custom(TOOLBAR_PAGE, tl!("Edit toolbar")).keywords("toolbar tools buttons order hide add remove rail icons"));
+        pages.push(PageSpec::custom(COLUMNS_PAGE, tl!("Columns")).keywords("columns bars rail buttons left right top order hide width side panels"));
+        pages.push(self.reading_page().keywords("paper theme reading profile colours colors sepia night template preview"));
+        pages.push(PageSpec::custom(PROFILES_PAGE, tl!("Your Paper themes")).keywords("reading profiles colours colors save delete"));
         pages.push(self.reflow_page());
+        pages.push(self.notes_page().keywords("notes annotations markdown editor font size citations quotes margins title split"));
+        pages.push(
+            PageSpec::custom(MARKS_PAGE, tl!("Highlights and shapes"))
+                .keywords("highlight highlighter colours colors marker underline opacity thickness pen"),
+        );
+        pages.push(self.comment_page());
         pages.push(self.documents_page());
-        pages.push(PageSpec::custom(LIBRARY_PAGE, tl!("Library")).keywords("library books folder shelf covers sections"));
-        pages.push(self.notes_page().keywords("notes annotations markdown editor font size"));
-        pages.extend([self.comment_page(), self.fill_sign_page(), self.javascript_page()]);
+        pages.push(self.library_options());
+        pages.push(self.fill_sign_page());
+        pages.push(self.javascript_page());
         #[cfg(not(target_arch = "wasm32"))]
         if self.agents.is_some() {
             let keywords = "agents AI MCP MyOrg Launcher control port folders";
@@ -854,7 +994,7 @@ impl PreferencesModel for Prefs<'_> {
         }
         pages.push(PageSpec::custom(ABOUT_PAGE, tl!("About")).keywords("about version updates credits licences"));
         pages.push(PageSpec::custom(crate::dialogs::shortcuts::PAGE, tl!("Shortcuts")).keywords("keyboard shortcuts keys"));
-        // The tab's own pages, or every page while the search looks through them all.
+        // The section's own pages, or every page while the search looks through them all.
         pages.retain(|page| self.searching || SettingsTab::holding(page.id) == self.tab);
         pages
     }
@@ -961,6 +1101,30 @@ impl PreferencesModel for Prefs<'_> {
             }
             ("fill.date_language", PrefValue::Choice(id)) => d.date_language = (id != FOLLOW_ID).then_some(id),
             ("javascript.enable", PrefValue::Bool(v)) => d.javascript = v,
+            ("notes.margin", PrefValue::Int(v)) => d.notes.margin = v as f32 / 100.0,
+            ("notes.cite", PrefValue::Choice(id)) => d.notes.cite = crate::notes::cite_look::CiteLook::parse(&id).unwrap_or(d.notes.cite),
+            ("notes.cite_ink", PrefValue::Choice(id)) => d.notes.cite_ink = crate::notes::cite_look::CiteInk::parse(&id).unwrap_or(d.notes.cite_ink),
+            // These live in the app itself, which the controls outside the window change too.
+            ("notes.share", PrefValue::Int(v)) => self.app.columns.share_notes(v as f32 / 100.0),
+            ("notes.reading", PrefValue::Bool(v)) => self.app.notes.reading = v,
+            ("comment.pinned", PrefValue::Bool(v)) => self.app.comment_prefs.pinned = v,
+            ("bars.page", PrefValue::Bool(v)) => crate::side_panels::set_panel_visible(self.app, PanelId::Navigation, v),
+            ("bars.rail", PrefValue::Bool(v)) => crate::side_panels::set_panel_visible(self.app, PanelId::Toolbar, v),
+            ("library.sort", PrefValue::Choice(id)) => self.app.library.sort = crate::library::Sort::parse(&id).unwrap_or(self.app.library.sort),
+            ("library.covers", PrefValue::Int(v)) => {
+                self.app.library.zoom = (v as f64 / 100.0).clamp(crate::library::MIN_ZOOM, crate::library::MAX_ZOOM)
+            }
+            ("library.side", PrefValue::Bool(v)) => self.app.library.side_hidden = !v,
+            (key, PrefValue::Color(c)) if key.starts_with(MARK) => {
+                if let Ok(at) = key.trim_start_matches(MARK).parse() {
+                    self.set_mark(at, [c.0[0], c.0[1], c.0[2]]);
+                }
+            }
+            (key, PrefValue::Color(c)) if key.starts_with(LOOK) => {
+                if let Some(tool) = crate::comments::CommentTool::from_command(key.trim_start_matches(LOOK)) {
+                    self.app.comment_prefs.set_color(tool, crate::comments::mark_rgb([c.0[0], c.0[1], c.0[2]]));
+                }
+            }
             _ => {}
         }
     }
@@ -972,6 +1136,15 @@ impl PreferencesModel for Prefs<'_> {
             "appearance.accent" => return self.accents(ui),
             "notes.look" => return self.note_look(ui),
             "notes.folder" => return self.note_folder(ui),
+            "paper.themes" => return self.paper_themes(ui),
+            "library.folder" => {
+                self.library_page(ui);
+                return false;
+            }
+            "fill.signature" => {
+                self.signatures(ui);
+                return false;
+            }
             _ => {}
         }
         if key != "fill.date_pattern" {
@@ -1001,11 +1174,14 @@ impl PreferencesModel for Prefs<'_> {
             self.about_page(ui);
             return false;
         }
-        if page == PAPER_PAGE {
-            Text::new(tl!("A template sets a book's pages again in your typeface, sizes, spacing, margins and colours. The preview shows a real page of the open book, and nothing changes until you press Apply.")).show(ui);
-            if Button::new(tl!("Open the Paper templates")).show(ui).clicks > 0 {
-                self.asked = Some(crate::menus::TEMPLATES);
-            }
+        if page == TOOLBAR_PAGE {
+            self.app.toolbar_page(ui);
+            return false;
+        }
+        if page == MARKS_PAGE {
+            self.mark_colours(ui);
+            ui.add_space(10.0);
+            self.mark_looks(ui);
             return false;
         }
         if page == TEXT_PAGE {
@@ -1020,10 +1196,6 @@ impl PreferencesModel for Prefs<'_> {
         }
         if page == CUSTOM_THEMES_PAGE {
             return self.custom_themes_page(ui);
-        }
-        if page == LIBRARY_PAGE {
-            self.library_page(ui);
-            return false;
         }
         if page == crate::dialogs::shortcuts::PAGE {
             let id = egui::Id::unique("myapp.settings.shortcuts.filter");
@@ -1054,6 +1226,7 @@ impl PreferencesModel for Prefs<'_> {
             self.app.library.sort = crate::library::Sort::default();
             self.app.library.zoom = 1.0;
             self.app.library.section.clear();
+            self.app.library.side_hidden = false;
             return;
         }
         let fresh = PrefsDraft::defaults();
@@ -1090,6 +1263,13 @@ impl PreferencesModel for Prefs<'_> {
                     self.app.columns.free_width(side, true);
                 }
             }
+            TOOLBAR_PAGE => self.app.hotbar.reset(),
+            BARS_PAGE => {
+                for bar in [PanelId::Navigation, PanelId::Toolbar] {
+                    crate::side_panels::set_panel_visible(self.app, bar, true);
+                }
+            }
+            MARKS_PAGE => self.reset_marks(),
             READING_PAGE => {
                 d.reading_colors = fresh.reading_colors;
                 d.reading_text = fresh.reading_text;
@@ -1098,6 +1278,7 @@ impl PreferencesModel for Prefs<'_> {
             REFLOW_PAGE => d.reflow = fresh.reflow,
             NOTES_PAGE => {
                 d.notes = fresh.notes;
+                self.app.columns.halve_notes();
                 self.app.notes.folder = None;
             }
             THEME_MAKER_PAGE => d.new_theme = fresh.new_theme,
@@ -1326,7 +1507,7 @@ impl Prefs<'_> {
         PageSpec::new("general", tl!("General & Interface"), rows)
     }
 
-    /// Settings ▸ Reading: the reading profile every document opens with, and its colours when they are custom.
+    /// Settings ▸ Paper: the theme every document opens with, and its colours when they are custom.
     fn reading_page(&self) -> PageSpec<'_> {
         let d = &*self.draft;
         let mode = if d.custom_reading_colors { None } else { crate::reading::id_of(&d.reading_profiles, d.reading_colors, d.reading_text.as_ref()) };
@@ -1338,8 +1519,10 @@ impl Prefs<'_> {
         let (text, background, only_black, line_art) =
             d.reading_colors.params.map_or(([0, 0, 0], [255, 255, 255], false, true), |p| (p.text, p.background, p.only_black, p.line_art));
         let reading = vec![
-            RowSpec::new("appearance.reading.mode", tl!("Reading colours"), RowKind::choice(mode, modes))
-                .help(tl!("The profile every document opens with. View › Reading profile picks another for one document, and the app remembers it for that file.")),
+            RowSpec::new("appearance.reading.mode", tl!("Paper theme"), RowKind::choice(mode, modes)).help(tl!(
+                "The theme every document opens in. The Paper button picks another for one document, and the app remembers it for that file."
+            )),
+            RowSpec::new("paper.themes", tl!("Preview the Paper themes…"), RowKind::CustomRows).keywords("cards pictures templates"),
             RowSpec::new("appearance.reading.text", tl!("Text"), RowKind::Color(rgb(text))).enabled(custom),
             RowSpec::new("appearance.reading.background", tl!("Page background"), RowKind::Color(rgb(background))).enabled(custom),
             RowSpec::new("appearance.reading.only_black", tl!("Only change the colour of black text or line art"), RowKind::Bool(only_black))
@@ -1347,11 +1530,12 @@ impl Prefs<'_> {
             RowSpec::new("appearance.reading.line_art", tl!("Change the colour of line art as well as text"), RowKind::Bool(line_art))
                 .enabled(custom),
         ];
-        PageSpec::new(READING_PAGE, tl!("Reading profiles"), reading)
-            .footnote(tl!("Colours are remapped while rendering; the document itself never changes. Pictures keep their colours."))
+        PageSpec::new(READING_PAGE, tl!("Paper themes"), reading).footnote(tl!(
+            "A theme changes how pages show; the document itself never changes. Photographs keep their colours, and scanned pages take the theme's."
+        ))
     }
 
-    /// Settings ▸ Reading ▸ Reflow view: how View › Reflow text sets the document's text.
+    /// Settings ▸ Paper ▸ Reflow text: how View › Reflow text sets the document's text.
     fn reflow_page(&self) -> PageSpec<'_> {
         let r = self.draft.reflow;
         let fonts = crate::reflow::ReflowFont::ALL.iter().map(|f| Entry::new(f.id(), f.label().to_string())).collect();
@@ -1373,16 +1557,22 @@ impl Prefs<'_> {
             RowSpec::new("reflow.spacing", tl!("Line spacing"), RowKind::choice(spacing, spacings)),
             RowSpec::new("reflow.width", tl!("Column width"), RowKind::choice(width, widths)),
         ];
-        PageSpec::new(REFLOW_PAGE, tl!("Reflow view"), rows).footnote(tl!(
+        PageSpec::new(REFLOW_PAGE, tl!("Reflow text"), rows).footnote(tl!(
             "View › Reflow text (Ctrl+4) shows the document's text in one flowing column, in these settings and the document's reading colours. It works best on books and articles; pages without text, such as scans, need text recognition first."
         ))
     }
 
-    /// The notes page of Settings › Library: how the notes editor shows text.
+    /// Settings › Notes: how the notes editor shows text.
     fn notes_page(&self) -> PageSpec<'_> {
+        use crate::notes::cite_look::{CiteInk, CiteLook};
         let n = self.draft.notes;
+        let (margins, shares) = (crate::notes::NotesStyle::MARGINS, crate::side_panels::NOTES_SHARES);
+        let percent = |share: f32| i64::from((share * 100.0).round() as i32);
+        let looks = CiteLook::ALL.into_iter().map(|look| Entry::new(look.id(), look.label())).collect();
+        let cite_inks = CiteInk::ALL.into_iter().map(|ink| Entry::new(ink.id(), ink.label())).collect();
         let (sizes, spacings, widths) = (crate::notes::NotesStyle::SIZES, crate::notes::NotesStyle::SPACINGS, crate::notes::NotesStyle::WIDTHS);
-        let rows = vec![
+        let page = vec![
+            RowSpec::new("notes.look", tl!("Typeface of notes"), RowKind::CustomRows).keywords("font typeface preview sample"),
             RowSpec::new("notes.size", tl!("Text size (pt)"), RowKind::int(n.size.round() as i64, *sizes.start() as i64..=*sizes.end() as i64)),
             RowSpec::new(
                 "notes.spacing",
@@ -1390,24 +1580,45 @@ impl Prefs<'_> {
                 RowKind::float(f64::from(n.spacing), f64::from(*spacings.start())..=f64::from(*spacings.end()), 2),
             ),
             RowSpec::new("notes.width", tl!("Widest line (pt)"), RowKind::int(n.width.round() as i64, *widths.start() as i64..=*widths.end() as i64)),
+            RowSpec::new(
+                "notes.margin",
+                tl!("Margin at each side (%)"),
+                RowKind::int(percent(n.margin), percent(*margins.start())..=percent(*margins.end())),
+            ),
             RowSpec::new("notes.mono", tl!("Typewriter font"), RowKind::Bool(n.mono)),
+        ];
+        let citations = vec![
+            RowSpec::new("notes.cite", tl!("Look of citations"), RowKind::choice(n.cite.id(), looks)),
+            RowSpec::new("notes.cite_ink", tl!("Colours of citations"), RowKind::choice(n.cite_ink.id(), cite_inks)),
             RowSpec::new("notes.quote_own", tl!("Quotes in a colour that suits the theme"), RowKind::Bool(n.quote.is_none())),
             RowSpec::new("notes.quote", tl!("Colour of quotes"), RowKind::Color(rgb(n.quote.unwrap_or(QUOTE)))).enabled(n.quote.is_some()),
-            RowSpec::new("notes.look", tl!("Typeface of notes"), RowKind::CustomRows).keywords("font typeface preview sample"),
+        ];
+        let place = vec![
+            RowSpec::new(
+                "notes.share",
+                tl!("Room beside the book (%)"),
+                RowKind::int(percent(self.app.columns.notes_share()), percent(*shares.start())..=percent(*shares.end())),
+            )
+            .help(tl!("A new note opens with half the window. Drag the line between the page and the note to change it too.")),
+            RowSpec::new("notes.reading", tl!("Show notes for reading, without the editor"), RowKind::Bool(self.app.notes.reading)),
             RowSpec::new("notes.folder", tl!("Notes folder"), RowKind::CustomRows).keywords("obsidian vault folder where"),
         ];
-        PageSpec::new(NOTES_PAGE, tl!("Notes"), rows).footnote(tl!(
+        let mut spec = PageSpec::new(NOTES_PAGE, tl!("Notes"), page);
+        for (title, rows) in [(tl!("Citations"), citations), (tl!("Place and files"), place)] {
+            spec = spec.group(GroupSpec::new(Some(title), rows));
+        }
+        spec.footnote(tl!(
             "View › Notes opens a page of notes for the book you are reading, beside the page. Each note is a Markdown file that Obsidian reads too. The PDF is never changed."
         ))
     }
 
-    /// Settings ▸ Reading ▸ Saved reading profiles: the profiles the person saved, each with its colours and a Delete
+    /// Settings ▸ Paper ▸ Your Paper themes: the profiles the person saved, each with its colours and a Delete
     /// button, and a name field that saves the custom colours above as a new profile. Returns whether it changed.
     fn profiles_page(&mut self, ui: &mut Ui) -> bool {
         let mut changed = false;
         let d = &mut *self.draft;
         if d.reading_profiles.is_empty() {
-            Text::new(tl!("No saved profiles yet. Pick Custom above, choose the colours, then name and save them here.")).show(ui);
+            Text::new(tl!("No Paper themes of your own yet. Pick Custom above, choose the colours, then name and save them here, or make one in the Paper templates.")).show(ui);
         }
         let mut delete = None;
         for (i, profile) in d.reading_profiles.iter().enumerate() {
@@ -1427,7 +1638,7 @@ impl Prefs<'_> {
                 if profile.typography.is_some() {
                     Text::new(tl!("Sets the text")).shade(craft::ui::display::Shade::Muted).show(ui);
                 }
-                let name = i18n::fmt(tl!("Delete the profile {name}"), &[("name", &profile.name)]);
+                let name = i18n::fmt(tl!("Delete the Paper theme {name}"), &[("name", &profile.name)]);
                 if Button::new(name).painted(tl!("Delete")).show(ui).clicks > 0 {
                     delete = Some(i);
                 }
@@ -1445,14 +1656,14 @@ impl Prefs<'_> {
         ui.add_space(6.0);
         ui.horizontal(|ui| {
             let mut name = d.new_profile_name.clone();
-            TextField::new(tl!("New profile name"), Bind::bound(&mut name)).limit(crate::reading::MAX_NAME_CHARS).show(ui);
+            TextField::new(tl!("Name of the new theme"), Bind::bound(&mut name)).limit(crate::reading::MAX_NAME_CHARS).show(ui);
             d.new_profile_name = name;
             let refused = if custom {
                 crate::reading::name_refused(&d.reading_profiles, &d.new_profile_name)
             } else {
                 Some(tl!("Pick Custom above and choose the colours first."))
             };
-            let mut save = Button::new(tl!("Save the custom colours as a profile")).enabled(refused.is_none());
+            let mut save = Button::new(tl!("Save the custom colours as a theme")).enabled(refused.is_none());
             if let Some(reason) = refused {
                 save = save.description(reason.to_owned());
             }
@@ -1548,7 +1759,6 @@ impl Prefs<'_> {
         changed
     }
 
-    /// Settings ▸ Appearance ▸ Your themes: the saved themes, each with a button that deletes it.
     /// Settings › Library: the library folder, chosen or given up at once (not with the page's other changes, since
     /// choosing one opens a picker).
     fn library_page(&mut self, ui: &mut Ui) {
@@ -1570,6 +1780,7 @@ impl Prefs<'_> {
         });
     }
 
+    /// Settings ▸ Appearance ▸ Your themes: the saved themes, each with a button that deletes it.
     fn custom_themes_page(&mut self, ui: &mut Ui) -> bool {
         let d = &mut *self.draft;
         if d.custom_themes.is_empty() {
@@ -1636,13 +1847,15 @@ impl Prefs<'_> {
         let d = &*self.draft;
         let rows = vec![
             RowSpec::new("comment.author", tl!("Name on new comments"), RowKind::Text(d.author.as_str())),
+            RowSpec::new("comment.pinned", tl!("Keep tool selected"), RowKind::Bool(self.app.comment_prefs.pinned))
+                .help(tl!("A marking tool stays in hand after a mark, until you pick another.")),
             RowSpec::new(
                 "comment.hide_hover",
                 tl!("Hide hover previews for highlights without comment text"),
                 RowKind::Bool(d.hide_empty_highlight_hover),
             ),
         ];
-        PageSpec::new("comment", tl!("Comment"), rows)
+        PageSpec::new("comment", tl!("Comments"), rows)
     }
 
     fn fill_sign_page(&self) -> PageSpec<'_> {
@@ -1667,8 +1880,52 @@ impl Prefs<'_> {
             RowSpec::new("fill.date_preset", tl!("Fill & Sign dates"), RowKind::choice(preset, presets)).keywords(tl!("Date format")),
             RowSpec::new("fill.date_pattern", tl!("Pattern"), RowKind::CustomRows).keywords(tl!("Date format")).help(t.date_help.as_str()),
             RowSpec::new("fill.date_language", tl!("Language"), RowKind::choice(language, languages)).keywords(tl!("Date format")),
+            RowSpec::new("fill.signature", tl!("Signature and initials"), RowKind::CustomRows).keywords("signature initials change remove"),
         ];
         PageSpec::new("fill", tl!("Fill & Sign"), rows)
+    }
+
+    /// Buttons to the signature and initials Fill & Sign places, which open once the settings window has closed.
+    fn signatures(&mut self, ui: &mut Ui) {
+        Row::new().wrap(true).show(ui, |ui, _| {
+            for (label, command) in
+                [(tl!("Change your signature…"), "sign.fill.signature.change"), (tl!("Change your initials…"), "sign.fill.initials.change")]
+            {
+                if Button::new(label).show(ui).clicks > 0 {
+                    self.asked = Some(command);
+                }
+            }
+        });
+    }
+
+    /// The bars around the page, shown or not.
+    fn bars_page(&self) -> PageSpec<'_> {
+        let columns = &self.app.columns;
+        let rows = vec![
+            RowSpec::new("bars.page", tl!("Show the page bar"), RowKind::Bool(columns.is_open(PanelId::Navigation)))
+                .help(tl!("The bar above the page, with the page number, the zoom and the Paper button.")),
+            RowSpec::new("bars.rail", tl!("Show the icon columns"), RowKind::Bool(columns.is_open(PanelId::Toolbar)))
+                .help(tl!("The narrow columns at the window's sides, with the panels' buttons and the toolbar.")),
+        ];
+        PageSpec::new(BARS_PAGE, tl!("Bars"), rows).keywords("page bar icon rail columns show hide")
+    }
+
+    /// The library's folder, and how its shelf shows the books.
+    fn library_options(&self) -> PageSpec<'_> {
+        let library = &self.app.library;
+        let sorts = crate::library::Sort::ALL.into_iter().map(|sort| Entry::new(sort.id(), sort.label())).collect();
+        let covers = |zoom: f64| (zoom * 100.0).round() as i64;
+        let rows = vec![
+            RowSpec::new("library.folder", tl!("Library folder"), RowKind::CustomRows).keywords("folder books choose"),
+            RowSpec::new("library.sort", tl!("Order of the books"), RowKind::choice(library.sort.id(), sorts)),
+            RowSpec::new(
+                "library.covers",
+                tl!("Size of the covers (%)"),
+                RowKind::int(covers(library.zoom), covers(crate::library::MIN_ZOOM)..=covers(crate::library::MAX_ZOOM)),
+            ),
+            RowSpec::new("library.side", tl!("Show the library folders"), RowKind::Bool(!library.side_hidden)),
+        ];
+        PageSpec::new(LIBRARY_PAGE, tl!("Library"), rows).keywords("library books folder shelf covers sections")
     }
 
     fn javascript_page(&self) -> PageSpec<'_> {

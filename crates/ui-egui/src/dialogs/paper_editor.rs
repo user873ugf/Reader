@@ -43,7 +43,8 @@ type Rgb8 = [u8; 3];
 #[derive(Clone, PartialEq)]
 struct Asked {
     page: usize,
-    paper: Paper,
+    /// How the text is set; `None` for the page as the book has it.
+    paper: Option<Paper>,
     colors: ReadingColors,
 }
 
@@ -60,6 +61,12 @@ struct Drawn {
 
 /// The template editor while it is open.
 pub(crate) struct PaperEditor {
+    /// It only shows the templates, one at a time on the page, and changes none.
+    preview: bool,
+    /// The template leaves the text as the book has it.
+    plain: bool,
+    /// The page shown when no book is open.
+    sample: Option<Arc<Vec<u8>>>,
     /// The saved template being changed; `None` for a new one.
     saved: Option<String>,
     /// The template chosen in the list.
@@ -224,12 +231,18 @@ impl PaperEditor {
     }
 
     fn look(&self) -> LookOf {
-        (self.colors(), Some(self.text.clone().clamped()))
+        let colors = if self.preview && self.chosen == "off" { ReadingColors::default() } else { self.colors() };
+        (colors, (!self.plain).then(|| self.text.clone().clamped()))
     }
 
     /// Whether the preview is being drawn.
     pub(crate) fn pending(&self) -> bool {
         self.jobs.contains(&())
+    }
+
+    /// Whether it only shows the templates.
+    pub(crate) fn previews(&self) -> bool {
+        self.preview
     }
 
     /// Starts from `look`, the one of the template `id`.
@@ -238,6 +251,7 @@ impl PaperEditor {
         self.saved = saved.then(|| name.to_owned());
         self.name = if saved { name.to_owned() } else { crate::i18n::fmt(tl!("My {name}"), &[("name", name)]) };
         (self.ink, self.paper) = colors.params.map_or(([0; 3], [255; 3]), |p| (p.text, p.background));
+        self.plain = self.preview && text.is_none();
         self.text = text.unwrap_or_else(|| PaperText { face: SERIF.to_owned(), ..PaperText::default() });
         self.problem = None;
     }
@@ -254,12 +268,14 @@ impl PaperEditor {
             }
             self.drawn = Some(drawn);
         }
-        let asked = Asked { page: self.page, paper: Paper { text: self.text.clone().clamped(), fixes: self.fixes.clone() }, colors: self.colors() };
+        let (colors, text) = self.look();
+        let asked = Asked { page: self.page, paper: text.map(|text| Paper { text, fixes: self.fixes.clone() }), colors };
         if self.jobs.contains(&()) || self.drawn.as_ref().is_some_and(|d| d.asked == asked) {
             return;
         }
-        let Some(doc) = self.doc.and_then(|id| app.session.get(id)) else { return };
-        let (source, bytes, password) = (self.source.clone(), doc.display.clone(), doc.password.clone());
+        let doc = self.doc.and_then(|id| app.session.get(id)).map(|doc| (doc.display.clone(), doc.password.clone()));
+        let Some((bytes, password)) = doc.or_else(|| Some((self.sample.clone()?, None))) else { return };
+        let source = self.source.clone();
         self.jobs.submit((), Priority::VISIBLE, move |_| preview(asked, source, bytes, password.as_deref()));
     }
 
@@ -334,8 +350,7 @@ impl PaperEditor {
     /// The page as it is set, with a frame around the paragraph under the pointer and the one chosen.
     fn page(&mut self, ui: &mut Ui) {
         if self.doc.is_none() {
-            Text::new(tl!("Open a book to see one of its pages set this way.")).show(ui);
-            return;
+            Text::new(tl!("A sample page. Open a book to see one of its own pages set this way.")).shade(Shade::Muted).show(ui);
         }
         ui.horizontal(|ui| {
             if Button::new(tl!("Previous page")).enabled(self.page > 0).show(ui).clicks > 0 {
@@ -355,8 +370,10 @@ impl PaperEditor {
         };
         let note = match (&drawn.problem, &drawn.page) {
             (Some(problem), _) => problem.clone(),
+            (None, Err(_)) if self.plain => tl!("This theme changes the colours alone.").to_owned(),
             (None, Err(reason)) => why_kept(*reason).to_owned(),
             (None, Ok(set)) => match set.squeeze {
+                Squeeze::None if self.preview => String::new(),
                 Squeeze::None => tl!("Press a paragraph to say what it is.").to_owned(),
                 Squeeze::Spacing => tl!("Lines stand closer here, so the page keeps its text.").to_owned(),
                 Squeeze::Margins => tl!("Lines and margins are smaller here, so the page keeps its text.").to_owned(),
@@ -369,7 +386,9 @@ impl PaperEditor {
         if !drawn.missing.is_empty() {
             Text::new(tl!("This typeface can't be used in a page; Inter is shown instead.")).show(ui);
         }
-        self.pick_part(ui);
+        if !self.preview {
+            self.pick_part(ui);
+        }
         let (Some(texture), Some(drawn)) = (&self.texture, &self.drawn) else { return };
         let (room, size) = (ui.available_size(), texture.size_vec2());
         let fit = (room.x / size.x).min((room.y - 4.0) / size.y).clamp(0.05, 1.0);
@@ -380,7 +399,7 @@ impl PaperEditor {
         let [r, g, b, a] = tokens.color.accent.solid.0;
         let accent = egui::Color32::from_rgba_unmultiplied(r, g, b, a);
         ui.painter().rect_stroke(rect, 0.0, ui.visuals().widgets.noninteractive.bg_stroke, StrokeKind::Outside);
-        let (Ok(set), Some(sheet)) = (&drawn.page, &drawn.sheet) else { return };
+        let (Ok(set), Some(sheet), false) = (&drawn.page, &drawn.sheet, self.preview) else { return };
         let scale = rect.width() / set.size[0].max(1.0);
         for (at, place) in &set.blocks {
             let Some(block) = sheet.blocks.get(*at) else { continue };
@@ -459,34 +478,58 @@ fn preview(asked: Asked, source: Option<Arc<PaperSource>>, bytes: Arc<Vec<u8>>, 
         source: None,
         problem: Some(problem),
     };
+    let Some(paper) = &asked.paper else {
+        let config = RenderConfig { password: password.map(Arc::from), reading_colors: asked.colors, ..Default::default() };
+        let (picture, problem) = drawn_page(bytes, config, asked.page);
+        return Drawn { picture, problem, page: Err(Reason::Unread), ..failed(asked, String::new()) };
+    };
     let source = match source.map_or_else(|| PaperSource::read(bytes, password).map(Arc::new), Ok) {
         Ok(source) => source,
         Err(e) => return failed(asked, e),
     };
-    let set = match source.preview(asked.page, &asked.paper, asked.colors) {
+    let set = match source.preview(asked.page, paper, asked.colors) {
         Ok(set) => set,
         Err(e) => return failed(asked, e),
     };
     let own_colors = Arc::new(set.page.is_ok().then_some(asked.page).into_iter().collect());
-    let config = RenderConfig { password: password.map(Arc::from), reading_colors: asked.colors, own_colors, ..Default::default() }.on_screen();
-    let out = PageRenderer::new(set.bytes, config).render(RenderRequest { page: asked.page, scale: SHARPNESS, ..Default::default() });
+    let config = RenderConfig { password: password.map(Arc::from), reading_colors: asked.colors, own_colors, ..Default::default() };
+    let (picture, problem) = drawn_page(set.bytes, config, asked.page);
+    Drawn { asked, picture, sheet: set.sheet, page: set.page, missing: set.missing, source: Some(source), problem }
+}
+
+/// Page `page` of `bytes` as a picture, or why there is none.
+fn drawn_page(bytes: Arc<Vec<u8>>, config: RenderConfig, page: usize) -> (Option<egui::ColorImage>, Option<String>) {
+    let out = PageRenderer::new(bytes, config.on_screen()).render(RenderRequest { page, scale: SHARPNESS, ..Default::default() });
     let size = [out.width as usize, out.height as usize];
     let picture = (out.error.is_none() && size[0] * size[1] > 0).then(|| egui::ColorImage::from_rgba_premultiplied(size, &out.rgba));
-    Drawn { asked, picture, sheet: set.sheet, page: set.page, missing: set.missing, source: Some(source), problem: out.error }
+    (picture, out.error)
 }
 
 impl MyAppApp {
     /// Opens the template editor on the look the active document has.
     pub(crate) fn open_paper_editor(&mut self) {
+        self.open_paper_window(false, None);
+    }
+
+    /// Shows a page of the open book in the template `id`, or in the one the book has, beside the list of all.
+    pub(crate) fn preview_template(&mut self, id: Option<&str>) {
+        self.open_paper_window(true, id);
+    }
+
+    fn open_paper_window(&mut self, preview: bool, asked: Option<&str>) {
         if self.paper_editor.is_some() {
             return;
         }
         let active = self.active_ids();
-        let look = self.active_look().filter(|(_, text)| text.is_some());
+        let look = self.active_look().filter(|(_, text)| preview || text.is_some());
         let id = look.as_ref().and_then(|(c, t)| reading::id_of(&self.reading_profiles, *c, t.as_ref())).unwrap_or_else(|| "book-night".into());
+        let id = asked.map_or(id, str::to_owned);
         let doc = active.and_then(|(_, id)| self.session.get(id));
         let path = doc.and_then(|d| d.path.clone());
         let mut editor = PaperEditor {
+            preview,
+            plain: false,
+            sample: if doc.is_none() { super::paper_preview::sample() } else { None },
             saved: None,
             chosen: String::new(),
             name: String::new(),
@@ -497,7 +540,7 @@ impl MyAppApp {
             part: Role::Heading,
             doc: doc.map(|d| d.id),
             page: active.and_then(|(index, _)| self.views.get(index)).map_or(0, |v| v.current()),
-            pages: doc.map_or(0, |d| d.info.pages.len()),
+            pages: doc.map_or(1, |d| d.info.pages.len()),
             source: None,
             drawn: None,
             texture: None,
@@ -520,6 +563,10 @@ impl MyAppApp {
     pub(crate) fn show_paper_editor(&mut self, ui: &mut Ui) {
         let Some(mut editor) = self.paper_editor.take() else { return };
         editor.draw(self, ui.ctx());
+        if editor.preview {
+            self.show_paper_preview(ui, editor);
+            return;
+        }
         let listed: Vec<(String, String)> =
             reading::looks(&self.reading_profiles).into_iter().filter(|(id, ..)| id != "off").map(|(id, label, _)| (id, label)).collect();
         let mut asks = Asks::default();
@@ -598,6 +645,49 @@ impl MyAppApp {
             }
         }
         if !closed {
+            self.paper_editor = Some(editor);
+        }
+    }
+
+    /// The preview's window: every template as a picture, and a page of the book in the one chosen.
+    fn show_paper_preview(&mut self, ui: &mut Ui, mut editor: PaperEditor) {
+        let looks = reading::looks(&self.reading_profiles);
+        let (mut open, mut choose) = (true, None);
+        let buttons = vec![
+            FooterButton::new(tl!("Close"), DialogRole::Cancel),
+            FooterButton::new(tl!("Use this theme"), DialogRole::Accept).enabled(editor.doc.is_some()),
+        ];
+        let shown = Dialog::new(tl!("Preview the Paper themes"))
+            .resizable(true)
+            .overlay(|overlay| overlay.size(WINDOW_SIZE).min_size(WINDOW_MIN_SIZE).body_scroll(false))
+            .viewport()
+            .remember(SaveKey::new("myapp.paper-preview"))
+            .opened(Bind::bound(&mut open))
+            .buttons(buttons)
+            .show(ui, |ui, _| {
+                let room = ui.available_size();
+                ui.horizontal_top(|ui| {
+                    ui.set_min_height(room.y);
+                    ui.allocate_ui_with_layout(vec2(CONTROLS.min(room.x * 0.5), room.y), egui::Layout::top_down(egui::Align::Min), |ui| {
+                        egui::ScrollArea::vertical().id_salt("paper-themes").auto_shrink([false, false]).show(ui, |ui| {
+                            ui.set_max_width(ui.available_width() - 14.0);
+                            choose = super::paper_preview::cards(ui, &looks, &editor.chosen);
+                        });
+                    });
+                    ui.add_space(12.0);
+                    ui.vertical(|ui| editor.page(ui));
+                });
+            });
+        let DialogOutput { closed, picked, .. } = shown.output;
+        if let Some(id) = choose {
+            self.start_editor_from(&mut editor, &id);
+        }
+        if picked == Some(1) {
+            if let Err(problem) = self.use_reading_profile(&editor.chosen) {
+                self.notify(problem);
+            }
+            self.save_settings();
+        } else if closed.is_none() {
             self.paper_editor = Some(editor);
         }
     }

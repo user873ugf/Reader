@@ -506,6 +506,8 @@ impl DocView {
 enum SelectionAction {
     Note,
     Markup(comments::CommentTool),
+    /// A highlight in this colour.
+    Highlight([u8; 3]),
     Replace,
     Copy,
     Quote,
@@ -599,6 +601,19 @@ pub(super) fn selection_bar(
     let across_pages = selection.pages().start() != selection.pages().end();
     let mut chosen = None;
     TaskBar::fixed(tl!("Selection"), &anchor).compact(true).show(ui, body.rect, |ui, _| {
+        // The highlighter's colours, each marking the words at once.
+        ui.scope(|ui| {
+            ui.spacing_mut().item_spacing.x = 1.0;
+            if !can_comment {
+                ui.disable();
+            }
+            for mark in prefs.marks.iter().take(5) {
+                let name = crate::i18n::fmt(tl!("Highlight in {colour}"), &[("colour", &comments::colour_name(*mark))]);
+                if comments::colour_dot(ui, &name, *mark, false) {
+                    chosen = Some(SelectionAction::Highlight(*mark));
+                }
+            }
+        });
         for (icon, label, action) in [
             (comments::CommentTool::Note.icon(), tl!("Add comment"), SelectionAction::Note),
             (comments::CommentTool::Highlight.icon(), tl!("Highlight"), SelectionAction::Markup(comments::CommentTool::Highlight)),
@@ -648,15 +663,22 @@ pub(super) fn selection_bar(
             };
             session.comments.composer = Some(comments::Composer { page, at, kind, text: String::new(), focus: true });
         }
-        SelectionAction::Markup(tool) => {
+        SelectionAction::Markup(_) | SelectionAction::Highlight(_) => {
+            let (tool, colour) = match action {
+                SelectionAction::Markup(tool) => (tool, None),
+                SelectionAction::Highlight(colour) => (comments::CommentTool::Highlight, Some(comments::mark_rgb(colour))),
+                _ => return None,
+            };
             // Every markup button carries a markup tool; anything else adds nothing.
             let kind = tool.markup()?;
+            let mut style = prefs.style(tool);
+            style.color = colour.unwrap_or(style.color);
             session.clear_selection();
             let edits = marks.into_iter().map(|(page, quads)| {
                 Edit::AddAnnotation(myapp_engine::NewAnnotation {
                     page,
                     shape: myapp_engine::Shape::TextMarkup { kind, quads },
-                    style: prefs.style(tool),
+                    style: style.clone(),
                     contents: String::new(),
                     author: prefs.author.clone(),
                 })

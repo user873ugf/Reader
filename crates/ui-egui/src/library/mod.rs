@@ -29,8 +29,8 @@ const META_BATCH: usize = 12;
 /// Longest folder path accepted, from the picker, the control channel or settings.
 const MAX_PATH_CHARS: usize = 4096;
 /// The covers' size range (the size slider's ladder).
-const MIN_ZOOM: f64 = 0.6;
-const MAX_ZOOM: f64 = 5.0;
+pub(crate) const MIN_ZOOM: f64 = 0.6;
+pub(crate) const MAX_ZOOM: f64 = 5.0;
 /// The longest search kept.
 pub const MAX_SEARCH_CHARS: usize = 200;
 /// The section key of a pinned folder shown on the shelf: this prefix and the folder.

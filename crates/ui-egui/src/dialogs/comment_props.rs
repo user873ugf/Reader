@@ -435,6 +435,14 @@ impl MyAppApp {
         self.colour_selection(ctx, color, |_| true);
     }
 
+    /// Has `tool` mark in `colour` from now on, and gives it to the selected marks that tool made.
+    pub(crate) fn mark_in(&mut self, ctx: &egui::Context, tool: crate::comments::CommentTool, colour: myapp_engine::Rgb) {
+        self.comment_prefs.set_color(tool, colour);
+        if self.active_ids().and_then(|(_, id)| self.session.get(id)).is_some_and(|doc| doc.allows_annotation()) {
+            self.colour_selection(ctx, colour, |a| crate::comments::made_by(a, tool));
+        }
+    }
+
     /// Give the selected comments that `only` picks `color`, as one undo step: those whose look can
     /// change and that aren't locked (a locked one would refuse the whole step).
     pub(crate) fn colour_selection(&mut self, ctx: &egui::Context, color: myapp_engine::Rgb, only: impl Fn(&myapp_render::Annotation) -> bool) {

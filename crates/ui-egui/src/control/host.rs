@@ -17,7 +17,7 @@ impl crate::MyAppApp {
         format!(
             "{:?}/{:?}/{:?}/{:?}/{:?}/{:?}",
             self.dialogs.open_dialogs().iter().map(|d| (d.id, d.key.as_deref())).collect::<Vec<_>>(),
-            (self.preferences.is_some(), self.shortcuts.is_some(), self.paper_editor.is_some()),
+            (self.preferences.is_some(), self.shortcuts.is_some(), self.paper_editor.is_some() || self.toolbar_editor),
             self.modal_open(),
             self.palette_open,
             self.close_guard.is_some(),
@@ -151,13 +151,13 @@ impl crate::MyAppApp {
             "mode": format!("{:?}", self.mode),
             "default_mode": self.default_mode,
             "show_form_field_reminder": self.show_form_field_reminder,
-            "hotbar": { "tools": self.hotbar.tools },
+            "hotbar": { "tools": self.hotbar.tools, "hidden": self.hotbar.hidden, "order": self.hotbar.order },
+            "mark_colours": crate::comments::mark_names(&self.comment_prefs.marks),
             "comment_tool_pinned": self.comment_prefs.pinned,
             // Home's pinned folders, in order, and whether each is folded down to its heading.
             "pinned_folders": self.pinned.folders.iter().map(|f| json!({ "folder": f, "collapsed": self.pinned.collapsed.contains(f) })).collect::<Vec<_>>(),
             "left_panel": if self.left_open() { json!(format!("{:?}", self.left)) } else { Value::Null },
             "tools_side": panels["tools_side"].clone(),
-            "rail_side": panels["rail_side"].clone(),
             "right_panel": self.right().map(|r| format!("{r:?}")),
             "hidden_interface": self.hidden_interface().to_json(),
             // The top host dialog's key, else the inline window that is open.
@@ -167,7 +167,8 @@ impl crate::MyAppApp {
                 .last()
                 .and_then(|d| d.key.clone())
                 .or_else(|| self.preferences.is_some().then(|| "preferences".to_string()))
-                .or_else(|| self.paper_editor.is_some().then(|| "paper_templates".to_string()))
+                .or_else(|| self.toolbar_editor.then(|| "toolbar".to_string()))
+                .or_else(|| self.paper_editor.as_ref().map(|e| if e.previews() { "paper_preview" } else { "paper_templates" }.to_string()))
                 .or_else(|| self.shortcuts.is_some().then(|| "shortcuts".to_string())),
             "palette_open": self.palette_open,
             "theme": format!("{:?}", self.root_env(ctx).resolved(ctx).mode),

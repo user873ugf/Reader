@@ -79,6 +79,14 @@ impl MyAppApp {
         let view = self.active.and_then(|i| self.views.get_mut(i));
         match (key, view) {
             ("hotbar-tools", _) => self.hotbar.set_tools(value)?,
+            // The app's own tools taken off the toolbar, and the buttons' order (`@` before the app's own).
+            ("hotbar-hidden", _) => self.hotbar.hidden = crate::hotbar::ids(value)?,
+            ("hotbar-order", _) => self.hotbar.order = crate::hotbar::ids(value)?,
+            // The colours offered for highlights: `#ffd400,#7ad06d`.
+            ("mark-colours", _) => {
+                let marks: Option<Vec<_>> = value.split(',').map(|text| crate::comments::mark_of(text.trim())).collect();
+                self.comment_prefs.set_marks(marks.ok_or("mark-colours must be colours such as #ffd400, with commas between them")?);
+            }
             ("language", _) => {
                 let language = i18n::normalize_pref(value).ok_or_else(|| {
                     let codes: Vec<&str> = std::iter::once(i18n::AUTO).chain(i18n::Lang::all().map(i18n::Lang::code)).collect();
@@ -671,7 +679,11 @@ impl MyAppApp {
             "js-console" => crate::js_dialogs::open_console(self),
             "document-js" => crate::js_dialogs::open_document_scripts(self),
             "preferences" => self.open_preferences(),
+            "toolbar" => self.open_toolbar_editor(),
             "paper_templates" => self.open_paper_editor(),
+            "paper_preview" => self.preview_template(None),
+            // The preview on one template: `paper_preview/sepia`.
+            page if page.starts_with("paper_preview/") => self.preview_template(Some(page.trim_start_matches("paper_preview/"))),
             // One page of the settings: `preferences/columns`, `preferences/interface_text`.
             page if page.starts_with("preferences/") => self.open_preferences_at(page.trim_start_matches("preferences/")),
             "compare-files" => crate::compare_ui::open_compare_dialog(self, ctx),
