@@ -1661,6 +1661,8 @@ pub fn tools() -> Vec<ToolDef> {
                 }),
                 &["doc", "folder"],
             )),
+        t("doc_export_paper", "Save a Paper copy", "Write a copy of the document whose text is set again for reading: its own typeface, sizes, spacing, margins and colours, every page keeping the text it has. The colours are those of view_reading_colors. template takes face (a font family of this computer, or \"@serif\"; empty for Inter), line (1–2.5), word, paragraph and indent (hundredths of the size), margins ([top, right, bottom, left] in points, or null for the book's own), and for each part of the page (title, heading, subheading, body, note, header, footer, page_number) an object of face, size (hundredths of the book's text size), color ([r, g, b]), bold, italic, align (book, left, center, right, justify) and hidden; what is left out keeps its default. Pages of columns, formulas, scans or text over drawings keep their layout and take only the colours. missing_fonts lists typefaces that could not be used, or whose licence keeps them out of a file. The document itself doesn't change.")
+            .with(schema(json!({ "doc": doc(), "path": { "type": "string" }, "template": { "type": "object" } }), &["doc", "path"])),
         t("doc_export_text", "Export text", "Write the reading-order text of pages to a .txt file (pages separated by form feeds).")
             .cmd("export.text")
             .with(schema(json!({ "doc": doc(), "path": { "type": "string" }, "pages": pages("to export (default: all)") }), &["doc", "path"])),

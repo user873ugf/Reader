@@ -586,8 +586,8 @@ pub(super) fn selection_bar(
         if selection.text(&texts).is_none_or(|t| t.is_empty()) {
             return None;
         }
-        let Some((page, last)) = bar_anchor(&selection, &texts) else { return None };
-        let Some(placed) = body.pages.iter().find(|p| p.page == page) else { return None };
+        let (page, last) = bar_anchor(&selection, &texts)?;
+        let placed = body.pages.iter().find(|p| p.page == page)?;
         let corners = [Point::new(last.x0, last.y0), Point::new(last.x1, last.y0), Point::new(last.x1, last.y1), Point::new(last.x0, last.y1)];
         let screen = corners.map(|c| placed.to_screen(c));
         if !body.rect.intersects(egui::Rect::from_points(&screen)) {
@@ -619,7 +619,7 @@ pub(super) fn selection_bar(
             chosen = Some(SelectionAction::Quote);
         }
     });
-    let Some(action) = chosen else { return None };
+    let action = chosen?;
     if let SelectionAction::Copy = action {
         // Copying closes the bar but keeps the words selected, for ⌘C or a second action.
         session.actions_dismissed = Some(selection);
@@ -650,7 +650,7 @@ pub(super) fn selection_bar(
         }
         SelectionAction::Markup(tool) => {
             // Every markup button carries a markup tool; anything else adds nothing.
-            let Some(kind) = tool.markup() else { return None };
+            let kind = tool.markup()?;
             session.clear_selection();
             let edits = marks.into_iter().map(|(page, quads)| {
                 Edit::AddAnnotation(myapp_engine::NewAnnotation {

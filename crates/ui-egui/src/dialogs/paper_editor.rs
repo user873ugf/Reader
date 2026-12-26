@@ -180,7 +180,7 @@ fn colours(
 }
 
 /// A slider over a value kept as `f32`.
-fn slider(ui: &mut Ui, key: &str, label: &str, value: &mut f32, range: std::ops::RangeInclusive<f32>, step: f64, decimals: usize, unit: &str) {
+fn slider(ui: &mut Ui, key: &str, label: &str, value: &mut f32, range: std::ops::RangeInclusive<f32>, (step, decimals, unit): (f64, usize, &str)) {
     let mut now = f64::from(*value);
     let range = f64::from(*range.start())..=f64::from(*range.end());
     let field = SliderField::new(label.to_owned(), Bind::bound(&mut now), range).id_salt(key).step(step).typed_decimals(decimals);
@@ -307,17 +307,17 @@ impl PaperEditor {
                 .zip([tl!("Top margin"), tl!("Right margin"), tl!("Bottom margin"), tl!("Left margin")])
                 .zip(["mt", "mr", "mb", "ml"])
             {
-                slider(ui, key, label, value, MARGINS, 2.0, 0, "pt");
+                slider(ui, key, label, value, MARGINS, (2.0, 0, "pt"));
             }
         }
 
         heading(ui, tl!("Text"));
         typeface(ui, "paper-face", tl!("Typeface"), tl!("Inter (MyApp's own)"), &mut self.text.face);
-        slider(ui, "size", tl!("Text size"), &mut self.text.body.size, SIZES, 1.0, 0, "%");
-        slider(ui, "line", tl!("Line spacing"), &mut self.text.line, PaperText::LINES, 0.05, 2, "×");
-        slider(ui, "word", tl!("Space between words"), &mut self.text.word, PaperText::WORDS, 1.0, 0, "%");
-        slider(ui, "para", tl!("Space between paragraphs"), &mut self.text.paragraph, PaperText::PARAGRAPHS, 5.0, 0, "%");
-        slider(ui, "indent", tl!("First line indent"), &mut self.text.indent, PaperText::INDENTS, 10.0, 0, "%");
+        slider(ui, "size", tl!("Text size"), &mut self.text.body.size, SIZES, (1.0, 0, "%"));
+        slider(ui, "line", tl!("Line spacing"), &mut self.text.line, PaperText::LINES, (0.05, 2, "×"));
+        slider(ui, "word", tl!("Space between words"), &mut self.text.word, PaperText::WORDS, (1.0, 0, "%"));
+        slider(ui, "para", tl!("Space between paragraphs"), &mut self.text.paragraph, PaperText::PARAGRAPHS, (5.0, 0, "%"));
+        slider(ui, "indent", tl!("First line indent"), &mut self.text.indent, PaperText::INDENTS, (10.0, 0, "%"));
         alignment(ui, "body-align", &mut self.text.body.align);
 
         heading(ui, tl!("Parts of the page"));
@@ -432,7 +432,7 @@ impl PaperEditor {
 /// The look of one part: its typeface, size, weight, colour and alignment.
 fn part_look(ui: &mut Ui, look: &mut Look, asks: &mut Asks) {
     typeface(ui, "part-face", tl!("Typeface of this part"), tl!("As the text"), &mut look.face);
-    slider(ui, "part-size", tl!("Size of this part"), &mut look.size, SIZES, 1.0, 0, "%");
+    slider(ui, "part-size", tl!("Size of this part"), &mut look.size, SIZES, (1.0, 0, "%"));
     Checkbox::new(Bind::bound(&mut look.bold)).label(tl!("Bold")).show(ui);
     Checkbox::new(Bind::bound(&mut look.italic)).label(tl!("Italic")).show(ui);
     let mut own = look.color.is_none();

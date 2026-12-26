@@ -46,6 +46,10 @@
 //!   `shortcut=<command>=<keys>` gives a command other keys, as Settings ▸ Keyboard shortcuts does (`Cmd+Alt+D`; `,`
 //!   between several; nothing after `=` for none; `default` for its own again); keys another command holds are refused.
 //!   `ui.state.shortcuts` lists the commands whose keys were changed.
+//!   `reading_profile=<id or name>` shows the active document in a profile, Paper templates included, and remembers it
+//!   for its file; `dialog=paper_templates` opens the template editor. `ui.state.reading_profiles` lists them.
+//!   `bar_left`, `bar_top` and `bar_right` take the functions of a bar in order, `panel_side=<panel>=left|right` the side
+//!   a panel opens on. `interface_font`, `interface_text_size` and `interface_spacing` set the interface's text.
 //!   `rulers=on|off` shows or hides horizontal and vertical canvas rulers; `ui.state.rulers` reports it.
 //!   `comment-tool-pinned=true|false` remembers the annotation quick bar's pin across restarts.
 //!   `folder-collapsed=<folder>=on|off` folds a pinned folder on Home down to its heading or

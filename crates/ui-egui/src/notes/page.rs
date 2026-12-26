@@ -177,7 +177,7 @@ fn line_galley(ui: &Ui, drawing: &Drawing<'_>, line: &str, at: usize, spans: &[S
         }
     };
     let words = |look: &Look| {
-        let mut look = look.clone();
+        let mut look = *look;
         look.code |= dress.mono;
         look.italic |= dress.italic;
         let mut format = format(drawing.style, drawing.inks, &look);
@@ -200,7 +200,7 @@ fn line_galley(ui: &Ui, drawing: &Drawing<'_>, line: &str, at: usize, spans: &[S
     for span in spans {
         let range = span.range.start.max(at + lead) - at..span.range.end.max(at + lead) - at;
         if dress.bare && !span.look.mark {
-            push(range, words(&Look { bullet: false, ..span.look.clone() }));
+            push(range, words(&Look { bullet: false, ..span.look }));
         } else if span.look.mark && !live && !dress.bare {
             push(range, hidden());
         } else {
@@ -282,11 +282,7 @@ pub(super) fn compose(ui: &Ui, text: &str, drawing: &Drawing<'_>) -> Page {
             let lead = if own || matches!(part.kind, Kind::Code { .. } | Kind::Html | Kind::Properties) { 0 } else { lead_of(line, &kind) };
             let dress = Dress {
                 italic: matches!(part.kind, Kind::Quote),
-                color: match &part.kind {
-                    _ if cites => Some(inks.quote),
-                    Kind::Quote => Some(inks.quote),
-                    _ => None,
-                },
+                color: (cites || part.kind == Kind::Quote).then_some(inks.quote),
                 mono: own || matches!(part.kind, Kind::Code { .. } | Kind::Html | Kind::Properties),
                 bare: own || matches!(part.kind, Kind::Code { .. } | Kind::Html | Kind::Properties),
                 lead,
@@ -324,21 +320,26 @@ pub(super) fn compose(ui: &Ui, text: &str, drawing: &Drawing<'_>) -> Page {
         // Blocks breathe a little.
         y += style.size * 0.15;
     }
-    let job = Arc::new(LayoutJob::single_section(text.to_owned(), TextFormat { font_id: font(style, &Look::default()), ..Default::default() }));
-    let mut galley = Galley::concat(job, &galleys, ui.pixels_per_point());
-    // Each line's rows go where the page has the line.
+    Page { galley: Arc::new(together(ui, text, drawing, &galleys, &lines, y)), lines, parts }
+}
+
+/// The lines' galleys as one of the whole text, each line's rows where the page has the line.
+fn together(ui: &Ui, text: &str, drawing: &Drawing<'_>, galleys: &[Arc<Galley>], lines: &[LineAt], height: f32) -> Galley {
+    let job =
+        Arc::new(LayoutJob::single_section(text.to_owned(), TextFormat { font_id: font(drawing.style, &Look::default()), ..Default::default() }));
+    let mut galley = Galley::concat(job, galleys, ui.pixels_per_point());
     let mut rows = galley.rows.iter_mut();
     let mut bounds = egui::Rect::NOTHING;
-    for (line, laid) in lines.iter().zip(&galleys) {
+    for (line, laid) in lines.iter().zip(galleys) {
         for placed in &laid.rows {
             let Some(row) = rows.next() else { break };
             row.pos = egui::pos2(line.left, line.top) + placed.pos.to_vec2();
             bounds |= row.visuals.mesh_bounds.translate(row.pos.to_vec2());
         }
     }
-    galley.rect = egui::Rect::from_min_size(egui::Pos2::ZERO, vec2(drawing.width, y));
+    galley.rect = egui::Rect::from_min_size(egui::Pos2::ZERO, vec2(drawing.width, height));
     galley.mesh_bounds = bounds;
-    Page { galley: Arc::new(galley), lines, parts }
+    galley
 }
 
 impl Page {

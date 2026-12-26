@@ -12,10 +12,13 @@ use myapp_render::DocInfo;
 use crate::comments::CommentTool;
 use crate::{Mode, MyAppApp, QuickTool, canvas};
 
+/// A copy made as a file: its bytes, and the typefaces it could not have.
+type Made = Result<(Vec<u8>, Vec<String>), String>;
+
 /// The jobs that set pages.
 pub(crate) struct PaperJobs {
     jobs: JobQueue<DocId, PaperDone>,
-    file_jobs: JobQueue<(), Result<(Vec<u8>, Vec<String>), String>>,
+    file_jobs: JobQueue<(), Made>,
     /// Where the copy being made as a file goes.
     file_to: Option<std::path::PathBuf>,
     /// The document and look whose tight and kept pages were told of.
@@ -122,6 +125,10 @@ impl MyAppApp {
         let Some(doc) = self.session.get(id) else { return };
         if doc.paper_wanted().is_none() {
             self.notify_tr("Choose a Paper template that sets the text first");
+            return;
+        }
+        if let Err(why) = doc.check_copying() {
+            self.notify_error(why);
             return;
         }
         let stem = Self::file_stem(&doc.name);

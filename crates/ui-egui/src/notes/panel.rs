@@ -593,7 +593,7 @@ fn header(app: &MyAppApp, ui: &mut Ui, asked: &mut Asked) {
         if back {
             Button::command("notes.back").show(ui);
         }
-        let more = IconButton::new(IconId::new("ellipsis")).label(tl!("The note's file")).popup(PopupKind::Menu).show(ui);
+        let more = IconButton::new(IconId::new("more")).label(tl!("The note's file")).popup(PopupKind::Menu).show(ui);
         Menu::new(tl!("The note's file")).opened_by(&more.response, Trigger::Press).show(ui, |ui, _| {
             if open.file.as_deref().is_some_and(Path::exists) && MenuItem::new(tl!("Show the note file in its folder")).show(ui).ran {
                 asked.reveal = true;

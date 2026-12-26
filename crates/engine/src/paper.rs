@@ -230,7 +230,8 @@ impl PaperJob {
                 return Err("stopped".into());
             }
             if self.near.is_some_and(|near| near.abs_diff(page) > NEAR) {
-                (pages.push(Err(Reason::NoText)), looks.push(None));
+                pages.push(Err(Reason::NoText));
+                looks.push(None);
                 continue;
             }
             let look = myapp_paper::look_of(&doc, page);

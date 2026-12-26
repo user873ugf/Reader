@@ -1073,7 +1073,8 @@ fn sized(usual: &Arc<craft::theme::AppSizes>, text: crate::typeface::InterfaceTe
     if (text.size, text.room) == (1.0, 1.0) {
         return Arc::clone(usual);
     }
-    static LAST: std::sync::Mutex<Option<((f32, f32), Arc<craft::theme::AppSizes>)>> = std::sync::Mutex::new(None);
+    type Last = Option<((f32, f32), Arc<craft::theme::AppSizes>)>;
+    static LAST: std::sync::Mutex<Last> = std::sync::Mutex::new(None);
     let mut last = LAST.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
     if let Some((_, sizes)) = last.as_ref().filter(|(of, _)| *of == (text.size, text.room)) {
         return Arc::clone(sizes);

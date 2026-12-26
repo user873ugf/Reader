@@ -323,3 +323,20 @@ fn the_interface_grows_and_goes_back_to_its_usual_size() {
     assert!(run(&mut h, "Smaller interface") < larger);
     assert_eq!(run(&mut h, "Usual interface size"), usual);
 }
+
+/// Settings ▸ Columns: a function stands on the bar it was given, and a panel opens on its side.
+#[test]
+fn functions_and_panels_go_where_settings_put_them() {
+    let mut h = harness(|_| {});
+    assert!(rail(&h).right() <= page(&h).left());
+    h.set_option("bar_right", "bookmarks").unwrap();
+    h.set_option("panel_side", "attachments=right").unwrap();
+    h.set_option("panel", "attachments").unwrap();
+    h.run_steps(6);
+    assert!(rail(&h).left() >= page(&h).right(), "the button moved to the right");
+    assert!(side(&h).left() >= page(&h).right() && side(&h).right() <= rail(&h).left(), "the panel opens between the page and the bar");
+    let saved = h.state().settings_snapshot();
+    let mut again = harness(move |app| app.apply_settings(&saved));
+    again.run_steps(4);
+    assert!(rail(&again).left() >= page(&again).right(), "the arrangement comes back");
+}

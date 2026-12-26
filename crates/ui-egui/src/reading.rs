@@ -289,7 +289,7 @@ mod tests {
         assert!(name_refused(&saved, "sepia").is_some(), "a built-in profile's name is taken");
         assert!(name_refused(&saved, "Evening").is_none());
         assert_eq!(clean_name(" a\u{7}b "), "ab");
-        assert_eq!(colors_of(&saved, "Mine"), Some(SEPIA));
-        assert_eq!(colors_of(&saved, &saved_id("Mine")), Some(SEPIA));
+        assert_eq!(look_of(&saved, "Mine"), Some((SEPIA, None)));
+        assert_eq!(look_of(&saved, &saved_id("Mine")), Some((SEPIA, None)));
     }
 }

@@ -4506,6 +4506,30 @@ fn watermarks_move_from_the_page_centre_through_tools() {
     assert!(matches!(a.call("doc_background", &json!({ "doc": doc, "color": "yellow", "opacity": -1 })), Err(ToolError::InvalidArgs(_))));
 }
 
+/// A Paper copy keeps each page's words in the template's own setting, and the open document is left alone.
+#[test]
+fn a_paper_copy_sets_the_words_again_and_leaves_the_document() {
+    let dir = workdir("paper-copy");
+    let text: String =
+        (0..12).map(|i| format!("BT /FR 11 Tf 72 {} Td (The harbour lay still and nobody had said a word there) Tj ET ", 600 - i * 14)).collect();
+    std::fs::write(dir.join("book.pdf"), bold_and_regular_pdf(&text, &text)).unwrap();
+    let mut a = auto(&dir);
+    let doc = ok(&mut a, "doc_open", json!({ "path": "book.pdf" }))["doc"].as_u64().unwrap();
+    let before = ok(&mut a, "text_extract", json!({ "doc": doc }));
+    let template = json!({ "line": 1.2, "body": { "size": 90, "align": "left" }, "margins": [60, 60, 60, 60] });
+    ok(&mut a, "doc_export_paper", json!({ "doc": doc, "path": "paper.pdf", "template": template }));
+    assert_eq!(ok(&mut a, "text_extract", json!({ "doc": doc })), before);
+
+    let copy = ok(&mut a, "doc_open", json!({ "path": "paper.pdf" }))["doc"].as_u64().unwrap();
+    let words = |v: &Value| v["pages"][0]["text"].as_str().unwrap().split_whitespace().map(str::to_owned).collect::<Vec<_>>();
+    let set = ok(&mut a, "text_extract", json!({ "doc": copy }));
+    assert_eq!(words(&set), words(&before), "every word once");
+    assert_ne!(set["pages"][0]["text"], before["pages"][0]["text"], "in lines of its own");
+
+    let typo = json!({ "doc": doc, "path": "no.pdf", "template": { "body": { "sise": 90 } } });
+    assert!(matches!(a.call("doc_export_paper", &typo), Err(ToolError::InvalidArgs(why)) if why.contains("body.sise")));
+}
+
 #[test]
 fn exporting_images_and_text_through_tools() {
     let dir = workdir("export");

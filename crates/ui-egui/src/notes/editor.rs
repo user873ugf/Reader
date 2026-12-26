@@ -221,6 +221,26 @@ fn grip_dots(ui: &Ui, rect: Rect, ink: Color32) {
     }
 }
 
+/// The strips under a table and beside it that add a row (0) or a column (1); the one pressed.
+fn more_of(ui: &mut Ui, table: Rect, index: usize, inks: Inks) -> Option<i32> {
+    let below = Rect::from_min_size(table.left_bottom() + vec2(0.0, 2.0), vec2(table.width(), 14.0));
+    let beside = Rect::from_min_size(table.right_top() + vec2(2.0, 0.0), vec2(14.0, table.height()));
+    let near = ui.rect_contains_pointer(Rect::from_min_max(table.min, beside.right_bottom() + vec2(0.0, 16.0)));
+    let mut pressed = None;
+    for (rect, label, what) in [(below, tl!("Add a row"), 0), (beside, tl!("Add a column"), 1)] {
+        let id = editor_id().with(("table-more", index, what));
+        if near || ui.memory(|m| m.has_focus(id)) {
+            ui.painter().rect_filled(rect, CornerRadius::same(3), inks.code_bg);
+            let response = chip(ui, rect, id, label, "", inks);
+            ui.painter().text(rect.center(), Align2::CENTER_CENTER, "+", egui::FontId::proportional(12.0), inks.faint);
+            if response.clicked() {
+                pressed = Some(what);
+            }
+        }
+    }
+    pressed
+}
+
 /// A triangle that points right (shut) or down (open).
 fn fold_mark(ui: &Ui, at: egui::Pos2, open: bool, ink: Color32) {
     let r = 3.5;
@@ -645,7 +665,7 @@ impl Editor<'_> {
                     inks.quote.gamma_multiply(0.7),
                 );
             }
-            Kind::Callout { name, folded } => return self.boxed(ui, page, index, (rect, under), inks, name, *folded),
+            Kind::Callout { name, folded } => return self.boxed(ui, page, index, (rect, under), inks, (name, *folded)),
             Kind::Code { live: false, language } => {
                 ui.painter().set(under, Shape::rect_filled(rect, CornerRadius::same(6), inks.code_bg));
                 if !part.live && !language.is_empty() {
@@ -699,8 +719,7 @@ impl Editor<'_> {
         index: usize,
         (rect, under): (Rect, egui::layers::ShapeIdx),
         inks: Inks,
-        name: &str,
-        folded: Option<bool>,
+        (name, folded): (&str, Option<bool>),
     ) -> Option<Ask> {
         let part = page.parts.get(index)?;
         let source = self.text.get(part.part.range.clone())?;
@@ -994,21 +1013,8 @@ impl Editor<'_> {
             ui.ctx().request_repaint();
         }
         if !self.reading {
-            let below = Rect::from_min_size(pos2(origin.x, y + 2.0), vec2(total, 14.0));
-            let beside = Rect::from_min_size(pos2(origin.x + total + 2.0, origin.y), vec2(14.0, y - origin.y));
-            let near = ui.rect_contains_pointer(Rect::from_min_max(origin, beside.right_bottom() + vec2(0.0, 16.0)));
-            for (rect, label, what) in [(below, tl!("Add a row"), 0), (beside, tl!("Add a column"), 1)] {
-                let id = editor_id().with(("table-more", index, what));
-                if near || ui.memory(|m| m.has_focus(id)) {
-                    ui.painter().rect_filled(rect, CornerRadius::same(3), inks.code_bg);
-                    let middle = Rect::from_center_size(rect.center(), vec2(14.0, 14.0));
-                    let response = chip(ui, rect, id, label, "", inks);
-                    ui.painter().text(middle.center(), Align2::CENTER_CENTER, "+", egui::FontId::proportional(12.0), inks.faint);
-                    if response.clicked() {
-                        edit_table = Some((what, table.rows.len() - 1, columns - 1));
-                    }
-                }
-            }
+            let grown = Rect::from_min_max(origin, pos2(origin.x + total, y));
+            edit_table = more_of(ui, grown, index, inks).map(|what| (what, table.rows.len() - 1, columns - 1)).or(edit_table);
             y += 16.0;
         }
         if let Some((what, r, c)) = edit_table {
