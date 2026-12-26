@@ -5874,6 +5874,7 @@ dependencies = [
  "craft-i18n",
  "craft-image-codecs",
  "craft-keymap",
+ "craft-math",
  "craft-menu",
  "craft-quit",
  "craft-ui",

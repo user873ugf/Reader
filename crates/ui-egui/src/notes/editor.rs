@@ -1,0 +1,1294 @@
+//! The note as blocks: what is written shows formatted as it is typed, and each block has a handle to drag it, turn it into
+//! another kind, repeat it or take it out. "/" puts a new block in, selected words get a bar of formats, tables are filled in
+//! place, and a citation goes back to its book. Under all of it is one text, the Markdown file, so words are selected,
+//! copied and undone across blocks as in any text.
+
+use std::collections::HashMap;
+use std::hash::{Hash as _, Hasher as _};
+use std::ops::Range;
+use std::path::{Path, PathBuf};
+use std::sync::Arc;
+
+use craft::behavior::IconId;
+use craft::ui::buttons::{Button, IconButton};
+use craft::ui::contract::{Bind, Props as _, Show as _, ShowContainer as _, Trigger};
+use craft::ui::menu::{Menu, MenuItem};
+use egui::text::{CCursor, CCursorRange};
+use egui::text_edit::TextEditState;
+use egui::{Align2, Color32, CornerRadius, Rect, Response, Sense, Shape, Stroke, Ui, pos2, vec2};
+
+use super::NotesStyle;
+use super::blocks::{self, Embed, Kind};
+use super::cite::Target;
+use super::embeds::{self, Embeds, WebPage};
+use super::markdown::{self, Block, Edited, Wrap};
+use super::page::{self, BOX_PAD, Drawing, Page, PartAt};
+use super::panel::{Inks, editor_id, select, selection};
+
+/// The room beside the page for the blocks' handles.
+const GUTTER: f32 = 40.0;
+/// The side of a handle.
+const HANDLE: f32 = 18.0;
+/// The colours words can take, and the colours behind them.
+const TINTS: [([u8; 3], &str); 8] = [
+    ([0x9b, 0x9b, 0x9b], "Grey"),
+    ([0xb0, 0x7d, 0x5a], "Brown"),
+    ([0xd9, 0x82, 0x3b], "Orange"),
+    ([0xc9, 0xa2, 0x27], "Yellow"),
+    ([0x4f, 0x9d, 0x69], "Green"),
+    ([0x4f, 0x8f, 0xc9], "Blue"),
+    ([0x9a, 0x6d, 0xd0], "Purple"),
+    ([0xd0, 0x5c, 0x5c], "Red"),
+];
+/// The kinds a block can be turned into.
+const TURNS: [Block; 13] = [
+    Block::Text,
+    Block::Heading1,
+    Block::Heading2,
+    Block::Heading3,
+    Block::Bullets,
+    Block::Numbers,
+    Block::Tasks,
+    Block::Quote,
+    Block::Callout,
+    Block::Toggle,
+    Block::Code,
+    Block::Formula,
+    Block::Divider,
+];
+
+/// A cell of a table being typed in.
+#[derive(Clone, Debug)]
+struct Cell {
+    /// The table's block, and the cell.
+    part: usize,
+    row: usize,
+    column: usize,
+    typed: String,
+    /// It takes the keys in the next pass.
+    fresh: bool,
+}
+
+/// What the editor keeps between passes.
+#[derive(Default)]
+pub(crate) struct State {
+    /// The note it was last drawn for.
+    note: Option<PathBuf>,
+    heights: HashMap<u64, f32>,
+    /// The byte the page was last laid out around: it stays while the pointer is down, so nothing moves under a drag.
+    lit: Option<usize>,
+    /// The caret as of the last pass.
+    caret: Option<usize>,
+    /// The block whose menu is open.
+    menu: Option<usize>,
+    drag: Option<usize>,
+    /// The chosen row of the "/" menu, and what was typed when it was chosen.
+    slash: (usize, String),
+    /// The "/" (char) whose menu Escape shut.
+    slash_shut: Option<usize>,
+    /// The arrows moved in the "/" menu this pass.
+    stepped: bool,
+    /// The caret was moved left with the keys this pass.
+    left: bool,
+    /// Where the bar of formats was drawn.
+    bar: Option<Rect>,
+    tints: bool,
+    cell: Option<Cell>,
+    page: Option<(u64, Arc<Page>)>,
+}
+
+/// What the note asks the app for, done once the panel is drawn.
+#[derive(Debug)]
+pub(super) enum Ask {
+    /// The note's new text and selection.
+    Edit(Edited),
+    /// The text changed in place, and the caret stays.
+    Text(String),
+    Cite(Target, String),
+    Address(String),
+    /// A note or file the text links to.
+    File(String),
+    /// Pick a picture or a video for char `at` of the note, whose text is `text` now.
+    Pick {
+        text: String,
+        at: usize,
+        block: Block,
+    },
+}
+
+/// The note, drawn for editing, or for reading alone.
+pub(super) struct Editor<'a> {
+    pub text: &'a mut String,
+    pub style: &'a NotesStyle,
+    pub file: Option<&'a Path>,
+    pub reading: bool,
+    pub state: &'a mut State,
+    pub embeds: &'a mut Embeds,
+}
+
+/// What a pass of the editor brings back.
+#[derive(Default)]
+pub(super) struct Out {
+    pub changed: bool,
+    pub ask: Option<Ask>,
+}
+
+/// A small button painted on the page: a plain egui one, as it lies among the text.
+fn chip(ui: &mut Ui, rect: Rect, id: egui::Id, label: &str, painted: &str, inks: Inks) -> Response {
+    let response = ui.interact(rect, id, over_text());
+    response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, label));
+    let lit = response.hovered() || response.has_focus();
+    if lit {
+        ui.painter().rect_filled(rect, CornerRadius::same(4), inks.hover);
+    }
+    let ink = if lit { inks.text } else { inks.faint };
+    ui.painter().text(rect.center(), Align2::CENTER_CENTER, painted, egui::FontId::proportional(rect.height() * 0.8), ink);
+    response.on_hover_cursor(egui::CursorIcon::PointingHand).on_hover_text(label)
+}
+
+/// The keys that move a caret.
+const CARET_KEYS: [egui::Key; 8] = [
+    egui::Key::ArrowUp,
+    egui::Key::ArrowDown,
+    egui::Key::ArrowLeft,
+    egui::Key::ArrowRight,
+    egui::Key::PageUp,
+    egui::Key::PageDown,
+    egui::Key::Home,
+    egui::Key::End,
+];
+
+fn held_keys() -> egui::Id {
+    egui::Id::unique("myapp.notes.caret-keys")
+}
+
+/// Before the pass: the caret keys pressed while the note has the keyboard are the note's. The framework gives an arrow no
+/// component of its own takes to the page beside it, so they are put aside here and [`caret_keys`] hands them over.
+pub(crate) fn hold_caret_keys(ctx: &egui::Context, raw: &mut egui::RawInput) {
+    let Some(focused) = ctx.memory(|m| m.focused()) else { return };
+    let cell = ctx.data(|d| d.get_temp::<egui::Id>(cell_field()));
+    if focused != editor_id() && Some(focused) != cell {
+        return;
+    }
+    let mut held = Vec::new();
+    raw.events.retain(|event| {
+        let caret = matches!(event, egui::Event::Key { key, pressed: true, .. } if CARET_KEYS.contains(key));
+        if caret {
+            held.push(event.clone());
+        }
+        !caret
+    });
+    if !held.is_empty() {
+        ctx.data_mut(|d| d.insert_temp(held_keys(), held));
+    }
+}
+
+/// The caret keys put aside for this pass, back among its events.
+pub(super) fn caret_keys(ctx: &egui::Context) {
+    if let Some(held) = ctx.data_mut(|d| d.remove_temp::<Vec<egui::Event>>(held_keys())) {
+        ctx.input_mut(|i| i.events.extend(held));
+    }
+}
+
+/// Where the id of the table cell being typed in is kept, for [`hold_caret_keys`].
+fn cell_field() -> egui::Id {
+    egui::Id::unique("myapp.notes.cell-field")
+}
+
+/// What a control over the words senses: a drag too, which would else reach the words under it and move the caret there.
+fn over_text() -> Sense {
+    Sense::click_and_drag()
+}
+
+/// Leaves the keys with the field `id` that `had` them, in a pass that draws it disabled.
+fn keep_focus(ui: &Ui, id: egui::Id, had: bool) {
+    if had && !ui.is_enabled() {
+        let layer = ui.layer_id();
+        ui.ctx().memory_mut(|m| {
+            m.interested_in_focus(id, layer);
+            m.request_focus(id);
+        });
+    }
+}
+
+/// The six dots of a block's handle.
+fn grip_dots(ui: &Ui, rect: Rect, ink: Color32) {
+    let c = rect.center();
+    for x in [-2.5, 2.5] {
+        for y in [-5.0, 0.0, 5.0] {
+            ui.painter().circle_filled(c + vec2(x, y), 1.3, ink);
+        }
+    }
+}
+
+/// A triangle that points right (shut) or down (open).
+fn fold_mark(ui: &Ui, at: egui::Pos2, open: bool, ink: Color32) {
+    let r = 3.5;
+    let points = if open {
+        vec![at + vec2(-r, -r * 0.6), at + vec2(r, -r * 0.6), at + vec2(0.0, r * 0.8)]
+    } else {
+        vec![at + vec2(-r * 0.6, -r), at + vec2(r * 0.8, 0.0), at + vec2(-r * 0.6, r)]
+    };
+    ui.painter().add(Shape::convex_polygon(points, ink, Stroke::NONE));
+}
+
+impl Editor<'_> {
+    pub fn show(mut self, ui: &mut Ui) -> Out {
+        let ctx = ui.ctx().clone();
+        let inks = Inks::of(ui, self.style);
+        let mut out = Out::default();
+        if self.state.note.as_deref() != self.file {
+            // Another note: its own undo history, and no caret yet.
+            *self.state = State { note: self.file.map(Path::to_path_buf), ..State::default() };
+            let mut kept = TextEditState::load(&ctx, editor_id()).unwrap_or_default();
+            kept.clear_undoer();
+            kept.cursor.set_char_range(None);
+            kept.store(&ctx, editor_id());
+        }
+        // The panel is also drawn to be measured, disabled: that pass takes no keys and floats nothing.
+        let writing = !self.reading && ui.is_enabled();
+        if writing {
+            self.state.left = ctx.input(|i| i.key_pressed(egui::Key::ArrowLeft));
+            self.state.stepped = false;
+        }
+        let gutter = if self.reading { 4.0 } else { GUTTER };
+        let full = ui.available_rect_before_wrap();
+        let width = (full.width() - gutter - 4.0).min(self.style.width).max(80.0);
+        if writing && let Some(edit) = self.keys(&ctx) {
+            self.text.clone_from(&edit.text);
+            select(&ctx, edit.anchor, edit.caret);
+            out.ask = Some(Ask::Edit(edit));
+        }
+        let slash = if writing { self.slash_menu(&ctx) } else { None };
+        let focused = ctx.memory(|m| m.has_focus(editor_id()));
+        let range = selection(&ctx).filter(|_| focused);
+        if !ctx.input(|i| i.pointer.any_down()) || self.state.lit.is_none() {
+            self.state.lit = range.filter(|(a, c)| a == c && !self.reading).map(|(_, c)| markdown::byte_of(self.text, c));
+        }
+        let page = self.page(ui, inks, width);
+        // The grounds of boxes lie under the words.
+        let ground: Vec<_> = page.parts.iter().map(|_| ui.painter().add(Shape::Noop)).collect();
+        let origin = pos2(full.left() + gutter, full.top());
+        let had_focus = focused;
+        let response = {
+            let rect = Rect::from_min_size(origin, vec2(width, page.size().y.max(self.style.size * 2.0)));
+            let mut child = ui.new_child(egui::UiBuilder::new().max_rect(rect).id_salt("note-page"));
+            let laid = page.galley.clone();
+            let before = self.text.clone();
+            let (style, state) = (self.style, &*self.state);
+            let fresh = |ui: &Ui, text: &str| {
+                let caret = state.lit.map(|c| markdown::byte_of(text, markdown::char_of(&before, c.min(before.len()))));
+                page::compose(ui, text, &Drawing { style, inks, width, caret, heights: &state.heights }).galley
+            };
+            let mut layouter = |ui: &Ui, buf: &dyn egui::TextBuffer, _: f32| {
+                if buf.as_str() == before { laid.clone() } else { fresh(ui, buf.as_str()) }
+            };
+            let hint = tl!("Write your notes here. Type / for headings, lists, tables and more.");
+            if self.reading {
+                let mut shown = self.text.as_str();
+                egui::TextEdit::multiline(&mut shown)
+                    .id(editor_id().with("reading"))
+                    .desired_width(width)
+                    .frame(egui::Frame::NONE)
+                    .layouter(&mut layouter)
+                    .show(&mut child)
+                    .response
+                    .response
+            } else {
+                let shown = egui::TextEdit::multiline(self.text)
+                    .id(editor_id())
+                    // A pass that only measures the panel types nothing.
+                    .interactive(ui.is_enabled())
+                    .hint_text(hint)
+                    .desired_width(width)
+                    .desired_rows(8)
+                    .frame(egui::Frame::NONE)
+                    .lock_focus(true)
+                    .layouter(&mut layouter)
+                    .show(&mut child);
+                out.changed = shown.response.changed();
+                shown.response.response
+            }
+        };
+        ctx.accesskit_node_builder(response.id, |node| node.set_label(tl!("Note")));
+        // A pass that only measures the panel shows it disabled, and egui drops the focus of a disabled widget: the editor
+        // keeps the focus it had, as the framework's own text fields do.
+        keep_focus(ui, editor_id(), had_focus);
+        // Room under the last block, where a click goes on writing.
+        let bottom = origin.y + page.size().y;
+        let tail = Rect::from_min_size(pos2(full.left(), bottom), vec2(full.width(), (full.bottom() - bottom).max(self.style.size * 6.0)));
+        ui.allocate_rect(Rect::from_min_max(full.min, pos2(full.right(), tail.bottom())), Sense::hover());
+        if out.changed {
+            // The blocks below are drawn from the page as it was: the next pass has the new one.
+            ctx.request_repaint();
+            self.typed(&ctx, &mut out);
+            return out;
+        }
+        if !self.reading && ui.interact(tail, editor_id().with("tail"), Sense::click()).clicked() {
+            let last_is_text = page.parts.last().is_none_or(|p| matches!(p.part.kind, Kind::Blank | Kind::Text));
+            let mut text = self.text.clone();
+            if !last_is_text {
+                text.push('\n');
+            }
+            let end = text.chars().count();
+            if last_is_text {
+                select(&ctx, end, end);
+            } else {
+                out.ask = Some(Ask::Edit(Edited { text, anchor: end, caret: end }));
+            }
+        }
+        let clip = ui.clip_rect();
+        for (index, (part, under)) in page.parts.iter().zip(&ground).enumerate() {
+            let rect = Rect::from_min_max(origin + vec2(0.0, part.top), origin + vec2(width, part.bottom));
+            if !rect.expand(40.0).intersects(clip) {
+                continue;
+            }
+            if let Some(ask) = self.dress(ui, &page, index, rect, *under, inks) {
+                out.ask = Some(ask);
+            }
+        }
+        if writing {
+            if let Some(ask) = self.handles(ui, &page, origin, width, inks) {
+                out.ask = Some(ask);
+            }
+            if let Some(ask) = self.bar(ui, &page, origin, inks) {
+                out.ask = Some(ask);
+            }
+            if let Some((range, blocks)) = slash
+                && let Some(ask) = self.slash_rows(ui, &page, origin, range, &blocks, inks)
+            {
+                out.ask = Some(ask);
+            }
+        }
+        self.links(ui, &page, origin, &response, &mut out);
+        self.snap(&ctx, &page);
+        out
+    }
+
+    /// The page for the text as it is, kept while nothing about it changes.
+    fn page(&mut self, ui: &Ui, inks: Inks, width: f32) -> Arc<Page> {
+        let mut hasher = std::hash::DefaultHasher::new();
+        self.text.hash(&mut hasher);
+        // Only the caret's line matters to the layout.
+        let line = self.state.lit.map(|c| markdown::line_around(self.text, c.min(self.text.len())));
+        line.hash(&mut hasher);
+        for n in [self.style.size, self.style.spacing, width, ui.pixels_per_point()] {
+            n.to_bits().hash(&mut hasher);
+        }
+        self.style.mono.hash(&mut hasher);
+        inks.hash(&mut hasher);
+        let mut heights: Vec<(u64, u32)> = self.state.heights.iter().map(|(k, h)| (*k, h.to_bits())).collect();
+        heights.sort_unstable();
+        heights.hash(&mut hasher);
+        let key = hasher.finish();
+        if let Some((kept, page)) = &self.state.page
+            && *kept == key
+        {
+            return page.clone();
+        }
+        let caret = self.state.lit.map(|c| c.min(self.text.len()));
+        let page = Arc::new(page::compose(ui, self.text, &Drawing { style: self.style, inks, width, caret, heights: &self.state.heights }));
+        self.state.page = Some((key, page.clone()));
+        page
+    }
+
+    /// After typing: a video's address pasted alone on a line becomes the video.
+    fn typed(&mut self, ctx: &egui::Context, out: &mut Out) {
+        let pasted = ctx.input(|i| i.events.iter().any(|e| matches!(e, egui::Event::Paste(_))));
+        let Some((anchor, caret)) = selection(ctx).filter(|_| pasted) else { return };
+        let at = markdown::byte_of(self.text, caret);
+        let line = markdown::line_around(self.text, at);
+        let address = self.text[line.clone()].trim();
+        if anchor == caret && !address.contains(char::is_whitespace) && blocks::youtube_id(address).is_some() {
+            let new = format!("![]({address})\n");
+            let mut text = self.text.clone();
+            let after = text[line.end..].starts_with('\n');
+            text.replace_range(line.clone(), if after { new.trim_end() } else { &new });
+            let caret = line.start + new.len();
+            out.ask = Some(Ask::Edit(markdown::edited(text.clone(), caret.min(text.len()), caret.min(text.len()))));
+        }
+    }
+
+    /// Keys the editor reads before egui's text edit does.
+    fn keys(&mut self, ctx: &egui::Context) -> Option<Edited> {
+        use egui::{Key, Modifiers};
+        if !ctx.memory(|m| m.has_focus(editor_id())) {
+            return None;
+        }
+        let (anchor, caret) = selection(ctx)?;
+        let source = self.text.clone();
+        let text = source.as_str();
+        let pressed = |modifiers: Modifiers, key: Key| ctx.input_mut(|i| i.consume_key(modifiers, key));
+        let command = Modifiers::COMMAND;
+        if pressed(command | Modifiers::SHIFT, Key::X) {
+            return Some(markdown::wrap(text, anchor, caret, Wrap::Strike));
+        }
+        if pressed(command | Modifiers::SHIFT, Key::H) {
+            return Some(markdown::wrap(text, anchor, caret, Wrap::Highlight));
+        }
+        for (key, wrap) in [(Key::B, Wrap::Bold), (Key::I, Wrap::Italic), (Key::U, Wrap::Underline), (Key::K, Wrap::Link), (Key::E, Wrap::Code)] {
+            if pressed(command, key) {
+                return Some(markdown::wrap(text, anchor, caret, wrap));
+            }
+        }
+        let parts = blocks::parts(text);
+        let at = markdown::byte_of(text, caret);
+        let index = blocks::part_of(&parts, at);
+        if pressed(command, Key::Slash) {
+            self.state.menu = Some(index);
+            return None;
+        }
+        if pressed(command, Key::D) {
+            return blocks::duplicated(text, index);
+        }
+        for (key, down) in [(Key::ArrowUp, false), (Key::ArrowDown, true)] {
+            if pressed(Modifiers::ALT | Modifiers::SHIFT, key) {
+                return blocks::nudged(text, index, down);
+            }
+        }
+        if self.slash_keys(ctx) {
+            return None;
+        }
+        let kind = parts.get(index).map(|p| &p.kind);
+        let words = !matches!(kind, Some(Kind::Code { .. } | Kind::Html | Kind::Table | Kind::Formula | Kind::Properties));
+        if anchor == caret && words {
+            if ctx.input(|i| i.key_pressed(Key::Enter) && i.modifiers.is_none()) {
+                let line = markdown::line_around(text, at);
+                let lead = markdown::line_marks(&text[line.clone()]);
+                // At the start of a heading, the new line goes above it.
+                let heading = matches!(kind, Some(Kind::Heading(_))) && at == line.start + lead && line.end > at;
+                let edit = if heading {
+                    let mut text = text.to_owned();
+                    text.insert(line.start, '\n');
+                    Some(markdown::edited(text, at + 1, at + 1))
+                } else {
+                    blocks::entered(text, anchor, caret)
+                };
+                if edit.is_some() {
+                    pressed(Modifiers::NONE, Key::Enter);
+                    return edit;
+                }
+            }
+            if ctx.input(|i| i.key_pressed(Key::Backspace) && i.modifiers.is_none())
+                && let Some(edit) = blocks::unmarked(text, anchor, caret)
+            {
+                pressed(Modifiers::NONE, Key::Backspace);
+                return Some(edit);
+            }
+            for (modifiers, deeper) in [(Modifiers::SHIFT, false), (Modifiers::NONE, true)] {
+                if ctx.input(|i| i.key_pressed(Key::Tab) && i.modifiers == modifiers)
+                    && let Some(edit) = blocks::shifted(text, caret, deeper)
+                {
+                    pressed(modifiers, Key::Tab);
+                    return Some(edit);
+                }
+            }
+        }
+        None
+    }
+
+    /// The "/" menu's rows for the caret, unless Escape shut it for this "/".
+    fn slash_menu(&mut self, ctx: &egui::Context) -> Option<(Range<usize>, Vec<Block>)> {
+        if !ctx.memory(|m| m.has_focus(editor_id())) {
+            return None;
+        }
+        let (anchor, caret) = selection(ctx).filter(|(a, c)| a == c)?;
+        let _ = anchor;
+        let at = markdown::byte_of(self.text, caret);
+        let parts = blocks::parts(self.text);
+        if parts.get(blocks::part_of(&parts, at)).is_some_and(|p| matches!(p.kind, Kind::Code { .. } | Kind::Html | Kind::Properties)) {
+            return None;
+        }
+        let (range, query) = markdown::slash_query(self.text, caret)?;
+        if self.state.slash_shut == Some(range.start) {
+            return None;
+        }
+        self.state.slash_shut = None;
+        if self.state.slash.1 != query {
+            self.state.slash = (0, query.clone());
+        }
+        let blocks = markdown::matching_blocks(&query, |b| tl!(b.label()).to_string());
+        (!blocks.is_empty()).then_some((range, blocks))
+    }
+
+    /// The arrows and Escape in the "/" menu. Enter's pick is made in [`Self::slash_rows`]. Whether a menu is open.
+    fn slash_keys(&mut self, ctx: &egui::Context) -> bool {
+        let Some((range, blocks)) = self.slash_menu(ctx) else { return false };
+        let pressed = |key| ctx.input_mut(|i| i.consume_key(egui::Modifiers::NONE, key));
+        let count = blocks.len();
+        let was = self.state.slash.0;
+        if pressed(egui::Key::ArrowDown) {
+            self.state.slash.0 = (self.state.slash.0 + 1) % count;
+        }
+        if pressed(egui::Key::ArrowUp) {
+            self.state.slash.0 = (self.state.slash.0 + count - 1) % count;
+        }
+        self.state.stepped = self.state.slash.0 != was;
+        if pressed(egui::Key::Escape) {
+            self.state.slash_shut = Some(range.start);
+        }
+        if pressed(egui::Key::Enter) || pressed(egui::Key::Tab) {
+            ctx.data_mut(|d| d.insert_temp(slash_pick(), true));
+        }
+        true
+    }
+
+    /// `block` put in at the caret in place of the chars `range`.
+    fn put(&self, range: Range<usize>, block: Block) -> Ask {
+        if matches!(block, Block::Picture | Block::Video) {
+            let mut text = self.text.clone();
+            text.replace_range(markdown::byte_of(&text, range.start)..markdown::byte_of(&text, range.end), "");
+            return Ask::Pick { text, at: range.start, block };
+        }
+        Ask::Edit(markdown::insert_block(self.text, range.end, Some(range), block))
+    }
+
+    fn slash_rows(&mut self, ui: &mut Ui, page: &Page, origin: egui::Pos2, range: Range<usize>, blocks: &[Block], inks: Inks) -> Option<Ask> {
+        let ctx = ui.ctx().clone();
+        let chosen = self.state.slash.0.min(blocks.len() - 1);
+        if ctx.data_mut(|d| d.remove_temp::<bool>(slash_pick())).is_some() {
+            return Some(self.put(range, blocks[chosen]));
+        }
+        let at = page.galley.pos_from_cursor(CCursor::new(range.start)).translate(origin.to_vec2());
+        let mut picked = None;
+        let row = 26.0;
+        egui::Area::new(egui::Id::unique("myapp.notes.slash-menu")).order(egui::Order::Foreground).fixed_pos(at.left_bottom() + vec2(0.0, 4.0)).show(
+            &ctx,
+            |ui| {
+                inks.sheet(ui).show(ui, |ui| {
+                    ui.set_width(210.0);
+                    egui::ScrollArea::vertical().max_height(row * 9.0).show(ui, |ui| {
+                        ui.spacing_mut().item_spacing.y = 0.0;
+                        for (nth, block) in blocks.iter().enumerate() {
+                            let (rect, response) = ui.allocate_exact_size(vec2(ui.available_width(), row), Sense::click());
+                            response.widget_info(|| egui::WidgetInfo::selected(egui::Role::MenuItem, true, nth == chosen, tl!(block.label())));
+                            if nth == chosen || response.hovered() {
+                                ui.painter().rect_filled(rect, CornerRadius::same(5), inks.hover);
+                            }
+                            if nth == chosen && self.state.stepped {
+                                response.scroll_to_me(None);
+                            }
+                            let icon = Rect::from_center_size(pos2(rect.left() + 16.0, rect.center().y), vec2(16.0, 16.0));
+                            craft::ui::display::Icon::new(craft::ui::primitives::IconSpec::svg(IconId::new(block.icon())))
+                                .show(&mut ui.new_child(egui::UiBuilder::new().max_rect(icon).id_salt(("block-icon", nth))));
+                            ui.painter().text(
+                                pos2(rect.left() + 34.0, rect.center().y),
+                                Align2::LEFT_CENTER,
+                                tl!(block.label()),
+                                egui::FontId::proportional(13.5),
+                                inks.text,
+                            );
+                            if response.clicked() {
+                                picked = Some(*block);
+                            }
+                        }
+                    });
+                });
+            },
+        );
+        picked.map(|block| self.put(range, block))
+    }
+
+    /// Draws what block `index` has beside its words, and what it shows in their place.
+    fn dress(&mut self, ui: &mut Ui, page: &Page, index: usize, rect: Rect, under: egui::layers::ShapeIdx, inks: Inks) -> Option<Ask> {
+        let part = page.parts.get(index)?;
+        let source = self.text.get(part.part.range.clone())?.to_owned();
+        let size = self.style.size;
+        let top = rect.top() - part.top;
+        let left = rect.left();
+        let row = size * self.style.spacing;
+        let line_mid =
+            |n: usize| page.lines.get(part.lines.start + n).map(|l| top + l.top + (row * 0.5).min((l.bottom - l.top) * 0.5).max(row * 0.5));
+        match &part.part.kind {
+            Kind::Bullet => {
+                let line = page.lines.get(part.lines.start)?;
+                let depth = blocks::indent(&source) / 2;
+                let at = pos2(left + line.left - size * 0.75, line_mid(0)?);
+                if depth.is_multiple_of(2) {
+                    ui.painter().circle_filled(at, size * 0.16, inks.text);
+                } else {
+                    ui.painter().circle_stroke(at, size * 0.16, Stroke::new(1.0, inks.text));
+                }
+            }
+            Kind::Numbered(number) => {
+                let line = page.lines.get(part.lines.start)?;
+                let at = pos2(left + line.left - size * 0.4, line_mid(0)?);
+                ui.painter().text(at, Align2::RIGHT_CENTER, format!("{number}."), egui::FontId::proportional(size), inks.faint);
+            }
+            Kind::Task(done) => {
+                let line = page.lines.get(part.lines.start)?;
+                let side = size * 0.95;
+                let square = Rect::from_center_size(pos2(left + line.left - size * 0.95, line_mid(0)?), vec2(side, side));
+                let words = source.get(line.lead..).unwrap_or_default();
+                let response = ui.interact(square.expand(3.0), editor_id().with(("task", index)), over_text());
+                response.widget_info(|| egui::WidgetInfo::selected(egui::Role::CheckBox, true, *done, words));
+                let ink = if response.hovered() || response.has_focus() { inks.text } else { inks.faint };
+                if *done {
+                    ui.painter().rect_filled(square, CornerRadius::same(4), inks.faint);
+                    let c = square.center();
+                    let tick = vec![c + vec2(-side * 0.25, 0.0), c + vec2(-side * 0.05, side * 0.2), c + vec2(side * 0.28, -side * 0.2)];
+                    ui.painter().add(Shape::line(tick, Stroke::new(1.8, inks.paper)));
+                } else {
+                    ui.painter().rect_stroke(square, CornerRadius::same(4), Stroke::new(1.3, ink), egui::StrokeKind::Inside);
+                }
+                if response.on_hover_cursor(egui::CursorIcon::PointingHand).clicked() {
+                    let line_no = self.text[..part.part.range.start].matches('\n').count();
+                    return markdown::toggle_task(self.text, line_no).map(Ask::Text);
+                }
+            }
+            Kind::Quote => {
+                ui.painter().rect_filled(
+                    Rect::from_min_size(rect.min, vec2(3.0, rect.height())),
+                    CornerRadius::same(2),
+                    inks.quote.gamma_multiply(0.7),
+                );
+            }
+            Kind::Callout { name, folded } => return self.boxed(ui, page, index, (rect, under), inks, name, *folded),
+            Kind::Code { live: false, language } => {
+                ui.painter().set(under, Shape::rect_filled(rect, CornerRadius::same(6), inks.code_bg));
+                if !part.live && !language.is_empty() {
+                    ui.painter().text(rect.right_top() + vec2(-8.0, 5.0), Align2::RIGHT_TOP, language, egui::FontId::proportional(11.0), inks.faint);
+                }
+            }
+            Kind::Html => {
+                ui.painter().set(under, Shape::rect_filled(rect, CornerRadius::same(6), inks.code_bg));
+                if !self.reading {
+                    let at = Rect::from_min_size(rect.right_top() + vec2(-112.0, 4.0), vec2(106.0, 18.0));
+                    let label = tl!("Show as a page");
+                    let button = ui.interact(at, editor_id().with(("as-page", index)), over_text());
+                    button.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, label));
+                    let ink = if button.hovered() || button.has_focus() { inks.text } else { inks.faint };
+                    ui.painter().text(at.right_center(), Align2::RIGHT_CENTER, label, egui::FontId::proportional(11.5), ink);
+                    if button.clicked() {
+                        let mut text = self.text.clone();
+                        text.replace_range(part.part.range.clone(), &format!("```html live\n{source}\n```"));
+                        return Some(Ask::Text(text));
+                    }
+                }
+            }
+            _ => {
+                let gap = part.gap?;
+                if part.live && matches!(part.part.kind, Kind::Table | Kind::Divider) {
+                    return None;
+                }
+                let at = Rect::from_min_size(pos2(left, top + gap), vec2(rect.width(), f32::INFINITY));
+                let mut child = ui.new_child(egui::UiBuilder::new().max_rect(at).id_salt(("note-shown", index)));
+                let ask = self.shown(&mut child, page, index, &source, inks);
+                let height = child.min_rect().height();
+                let key = page::shown_key(&source, rect.width());
+                if self.state.heights.get(&key).is_none_or(|h| (h - height).abs() > 0.5) {
+                    if self.state.heights.len() > 4096 {
+                        self.state.heights.clear();
+                    }
+                    self.state.heights.insert(key, height);
+                    ui.ctx().request_repaint();
+                }
+                return ask;
+            }
+        }
+        None
+    }
+
+    /// A box: its ground, its bar, its title and its fold. A citation is one, and a click anywhere on it goes to its words.
+    fn boxed(
+        &self,
+        ui: &Ui,
+        page: &Page,
+        index: usize,
+        (rect, under): (Rect, egui::layers::ShapeIdx),
+        inks: Inks,
+        name: &str,
+        folded: Option<bool>,
+    ) -> Option<Ask> {
+        let part = page.parts.get(index)?;
+        let source = self.text.get(part.part.range.clone())?;
+        let tint = if part.cites { inks.quote } else { page::box_colour(name, inks) };
+        let ground = Shape::rect_filled(rect, CornerRadius::same(6), tint.gamma_multiply(0.10));
+        ui.painter().set(under, ground);
+        ui.painter().rect_filled(Rect::from_min_size(rect.min, vec2(3.0, rect.height())), CornerRadius::same(2), tint);
+        let first = page.lines.get(part.lines.start)?;
+        let size = self.style.size;
+        let title = first.range.end > first.range.start + first.lead;
+        let y = rect.top() + BOX_PAD + size * self.style.spacing * 0.5;
+        if !title {
+            // A box with no title is named by its kind, as Obsidian does.
+            let mut shown = name.to_owned();
+            if let Some(first) = shown.get_mut(..1) {
+                first.make_ascii_uppercase();
+            }
+            let at = pos2(rect.left() + first.left, y);
+            ui.painter().text(at, Align2::LEFT_CENTER, shown, page::font(self.style, &markdown::Look { bold: true, ..Default::default() }), tint);
+        }
+        if let Some(shut) = folded {
+            let at = Rect::from_center_size(pos2(rect.right() - 16.0, y), vec2(22.0, 22.0));
+            let label = if shut { tl!("Open the box") } else { tl!("Fold the box") };
+            let response = ui.interact(at, editor_id().with(("fold", index)), over_text());
+            response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, label));
+            fold_mark(ui, at.center(), !shut, if response.hovered() || response.has_focus() { inks.text } else { inks.faint });
+            if response.on_hover_cursor(egui::CursorIcon::PointingHand).clicked() {
+                return blocks::folded(self.text, index).map(Ask::Text);
+            }
+        }
+        if part.cites && !part.live {
+            let target = source.split('\n').next().and_then(super::cite::first_target)?;
+            let response = ui.interact(rect, editor_id().with(("citation", index)), over_text());
+            response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Link, true, tl!("Go to the quoted words in the book")));
+            if response.hovered() || response.has_focus() {
+                ui.painter().rect_stroke(rect, CornerRadius::same(6), Stroke::new(1.0, tint.gamma_multiply(0.6)), egui::StrokeKind::Inside);
+                ui.painter().text(rect.right_bottom() - vec2(8.0, 6.0), Align2::RIGHT_BOTTOM, "↗", egui::FontId::proportional(size), tint);
+            }
+            let response = response.on_hover_cursor(egui::CursorIcon::PointingHand);
+            if response.clicked() {
+                return Some(Ask::Cite(target, super::cite::words(source)));
+            }
+        }
+        None
+    }
+
+    /// What a block shows in place of its words.
+    fn shown(&mut self, ui: &mut Ui, page: &Page, index: usize, source: &str, inks: Inks) -> Option<Ask> {
+        let part = page.parts.get(index)?;
+        let width = ui.max_rect().width();
+        let folder = self.file.and_then(Path::parent);
+        match &part.part.kind {
+            Kind::Divider => {
+                let rect = ui.allocate_exact_size(vec2(width, self.style.size), Sense::hover()).0;
+                ui.painter().hline(rect.x_range(), rect.center().y, Stroke::new(1.0, inks.edge));
+                None
+            }
+            Kind::Formula => {
+                let shown = craft_math::latex_text::latex_to_linear(&blocks::inside(source));
+                let font = egui::FontId::proportional(self.style.size * 1.15);
+                let galley = ui.fonts_mut(|f| f.layout(shown, font, inks.text, width));
+                let rect = ui.allocate_exact_size(vec2(width, galley.size().y + self.style.size * 0.6), Sense::hover()).0;
+                ui.painter().galley(rect.center() - galley.size() / 2.0, galley, inks.text);
+                None
+            }
+            Kind::Table => self.table(ui, part, index, source, inks),
+            Kind::Embed(Embed::Picture(target)) if !embeds::is_address(target) => {
+                if let Some(file) = embeds::file_of(target, folder) {
+                    super::panel::picture(ui, &file, width);
+                }
+                None
+            }
+            Kind::Embed(embed) => {
+                let (icon, name) = match embed {
+                    Embed::Picture(t) => ("image", format!("{} {t}", tl!("Picture on the web:"))),
+                    Embed::Video(t) => ("film", file_name(t)),
+                    Embed::Audio(t) => ("film", file_name(t)),
+                    Embed::YouTube(_) => ("film", tl!("YouTube video").to_owned()),
+                    Embed::Web(t) => ("code-xml", t.clone()),
+                    Embed::File(t) => ("file", file_name(t)),
+                };
+                self.player(ui, source, (icon, &name), embeds::page_of(embed, folder), Some(embed), inks)
+            }
+            Kind::Code { live: true, .. } => {
+                let key = editor_id().with(("online", source));
+                let online = ui.data(|d| d.get_temp::<bool>(key)).unwrap_or(false);
+                let play = WebPage::Html { source: blocks::inside(source), online };
+                self.player(ui, source, ("code-xml", tl!("Interactive HTML")), Some(play), None, inks)
+            }
+            _ => None,
+        }
+    }
+
+    /// A card for something that plays: its name, a button that plays it here, and one for the person's own browser. While
+    /// it plays, the room under the card is the player's.
+    fn player(
+        &mut self,
+        ui: &mut Ui,
+        source: &str,
+        (icon, name): (&'static str, &str),
+        plays: Option<WebPage>,
+        embed: Option<&Embed>,
+        inks: Inks,
+    ) -> Option<Ask> {
+        let mut ask = None;
+        let width = ui.max_rect().width();
+        let playing = self.embeds.plays(source);
+        let html = matches!(plays, Some(WebPage::Html { .. }));
+        egui::Frame::new().fill(inks.code_bg).corner_radius(CornerRadius::same(8)).inner_margin(8.0).show(ui, |ui| {
+            ui.set_width(width - 16.0);
+            ui.horizontal_wrapped(|ui| {
+                craft::ui::display::Icon::new(craft::ui::primitives::IconSpec::svg(IconId::new(icon))).show(ui);
+                ui.add(egui::Label::new(egui::RichText::new(name).color(inks.text).size(13.0)).truncate());
+            });
+            ui.horizontal_wrapped(|ui| {
+                if let Some(page) = plays.filter(|_| self.embeds.host.is_some()) {
+                    let label = if playing { tl!("Stop") } else { tl!("Play here") };
+                    let label = if html && !playing { tl!("Open here") } else { label };
+                    if Button::new(label.to_string()).id_salt("play").show(ui).clicks > 0 {
+                        if playing {
+                            self.embeds.stop();
+                        } else {
+                            self.embeds.play(source, page);
+                        }
+                    }
+                }
+                if let Some(address) = embed.and_then(embeds::address_of) {
+                    if Button::new(tl!("Open in the browser").to_string()).id_salt("browser").show(ui).clicks > 0 {
+                        ask = Some(Ask::Address(address));
+                    }
+                } else if let Some(Embed::Video(t) | Embed::Audio(t) | Embed::File(t)) = embed
+                    && Button::new(tl!("Show in folder").to_string()).id_salt("folder").show(ui).clicks > 0
+                {
+                    ask = Some(Ask::File(t.clone()));
+                }
+                if html {
+                    let key = editor_id().with(("online", source));
+                    let mut online = ui.data(|d| d.get_temp::<bool>(key)).unwrap_or(false);
+                    let check = craft::ui::choice::Checkbox::new(Bind::bound(&mut online)).label(tl!("Let it use the internet"));
+                    if check.id_salt("online").show(ui).value().is_some() {
+                        ui.data_mut(|d| d.insert_temp(key, online));
+                        self.embeds.stop();
+                    }
+                }
+            });
+            if self.embeds.host.is_none() && (html || !matches!(embed, Some(Embed::File(_) | Embed::Picture(_)))) {
+                ui.label(egui::RichText::new(tl!("Playing inside the note needs the Windows or macOS app.")).color(inks.faint).size(12.0));
+            }
+            if playing {
+                let sound = matches!(embed, Some(Embed::Audio(_)));
+                let height = if sound {
+                    64.0
+                } else if html {
+                    420.0
+                } else {
+                    ((width - 16.0) * 9.0 / 16.0).max(200.0)
+                };
+                let rect = ui.allocate_exact_size(vec2(width - 16.0, height), Sense::hover()).0;
+                ui.painter().rect_filled(rect, CornerRadius::ZERO, Color32::BLACK);
+                // A web view can't be cut at the panel's edge: it shows while it is whole inside it.
+                if ui.clip_rect().contains_rect(rect) {
+                    self.embeds.placed = Some(rect);
+                }
+            }
+        });
+        ask
+    }
+
+    /// A table as a grid whose cells are typed in, with a row and a column more at its edges.
+    fn table(&mut self, ui: &mut Ui, part: &PartAt, index: usize, source: &str, inks: Inks) -> Option<Ask> {
+        let mut table = blocks::Table::read(source);
+        let columns = table.columns().max(1);
+        let size = self.style.size;
+        let edges = if self.reading { 0.0 } else { 16.0 };
+        let room = (ui.max_rect().width() - edges).max(60.0);
+        let words = |ui: &Ui, text: &str, header: bool, width: f32| {
+            let text = if header && !text.is_empty() { format!("**{text}**") } else { text.to_owned() };
+            ui.fonts_mut(|f| f.layout_job(super::panel::layout(&text, self.style, inks, width, true)))
+        };
+        let mut widths: Vec<f32> = (0..columns)
+            .map(|c| {
+                let widest = table.rows.iter().enumerate().map(|(r, row)| row.get(c).map_or(0.0, |t| words(ui, t, r == 0, f32::INFINITY).size().x));
+                (widest.fold(0.0, f32::max) + 18.0).clamp(56.0, room.max(56.0))
+            })
+            .collect();
+        let sum: f32 = widths.iter().sum();
+        let scale = if sum > room { room / sum } else { (room / sum).min(1.6) };
+        for w in &mut widths {
+            *w *= scale;
+        }
+        let origin = ui.max_rect().min;
+        let mut done = None;
+        let mut next: Option<(usize, usize)> = None;
+        let mut edit_table = None;
+        let mut y = origin.y;
+        let total: f32 = widths.iter().sum();
+        for (r, row) in table.rows.iter().enumerate() {
+            let galleys: Vec<_> =
+                widths.iter().enumerate().map(|(c, w)| words(ui, row.get(c).map_or("", String::as_str), r == 0, (w - 16.0).max(10.0))).collect();
+            let height = galleys.iter().map(|g| g.size().y).fold(size * self.style.spacing, f32::max) + 8.0;
+            if r == 0 && !table.rule.is_empty() {
+                ui.painter().rect_filled(Rect::from_min_size(pos2(origin.x, y), vec2(total, height)), CornerRadius::ZERO, inks.code_bg);
+            }
+            let mut x = origin.x;
+            for (c, galley) in galleys.into_iter().enumerate() {
+                let rect = Rect::from_min_size(pos2(x, y), vec2(widths[c], height));
+                x += widths[c];
+                ui.painter().rect_stroke(rect, CornerRadius::ZERO, Stroke::new(1.0, inks.edge), egui::StrokeKind::Middle);
+                let typing = self.state.cell.as_ref().is_some_and(|cell| (cell.part, cell.row, cell.column) == (index, r, c));
+                let name =
+                    crate::i18n::fmt(tl!("Cell, row {row}, column {column}"), &[("row", &(r + 1).to_string()), ("column", &(c + 1).to_string())]);
+                if typing && let Some(cell) = self.state.cell.as_mut() {
+                    let id = editor_id().with(("cell", index, r, c));
+                    let had = ui.memory(|m| m.has_focus(id));
+                    ui.data_mut(|d| d.insert_temp(cell_field(), id));
+                    let fresh = if ui.is_enabled() { std::mem::take(&mut cell.fresh) } else { cell.fresh };
+                    if fresh {
+                        ui.memory_mut(|m| m.request_focus(id));
+                    }
+                    // Read before the field does, which would leave it.
+                    let (tab, back, enter) = if ui.is_enabled() {
+                        ui.input_mut(|i| {
+                            let back = i.consume_key(egui::Modifiers::SHIFT, egui::Key::Tab);
+                            (i.consume_key(egui::Modifiers::NONE, egui::Key::Tab), back, i.consume_key(egui::Modifiers::NONE, egui::Key::Enter))
+                        })
+                    } else {
+                        (false, false, false)
+                    };
+                    let field = egui::TextEdit::singleline(&mut cell.typed)
+                        .id(id)
+                        .interactive(ui.is_enabled())
+                        .font(page::font(self.style, &markdown::Look { bold: r == 0, ..Default::default() }))
+                        .frame(egui::Frame::NONE)
+                        .desired_width(rect.width() - 12.0)
+                        .lock_focus(true);
+                    let shown = ui.put(rect.shrink2(vec2(6.0, 2.0)), field);
+                    keep_focus(ui, id, had);
+                    ui.ctx().accesskit_node_builder(id, |node| node.set_label(name));
+                    ui.painter().rect_stroke(rect, CornerRadius::ZERO, Stroke::new(1.5, inks.link), egui::StrokeKind::Inside);
+                    if shown.changed() {
+                        done = Some((r, c, cell.typed.clone()));
+                    }
+                    if back {
+                        next = Some(if c > 0 { (r, c - 1) } else { (r.saturating_sub(1), if r > 0 { columns - 1 } else { 0 }) });
+                    } else if tab {
+                        next = Some(if c + 1 < columns { (r, c + 1) } else { (r + 1, 0) });
+                    } else if enter {
+                        next = Some((r + 1, c));
+                    } else if !fresh && !shown.has_focus() && ui.is_enabled() {
+                        self.state.cell = None;
+                    }
+                    continue;
+                }
+                ui.painter().galley(rect.min + vec2(8.0, 4.0), galley, inks.text);
+                if self.reading {
+                    continue;
+                }
+                let response = ui.interact(rect, editor_id().with(("cell-of", index, r, c)), over_text());
+                let shown = row.get(c).cloned().unwrap_or_default();
+                response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Cell, true, format!("{name}: {shown}")));
+                if response.has_focus() {
+                    ui.painter().rect_stroke(rect, CornerRadius::ZERO, Stroke::new(1.5, inks.link), egui::StrokeKind::Inside);
+                }
+                if response.clicked() {
+                    self.state.cell = Some(Cell { part: index, row: r, column: c, typed: shown, fresh: true });
+                }
+                Menu::context(tl!("Table"), &response).show(ui, |ui, _| {
+                    for (label, what) in
+                        [(tl!("Insert row below"), 0), (tl!("Insert column after"), 1), (tl!("Delete row"), 2), (tl!("Delete column"), 3)]
+                    {
+                        if MenuItem::new(label.to_string()).show(ui).ran {
+                            edit_table = Some((what, r, c));
+                        }
+                    }
+                });
+            }
+            y += height;
+        }
+        let mut changed = false;
+        if let Some((r, c, typed)) = done {
+            table.set(r, c, &typed);
+            changed = true;
+        }
+        if let Some((r, c)) = next {
+            if r >= table.rows.len() {
+                table.add_row(r);
+                changed = true;
+            }
+            let typed = table.rows.get(r).and_then(|row| row.get(c)).cloned().unwrap_or_default();
+            self.state.cell = Some(Cell { part: index, row: r, column: c, typed, fresh: true });
+            ui.ctx().request_repaint();
+        }
+        if !self.reading {
+            let below = Rect::from_min_size(pos2(origin.x, y + 2.0), vec2(total, 14.0));
+            let beside = Rect::from_min_size(pos2(origin.x + total + 2.0, origin.y), vec2(14.0, y - origin.y));
+            let near = ui.rect_contains_pointer(Rect::from_min_max(origin, beside.right_bottom() + vec2(0.0, 16.0)));
+            for (rect, label, what) in [(below, tl!("Add a row"), 0), (beside, tl!("Add a column"), 1)] {
+                let id = editor_id().with(("table-more", index, what));
+                if near || ui.memory(|m| m.has_focus(id)) {
+                    ui.painter().rect_filled(rect, CornerRadius::same(3), inks.code_bg);
+                    let middle = Rect::from_center_size(rect.center(), vec2(14.0, 14.0));
+                    let response = chip(ui, rect, id, label, "", inks);
+                    ui.painter().text(middle.center(), Align2::CENTER_CENTER, "+", egui::FontId::proportional(12.0), inks.faint);
+                    if response.clicked() {
+                        edit_table = Some((what, table.rows.len() - 1, columns - 1));
+                    }
+                }
+            }
+            y += 16.0;
+        }
+        if let Some((what, r, c)) = edit_table {
+            match what {
+                0 => table.add_row(r),
+                1 => table.add_column(c),
+                2 => table.remove_row(r),
+                _ => table.remove_column(c),
+            }
+            self.state.cell = None;
+            changed = true;
+        }
+        ui.allocate_rect(Rect::from_min_max(origin, pos2(origin.x + total, y)), Sense::hover());
+        changed.then(|| {
+            let mut text = self.text.clone();
+            text.replace_range(part.part.range.clone(), &table.write());
+            Ask::Text(text)
+        })
+    }
+
+    /// The handles beside the block under the pointer (or the caret's): "+" puts a block after it, the dots drag it and open
+    /// its menu.
+    fn handles(&mut self, ui: &mut Ui, page: &Page, origin: egui::Pos2, width: f32, inks: Inks) -> Option<Ask> {
+        let band = Rect::from_min_max(pos2(origin.x - GUTTER, origin.y), pos2(origin.x + width, origin.y + page.size().y + 4.0));
+        let pointer = ui.input(|i| i.pointer.latest_pos()).filter(|p| band.contains(*p) && ui.clip_rect().contains(*p));
+        let over_page = pointer.filter(|p| ui.ctx().layer_id_at(*p).is_none_or(|l| l == ui.layer_id()));
+        let index = self
+            .state
+            .drag
+            .or(self.state.menu)
+            .or_else(|| over_page.and_then(|p| page.part_near(p.y - origin.y)))
+            .or_else(|| page.parts.iter().position(|p| p.live))?;
+        let part = page.parts.get(index)?;
+        let line = page.lines.get(part.lines.start)?;
+        let row = (line.bottom - line.top).clamp(HANDLE, self.style.size * self.style.spacing * 1.8);
+        let y = origin.y + line.top + row.min(part.bottom - part.top) * 0.5;
+        let slot = |n: f32| Rect::from_center_size(pos2(origin.x - GUTTER + 10.0 + n * HANDLE, y), vec2(HANDLE - 2.0, HANDLE + 2.0));
+        let mut ask = None;
+        if chip(ui, slot(0.0), editor_id().with("add-block"), tl!("Add a block below"), "+", inks).clicked() {
+            let mut text = self.text.clone();
+            let blank = part.part.kind == Kind::Blank;
+            let at = part.part.range.end;
+            text.insert_str(at, if blank { "/" } else { "\n/" });
+            let caret = at + if blank { 1 } else { 2 };
+            self.state.slash_shut = None;
+            ask = Some(Ask::Edit(markdown::edited(text, caret, caret)));
+        }
+        let grip = ui.interact(slot(1.0), editor_id().with("grip"), Sense::click_and_drag());
+        let label = tl!("Block: drag to move, click for more");
+        grip.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, label));
+        let lit = grip.hovered() || grip.has_focus() || self.state.menu.is_some();
+        if lit {
+            ui.painter().rect_filled(grip.rect, CornerRadius::same(4), inks.hover);
+        }
+        grip_dots(ui, grip.rect, if lit { inks.text } else { inks.faint });
+        if grip.drag_started() {
+            self.state.drag = Some(index);
+        }
+        let grip = grip.on_hover_cursor(egui::CursorIcon::Grab);
+        if let Some(from) = self.state.drag {
+            if let Some(at) = ui.input(|i| i.pointer.latest_pos()) {
+                let to = page.slot_near(at.y - origin.y);
+                let line = page.parts.get(to).map_or(page.size().y, |p| p.top);
+                ui.painter().hline(origin.x..=origin.x + width, origin.y + line, Stroke::new(2.0, inks.link));
+                if let Some(moving) = page.parts.get(from) {
+                    let rect = Rect::from_min_max(pos2(origin.x, origin.y + moving.top), pos2(origin.x + width, origin.y + moving.bottom));
+                    ui.painter().rect_filled(rect, CornerRadius::same(4), inks.hover.gamma_multiply(0.6));
+                }
+                ui.ctx().set_cursor_icon(egui::CursorIcon::Grabbing);
+                if !ui.input(|i| i.pointer.any_down()) {
+                    self.state.drag = None;
+                    return blocks::moved(self.text, from, to).map(Ask::Edit).or(ask);
+                }
+            } else {
+                self.state.drag = None;
+            }
+        }
+        self.block_menu(ui, &grip, page, index).or(ask)
+    }
+
+    /// The menu of block `index`, hung from its handle.
+    fn block_menu(&mut self, ui: &mut Ui, grip: &Response, page: &Page, index: usize) -> Option<Ask> {
+        let was = self.state.menu.is_some();
+        let mut open = was != grip.clicked();
+        let part = page.parts.get(index)?;
+        let kind = &part.part.kind;
+        let turns = blocks::can_turn(kind);
+        let mut ask = None;
+        Menu::new(tl!("Block").to_string()).opened_by(grip, Trigger::Press).open(Bind::bound(&mut open)).show(ui, |ui, _| {
+            if turns {
+                Menu::submenu_row(ui, tl!("Turn into"), |ui, _| {
+                    for block in TURNS {
+                        if MenuItem::new(tl!(block.label())).icon(IconId::new(block.icon())).show(ui).ran {
+                            ask = blocks::turned(self.text, index, block).map(Ask::Edit);
+                        }
+                    }
+                });
+            }
+            if (part.cites || part.gap.is_some()) && MenuItem::new(tl!("Edit its text")).icon(IconId::new("pencil")).show(ui).ran {
+                let caret = markdown::char_of(self.text, part.part.range.end);
+                ask = Some(Ask::Edit(Edited { text: self.text.clone(), anchor: caret, caret }));
+            }
+            for (label, icon, what) in [
+                (tl!("Duplicate"), "copy", 0),
+                (tl!("Move up"), "chevrons-up", 1),
+                (tl!("Move down"), "chevrons-down", 2),
+                (tl!("Delete"), "trash", 3),
+            ] {
+                if MenuItem::new(label.to_string()).icon(IconId::new(icon)).show(ui).ran {
+                    ask = match what {
+                        0 => blocks::duplicated(self.text, index),
+                        1 => blocks::nudged(self.text, index, false),
+                        2 => blocks::nudged(self.text, index, true),
+                        _ => blocks::deleted(self.text, index),
+                    }
+                    .map(Ask::Edit);
+                }
+            }
+        });
+        self.state.menu = open.then_some(index);
+        ask
+    }
+
+    /// The bar of formats over selected words.
+    fn bar(&mut self, ui: &mut Ui, page: &Page, origin: egui::Pos2, inks: Inks) -> Option<Ask> {
+        let ctx = ui.ctx().clone();
+        let (anchor, caret) = selection(&ctx).filter(|(a, c)| a != c)?;
+        let pointer = ctx.input(|i| i.pointer.latest_pos());
+        let on_bar = self.state.bar.zip(pointer).is_some_and(|(bar, p)| bar.expand(6.0).contains(p));
+        let focused = ctx.memory(|m| m.has_focus(editor_id()));
+        if !(focused || on_bar) || (ctx.input(|i| i.pointer.any_down()) && !on_bar) {
+            if !focused {
+                self.state.bar = None;
+            }
+            return None;
+        }
+        let first = page.galley.pos_from_cursor(CCursor::new(anchor.min(caret))).translate(origin.to_vec2());
+        let clip = ui.clip_rect();
+        if !clip.intersects(first) {
+            return None;
+        }
+        let height = self.state.bar.map_or(40.0, |b| b.height());
+        let mut at = pos2(first.left() - 20.0, first.top() - height - 6.0);
+        if at.y < clip.top() {
+            let last = page.galley.pos_from_cursor(CCursor::new(anchor.max(caret))).translate(origin.to_vec2());
+            at.y = last.bottom() + 6.0;
+        }
+        let mut wrap = None;
+        let mut clear = false;
+        let shown = egui::Area::new(egui::Id::unique("myapp.notes.format-bar"))
+            .order(egui::Order::Foreground)
+            .fixed_pos(at)
+            .constrain_to(clip.expand2(vec2(200.0, 0.0)).intersect(ctx.content_rect()))
+            .show(&ctx, |ui| {
+                inks.sheet(ui).show(ui, |ui| {
+                    ui.horizontal(|ui| {
+                        ui.spacing_mut().item_spacing.x = 2.0;
+                        for (icon, label, format) in [
+                            ("text_bold", tl!("Bold"), Wrap::Bold),
+                            ("text_italic", tl!("Italic"), Wrap::Italic),
+                            ("text_underline", tl!("Underline"), Wrap::Underline),
+                            ("text_strikethrough", tl!("Strikethrough"), Wrap::Strike),
+                            ("highlighter", tl!("Highlight"), Wrap::Highlight),
+                            ("code-xml", tl!("Code"), Wrap::Code),
+                            ("link", tl!("Link"), Wrap::Link),
+                        ] {
+                            if IconButton::new(IconId::new(icon)).label(label).show(ui).clicked() {
+                                wrap = Some(format);
+                            }
+                        }
+                        if IconButton::new(IconId::new("palette")).label(tl!("Colours")).show(ui).clicked() {
+                            self.state.tints = !self.state.tints;
+                        }
+                    });
+                    if self.state.tints {
+                        for behind in [false, true] {
+                            ui.horizontal(|ui| {
+                                ui.spacing_mut().item_spacing.x = 4.0;
+                                for (rgb, name) in TINTS {
+                                    let colour = Color32::from_rgb(rgb[0], rgb[1], rgb[2]);
+                                    let (rect, response) = ui.allocate_exact_size(vec2(22.0, 22.0), Sense::click());
+                                    let template = if behind { tl!("{colour} background") } else { tl!("{colour} text") };
+                                    let label = crate::i18n::fmt(template, &[("colour", tl!(name))]);
+                                    response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, &label));
+                                    let fill = if behind { colour.gamma_multiply(0.45) } else { inks.code_bg };
+                                    ui.painter().rect_filled(rect, CornerRadius::same(5), fill);
+                                    let ink = if behind { inks.text } else { colour };
+                                    ui.painter().text(rect.center(), Align2::CENTER_CENTER, "A", egui::FontId::proportional(14.0), ink);
+                                    if response.hovered() || response.has_focus() {
+                                        ui.painter().rect_stroke(rect, CornerRadius::same(5), Stroke::new(1.0, inks.text), egui::StrokeKind::Inside);
+                                    }
+                                    if response.on_hover_text(label).clicked() {
+                                        wrap = Some(if behind { Wrap::Back(rgb) } else { Wrap::Color(rgb) });
+                                    }
+                                }
+                            });
+                        }
+                        if Button::new(tl!("No colour").to_string()).id_salt("no-colour").show(ui).clicks > 0 {
+                            clear = true;
+                        }
+                    }
+                });
+            });
+        self.state.bar = Some(shown.response.rect);
+        if clear {
+            return Some(Ask::Edit(markdown::untinted(self.text, anchor, caret)));
+        }
+        wrap.map(|format| {
+            // Colours take the place of the ones there.
+            let (text, anchor, caret) = match format {
+                Wrap::Color(_) | Wrap::Back(_) => {
+                    let plain = markdown::untinted(self.text, anchor, caret);
+                    (plain.text, plain.anchor, plain.caret)
+                }
+                _ => (self.text.clone(), anchor, caret),
+            };
+            Ask::Edit(markdown::wrap(&text, anchor, caret, format))
+        })
+    }
+
+    /// A click on a link opens it: right away while reading, with Ctrl (Command on a Mac) held while writing.
+    fn links(&mut self, ui: &Ui, page: &Page, origin: egui::Pos2, response: &Response, out: &mut Out) {
+        if out.ask.is_some() || !response.contains_pointer() {
+            return;
+        }
+        let Some(at) = ui.input(|i| i.pointer.latest_pos()) else { return };
+        let go = self.reading || ui.input(|i| i.modifiers.command);
+        if !go {
+            return;
+        }
+        let local = at - origin;
+        let cursor = page.galley.cursor_from_pos(local);
+        let near = page.galley.pos_from_cursor(cursor);
+        if (near.center().x - local.x).abs() > self.style.size || !(near.top()..=near.bottom()).contains(&local.y) {
+            return;
+        }
+        let byte = markdown::byte_of(self.text, cursor.index.0);
+        let Some(link) = markdown::link_under(self.text, byte) else { return };
+        ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
+        if !response.clicked() {
+            return;
+        }
+        out.ask = Some(match link {
+            markdown::LinkTo::Address(address) => match super::cite::target(&address) {
+                Some(target) => Ask::Cite(target, String::new()),
+                None if embeds::is_address(&address) || address.starts_with("mailto:") => Ask::Address(address),
+                None => Ask::File(address),
+            },
+            markdown::LinkTo::Note(name) => Ask::File(name),
+        });
+    }
+
+    /// Keeps the caret off the marks of a line, which don't show: it goes to the line's words, or, stepping left from them,
+    /// to the end of the line above.
+    fn snap(&mut self, ctx: &egui::Context, page: &Page) {
+        let Some((anchor, caret)) = selection(ctx) else { return };
+        let before = self.state.caret.replace(caret);
+        if anchor != caret || before == Some(caret) {
+            return;
+        }
+        ctx.request_repaint();
+        let at = markdown::byte_of(self.text, caret);
+        let Some(line) = page.line_at(at) else { return };
+        let words = line.range.start + line.lead;
+        if at >= words {
+            return;
+        }
+        let words_char = markdown::char_of(self.text, words);
+        let left = before == Some(words_char) && self.state.left && line.range.start > 0;
+        let to = if left { markdown::char_of(self.text, line.range.start - 1) } else { words_char };
+        self.state.caret = Some(to);
+        let mut kept = TextEditState::load(ctx, editor_id()).unwrap_or_default();
+        kept.cursor.set_char_range(Some(CCursorRange::one(CCursor::new(to))));
+        kept.store(ctx, editor_id());
+    }
+}
+
+fn slash_pick() -> egui::Id {
+    egui::Id::unique("myapp.notes.slash-pick")
+}
+
+fn file_name(target: &str) -> String {
+    let path = markdown::decode_target(target);
+    path.rsplit(['/', '\\']).next().unwrap_or(&path).to_owned()
+}

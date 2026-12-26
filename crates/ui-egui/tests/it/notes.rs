@@ -174,7 +174,7 @@ fn a_quoted_passage_links_its_page_and_the_note_exports() {
     assert!(text.starts_with("# Fox\n\nMy own thought."), "the note keeps what it had: {text:?}");
     let quote: Vec<&str> = text.lines().filter(|l| l.starts_with("> ")).collect();
     assert!(quote.iter().any(|l| l.contains("quick")), "the selected words are quoted: {text:?}");
-    assert!(quote.iter().any(|l| l.contains("(#page=2)")), "the quote links to its page: {text:?}");
+    assert!(quote.iter().any(|l| l.contains("/Essays/Plato.pdf#page=2")), "the quote links to its page: {text:?}");
 
     let out = shelf.0.join("out");
     std::fs::create_dir_all(&out).unwrap();
@@ -205,5 +205,128 @@ fn quote_in_note_needs_selected_text() {
     s.settle();
     assert!(s.h.execute("notes.quote"));
     s.settle();
-    assert!(s.notes()["text"].as_str().is_some_and(|t| t.contains("(#page=1)")));
+    assert!(s.notes()["text"].as_str().is_some_and(|t| t.contains("#page=1&at=")));
+}
+
+/// A citation goes back to the very words it quotes, in the book it quotes them from, also when that book is closed; and
+/// Back from quote returns to where the person was reading.
+#[test]
+fn a_citation_goes_back_to_its_words_and_back_again() {
+    let shelf = Shelf::new("cite");
+    let other = shelf.0.join("Essays/Kant.pdf");
+    std::fs::write(&other, pdf_pages(3)).unwrap();
+    let mut s = session(&shelf);
+    s.h.set_option("select-text", "2:4-8").unwrap();
+    s.settle();
+    let picked = selected(&s);
+    s.h.set_option("note_quote", "").unwrap();
+    s.settle();
+    let cited = s.notes()["text"].as_str().unwrap().to_owned();
+    s.h.set_option("select-text", "1:0-2").unwrap();
+    s.h.set_option("page", "1").unwrap();
+    s.settle();
+
+    s.h.get_by_role_and_label(Role::Link, "Go to the quoted words in the book").click();
+    s.settle();
+    assert_eq!(selected(&s), picked);
+    assert_eq!(s.h.state().views[0].current(), 1);
+    assert!(s.h.execute("notes.back"));
+    s.settle();
+    assert_eq!(s.h.state().views[0].current(), 0);
+
+    // From another book's note, with the cited book closed.
+    s.wait_for_save();
+    s.h.state_mut().open_path(&other.to_string_lossy());
+    s.settle();
+    s.h.set_option("note_text", &cited).unwrap();
+    s.h.state_mut().views.remove(0);
+    s.h.state_mut().active = Some(0);
+    s.settle();
+    s.h.set_option("note_follow", "1").unwrap();
+    s.settle();
+    s.settle();
+    assert_eq!(s.h.state().views.len(), 2, "the book opened again");
+    assert_eq!(selected(&s), picked);
+
+    // Words that are no longer where the link says are looked for in the whole book.
+    s.h.set_option("note_text", &cited.replace("#page=2&at=4-8", "#page=1&at=0-1")).unwrap();
+    s.h.set_option("note_follow", "1").unwrap();
+    s.settle();
+    s.settle();
+    assert_eq!(selected(&s), picked);
+}
+
+/// The words selected on the active book's page.
+fn selected(s: &Session) -> String {
+    let app = s.h.state();
+    app.views[app.active.unwrap()].selected_text().unwrap_or_default()
+}
+
+/// The words of the note show without their marks, and the block's own handle changes it, keeping the file Markdown.
+#[test]
+fn a_blocks_handle_turns_it_and_moves_it() {
+    let shelf = Shelf::new("handle");
+    let mut s = session(&shelf);
+    s.h.set_option("note_text", "Plan\n- one\n- two").unwrap();
+    s.h.run_steps(3);
+    let note = s.h.get_by_role_and_label(Role::MultilineTextInput, "Note").rect();
+    s.h.hover_at(note.left_top() + egui::vec2(20.0, 8.0));
+    s.h.run_steps(2);
+    s.h.get_by_label("Block: drag to move, click for more").click();
+    s.h.run_steps(3);
+    s.h.get_by_role_and_label(Role::MenuItem, "Move down").click();
+    s.h.run_steps(3);
+    assert_eq!(s.notes()["text"], "- one\nPlan\n- two");
+}
+
+/// "/" opens the menu of blocks where the caret is, the arrows choose and Enter puts the block in its place.
+#[test]
+fn the_slash_menu_is_chosen_from_with_the_keys() {
+    let shelf = Shelf::new("slash");
+    let mut s = session(&shelf);
+    s.h.get_by_role_and_label(Role::MultilineTextInput, "Note").focus();
+    s.h.run_steps(2);
+    s.h.get_by_role_and_label(Role::MultilineTextInput, "Note").type_text("/head");
+    s.h.run_steps(3);
+    s.h.key_press(egui::Key::ArrowDown);
+    s.h.run_steps(2);
+    s.h.key_press(egui::Key::Enter);
+    s.h.run_steps(3);
+    s.h.get_by_role_and_label(Role::MultilineTextInput, "Note").type_text("Part");
+    s.h.run_steps(3);
+    assert_eq!(s.notes()["text"], "## Part");
+}
+
+/// A table is filled in cell by cell, and Tab past its last cell gives it a row.
+#[test]
+fn a_table_is_typed_in_its_cells() {
+    let shelf = Shelf::new("table");
+    let mut s = session(&shelf);
+    s.h.set_option("note_text", "Before\n\n| a | b |\n| :-- | --- |\n| 1 | 2 |\n\nAfter").unwrap();
+    s.h.run_steps(4);
+    s.h.get_by_role_and_label(Role::Cell, "Cell, row 2, column 2: 2").click();
+    s.h.run_steps(3);
+    s.h.event(egui::Event::Text("3|".to_owned()));
+    s.h.run_steps(3);
+    s.h.key_press(egui::Key::Tab);
+    s.h.run_steps(3);
+    s.h.event(egui::Event::Text("new".to_owned()));
+    s.h.run_steps(3);
+    assert_eq!(s.notes()["text"], "Before\n\n| a | b |\n| :-- | --- |\n| 1 | 23\\| |\n| new |  |\n\nAfter");
+}
+
+/// The arrows move the caret while the note has the keyboard, and not the page beside it.
+#[test]
+fn the_arrows_move_the_notes_caret() {
+    let shelf = Shelf::new("arrows");
+    let mut s = session(&shelf);
+    s.h.get_by_role_and_label(Role::MultilineTextInput, "Note").focus();
+    s.h.run_steps(2);
+    s.h.event(egui::Event::Text("abc".into()));
+    s.h.run_steps(3);
+    s.h.key_press(egui::Key::ArrowLeft);
+    s.h.run_steps(3);
+    s.h.event(egui::Event::Text("x".into()));
+    s.h.run_steps(3);
+    assert_eq!(s.notes()["text"], "abxc");
 }

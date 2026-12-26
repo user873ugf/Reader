@@ -17,8 +17,16 @@ use craft::host::queue::{JobQueue, Priority};
 
 use crate::MyAppApp;
 
+pub mod blocks;
+pub mod cite;
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) mod editor;
+#[cfg(not(target_arch = "wasm32"))]
+pub mod embeds;
 pub mod export;
 pub mod markdown;
+#[cfg(not(target_arch = "wasm32"))]
+mod page;
 #[cfg(not(target_arch = "wasm32"))]
 pub mod panel;
 
@@ -43,11 +51,13 @@ pub struct NotesStyle {
     pub width: f32,
     /// A typewriter (monospace) face in place of the interface's.
     pub mono: bool,
+    /// The colour of a quote's words; `None` takes one that suits the theme.
+    pub quote: Option<[u8; 3]>,
 }
 
 impl Default for NotesStyle {
     fn default() -> Self {
-        Self { size: 15.0, spacing: 1.35, width: 720.0, mono: false }
+        Self { size: 15.0, spacing: 1.35, width: 720.0, mono: false, quote: None }
     }
 }
 
@@ -65,6 +75,7 @@ impl NotesStyle {
             spacing: fit(self.spacing, Self::SPACINGS, d.spacing),
             width: fit(self.width, Self::WIDTHS, d.width),
             mono: self.mono,
+            quote: self.quote,
         }
     }
 }
@@ -87,9 +98,21 @@ pub struct OpenNote {
     changed_at: Option<f64>,
     /// The note couldn't be read or written: why.
     pub problem: Option<String>,
+    /// Where the caret was last (char offset), once the person put it in the note: a citation goes there.
+    pub(crate) caret: Option<usize>,
+    /// A selection (anchor, caret) the editor takes in its next pass.
+    pub(crate) select: Option<(usize, usize)>,
 }
 
 impl OpenNote {
+    /// Takes `edit` as the note's text and selection at egui time `now`.
+    pub(crate) fn apply(&mut self, edit: markdown::Edited, now: f64) {
+        self.text = edit.text;
+        self.caret = Some(edit.caret);
+        self.select = Some((edit.anchor, edit.caret));
+        self.changed_at = Some(now);
+    }
+
     /// The note is read and shown.
     pub fn ready(&self) -> bool {
         self.file.is_some()
@@ -112,6 +135,19 @@ pub(crate) struct Found {
 /// What writing a note brought back: the note, the text written, and the problem if it failed.
 pub(crate) type Written = (PathBuf, String, Option<String>);
 
+/// A citation waiting for its note.
+pub(crate) struct Waiting {
+    /// The book ([`book_key`]).
+    pub book: String,
+    pub title: String,
+    /// The first page's label.
+    pub label: String,
+    /// The book's file; `None` for a document with none.
+    pub path: Option<PathBuf>,
+    pub place: cite::Place,
+    pub selected: String,
+}
+
 /// The notes: where they are kept, how they show, and the open one.
 pub struct Notes {
     /// The app's notes folder: the index, and the notes of books outside the library. `None` keeps notes of books
@@ -121,8 +157,19 @@ pub struct Notes {
     /// The reading view (formatting shown, marks hidden) in place of the editor.
     pub reading: bool,
     pub open: Option<OpenNote>,
-    /// A quote waiting for its book's note to be read: the book, and the block to add.
-    pub(crate) pending_quote: Option<(String, String)>,
+    /// The editor shows the Markdown itself, with every mark, in place of the blocks.
+    pub source: bool,
+    /// A citation waiting for its book's note to be read.
+    pub(crate) pending_quote: Option<Waiting>,
+    /// The citation being gone to.
+    pub(crate) jump: Option<cite::Jump>,
+    /// Where the person was reading before the last citation they followed.
+    pub(crate) left: Option<cite::Left>,
+    #[cfg(not(target_arch = "wasm32"))]
+    pub(crate) editor: editor::State,
+    /// The videos and pages that play in the note.
+    #[cfg(not(target_arch = "wasm32"))]
+    pub embeds: embeds::Embeds,
     /// Export takes the quoted passages along (as quotes with their page).
     pub export_citations: bool,
     pub(crate) find_jobs: JobQueue<(), Found>,
@@ -135,8 +182,15 @@ impl Notes {
             dir: None,
             style: NotesStyle::default(),
             reading: false,
+            source: false,
             open: None,
             pending_quote: None,
+            jump: None,
+            left: None,
+            #[cfg(not(target_arch = "wasm32"))]
+            editor: editor::State::default(),
+            #[cfg(not(target_arch = "wasm32"))]
+            embeds: embeds::Embeds::default(),
             export_citations: true,
             find_jobs,
             save_jobs,
@@ -399,17 +453,7 @@ impl MyAppApp {
                 }
             }
         }
-        if let Some((book, block)) = self.notes.pending_quote.take() {
-            match self.notes.open.as_mut() {
-                Some(open) if open.book == book && open.ready() => {
-                    open.text = export::appended(&open.text, &block);
-                    open.changed_at = Some(now);
-                }
-                // Still being read, or failed to read (its problem shows): the quote waits while the note is that book's.
-                Some(open) if open.book == book && open.problem.is_none() => self.notes.pending_quote = Some((book, block)),
-                _ => {}
-            }
-        }
+        self.place_waiting_quote(now);
         while let Some(done) = self.notes.save_jobs.try_recv() {
             let (file, text, problem) = done.result;
             if let Some(open) = self.notes.open.as_mut().filter(|o| o.file.as_deref() == Some(file.as_path())) {
@@ -476,6 +520,8 @@ impl MyAppApp {
             saved: String::new(),
             changed_at: None,
             problem: None,
+            caret: None,
+            select: None,
         });
         let library = self.library.root.clone().map(PathBuf::from);
         let dir = self.notes.dir.clone();
@@ -517,29 +563,6 @@ impl MyAppApp {
         }
     }
 
-    /// Edit › Quote in note: the selected text of the page goes at the end of the book's note as a quote with a link
-    /// to its page, and the Notes panel opens on it.
-    pub(crate) fn quote_in_note(&mut self) -> Result<(), String> {
-        let (index, id) = self.active_ids().ok_or("Open a document and select text to quote.")?;
-        let view = self.views.get(index).ok_or("Open a document and select text to quote.")?;
-        let selected = view
-            .selected_text()
-            .filter(|t| !t.trim().is_empty())
-            .ok_or_else(|| tl!("Select text on the page to quote it in the note.").to_owned())?;
-        let page = view.session.text.selection.map_or(view.current(), |s| *s.pages().start());
-        let label = self.session.get(id).and_then(|d| d.info.pages.get(page)).map(|p| p.label.clone()).unwrap_or_default();
-        let block = export::quote(&selected, &label, page);
-        let book = self.active_book().ok_or("Open a document and select text to quote.")?;
-        if !crate::side_panels::panel_shows(self, crate::RightPanel::Notes) {
-            self.choose_right_panel(Some(crate::RightPanel::Notes));
-        }
-        if self.notes.open.as_ref().map(|o| o.book.as_str()) != Some(book.as_str()) {
-            self.open_note(Some(book.clone()));
-        }
-        self.notes.pending_quote = Some((book, block));
-        Ok(())
-    }
-
     /// Writes the open note to `path` as `format`: Markdown, a web page, Word or PDF, with or without its citations
     /// ([`Notes::export_citations`]).
     pub(crate) fn export_note(&mut self, path: &Path, format: export::Format) -> Result<(), String> {
@@ -572,6 +595,10 @@ impl MyAppApp {
             "saved": open.is_some_and(|o| o.ready() && !o.unsaved()),
             "problem": open.and_then(|o| o.problem.clone()),
             "reading": self.notes.reading,
+            "source": self.notes.source,
+            "blocks": open.filter(|o| o.ready()).map(|o| blocks::parts(&o.text).len()),
+            "going_to_citation": self.notes.jump.is_some(),
+            "can_go_back": self.notes.left.is_some(),
             "export_citations": self.notes.export_citations,
             "quote_waiting": self.notes.pending_quote.is_some(),
             "style": self.notes.style,
@@ -579,7 +606,7 @@ impl MyAppApp {
     }
 
     /// `ui.set`'s notes keys: `note_text` (the whole note), `note_block` (a "/" block put at the end), `note_reading`
-    /// (true or false), `note_size`, `note_spacing`, `note_width`, `note_mono`, `note_quote` (the selected text, quoted),
+    /// and `note_source` (true or false), `note_follow` (goes to the words of the note's nth citation), `note_size`, `note_spacing`, `note_width`, `note_mono`, `note_quote` (the selected text, quoted),
     /// `note_citations` (export takes citations along) and `note_export` (a file path ending in .md, .html, .docx or
     /// .pdf).
     pub(crate) fn set_notes_option(&mut self, key: &str, value: &str, now: f64) -> Result<(), String> {
@@ -596,9 +623,10 @@ impl MyAppApp {
                         return Err("note_text is too long".into());
                     }
                     open.text = value.to_owned();
+                    open.caret = None;
                 } else {
                     let block = markdown::Block::parse(value).ok_or(
-                        "note_block must be one of heading1, heading2, heading3, bullets, numbers, tasks, quote, callout, code, table, divider",
+                        "note_block must be one of text, heading1, heading2, heading3, bullets, numbers, tasks, quote, callout, toggle, code, table, divider, formula, picture, video, youtube, html",
                     )?;
                     let end = open.text.chars().count();
                     open.text = markdown::insert_block(&open.text, end, None, block).text;
@@ -606,7 +634,15 @@ impl MyAppApp {
                 self.note_changed(now);
             }
             "note_reading" => self.notes.reading = flag(value)?,
-            "note_quote" => self.quote_in_note()?,
+            "note_source" => self.notes.source = flag(value)?,
+            "note_quote" => self.cite_selection()?,
+            "note_follow" => {
+                let nth = value.parse::<usize>().ok().and_then(|n| n.checked_sub(1)).ok_or("note_follow must be a citation's number, from 1")?;
+                let text = self.notes.open.as_ref().filter(|o| o.ready()).map(|o| o.text.clone()).ok_or("note_follow: open the Notes panel first")?;
+                let cited = blocks::parts(&text).into_iter().filter_map(|p| Some((cite::first_target(&text[p.range.clone()])?, p.range))).nth(nth);
+                let (target, range) = cited.ok_or("note_follow: the note has no such citation")?;
+                self.go_to_citation(target, cite::words(&text[range]), now);
+            }
             "note_citations" => self.notes.export_citations = flag(value)?,
             "note_export" => {
                 let path = PathBuf::from(value);

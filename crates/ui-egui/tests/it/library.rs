@@ -113,7 +113,9 @@ fn a_section_shows_its_books_and_those_of_its_subsections() {
     let mut s = session(ScriptedFiles::new(), move |app| {
         app.set_library_root(Some(&root));
     });
-    s.h.get_by_role_and_label(egui::accesskit::Role::List, "Library sections").get_by_role_and_label(egui::accesskit::Role::TreeItem, "Novels").click();
+    s.h.get_by_role_and_label(egui::accesskit::Role::List, "Library sections")
+        .get_by_role_and_label(egui::accesskit::Role::TreeItem, "Novels")
+        .click();
     s.h.run_steps(3);
     assert_eq!(s.h.state().library.section, "Novels");
     assert_eq!(s.titles(), ["Dune", "Emma"]);
@@ -264,7 +266,8 @@ fn folding_a_section_hides_its_subfolders_and_the_places_can_be_hidden() {
         app.set_library_root(Some(&root));
     });
     let list = |s: &Session, label: &str| {
-        s.h.query_by_role_and_label(egui::accesskit::Role::List, "Library sections").is_some_and(|l| l.query_by_role_and_label(egui::accesskit::Role::TreeItem, label).is_some())
+        s.h.query_by_role_and_label(egui::accesskit::Role::List, "Library sections")
+            .is_some_and(|l| l.query_by_role_and_label(egui::accesskit::Role::TreeItem, label).is_some())
     };
     assert!(list(&s, "Classics"));
     s.h.set_option("library_folded", r#"["Novels"]"#).unwrap();

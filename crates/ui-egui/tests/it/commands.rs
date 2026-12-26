@@ -73,7 +73,7 @@ fn palette_open(h: &Harness<'static, MyAppApp>) -> bool {
 // PLAN: assumed `ui.state["side_panels"]` (pdf-hub-w3, from `side_panels::state`) names the open
 // panel; the panel is found by its name, not by the report's shape.
 fn comments_panel_open(h: &mut Harness<'static, MyAppApp>, c: &ControlClient) -> bool {
-    ok(h, c, "ui.state", json!({}))["side_panels"].to_string().to_lowercase().contains("comment")
+    ok(h, c, "ui.state", json!({}))["side_panels"]["side_panel"] == "Comments"
 }
 
 /// Whether the last frame asked the window to close.

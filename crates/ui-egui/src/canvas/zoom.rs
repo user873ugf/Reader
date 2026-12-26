@@ -70,15 +70,16 @@ impl DocView {
     /// page view and the fraction of it scrolled past, or the top of the current page when no page
     /// is there.
     fn go_to_reading_position(&mut self) {
+        let (page, fraction) = self.reading_place();
+        self.view.go_to_fraction(page, fraction);
+    }
+
+    /// The page at the top of the page view and the fraction of it scrolled past, as of the last pass; the top of the
+    /// current page when no page is there.
+    pub(crate) fn reading_place(&self) -> (usize, f64) {
         let top = self.viewport.top();
         let at = self.session.placed.iter().find(|p| p.rect.top() <= top && top < p.rect.bottom() && p.rect.height() > 0.0);
-        match at {
-            Some(p) => {
-                let fraction = f64::from(((top - p.rect.top()) / p.rect.height()).clamp(0.0, 1.0));
-                self.view.go_to_fraction(p.page, fraction);
-            }
-            None => self.view.go_to(self.view.current),
-        }
+        at.map_or((self.view.current, 0.0), |p| (p.page, f64::from(((top - p.rect.top()) / p.rect.height()).clamp(0.0, 1.0))))
     }
 
     /// The display shown outside full screen: the one presenting replaced, or the current one.

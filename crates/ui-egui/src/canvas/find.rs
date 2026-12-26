@@ -121,9 +121,14 @@ impl DocView {
     /// corner, after the view rotation), where the page view's go-to point takes it.
     fn match_centre(&self) -> Option<Point> {
         let m = self.find.as_ref()?.matches.current_match()?;
-        let glyphs = self.session.texts.get(&m.page)?.glyphs.get(m.range.clone())?;
+        self.glyphs_centre(m.page, m.range.clone())
+    }
+
+    /// The centre of the glyphs `range` of `page`, as [`Self::match_centre`] gives it.
+    pub(super) fn glyphs_centre(&self, page: usize, range: std::ops::Range<usize>) -> Option<Point> {
+        let glyphs = self.session.texts.get(&page)?.glyphs.get(range)?;
         let [x0, y0, x1, y1] = glyphs.iter().map(|g| g.rect).reduce(|a, b| [a[0].min(b[0]), a[1].min(b[1]), a[2].max(b[2]), a[3].max(b[3])])?;
-        let &(w, h) = self.page_sizes.get(m.page).filter(|(w, h)| *w > 0.0 && *h > 0.0)?;
+        let &(w, h) = self.page_sizes.get(page).filter(|(w, h)| *w > 0.0 && *h > 0.0)?;
         let (w, h) = (f64::from(w), f64::from(h));
         let cx = (f64::from(x0 + x1) / 2.0).clamp(0.0, w);
         let cy = (f64::from(y0 + y1) / 2.0).clamp(0.0, h);

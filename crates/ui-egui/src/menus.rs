@@ -175,6 +175,8 @@ const EDIT: &[&str] = &[
     "comment.paste",
     SEP,
     "notes.quote",
+    "notes.cite_tool",
+    "notes.back",
     SEP,
     SELECT_ALL,
     SEP,

@@ -964,6 +964,8 @@ impl MyAppApp {
             workflows::ocr_verify::with_state(self, workflows::ocr_verify::OcrVerify::poll_models);
         }
         self.reopen_returned_rename(ctx);
+        self.cite_tool_pass(ctx);
+        self.jump_pass(ctx);
         self.settle_presign(ctx);
         self.sync_titles(ctx);
     }
@@ -1024,6 +1026,9 @@ impl MyAppApp {
         crate::menus::frame(self, &ctx);
         // Screenshots are issued only after a settled pass that really drew the window.
         self.control_ui_pass(&ctx);
+        // A video or page that plays in a note goes where the note has it now, or out of sight.
+        #[cfg(not(target_arch = "wasm32"))]
+        self.notes.embeds.settle(&ctx);
         // Addresses `open_url` queued: the runtime opens them in the browser.
         for url in self.pending_urls.drain(..) {
             ctx.open_url(egui::OpenUrl::new_tab(url));

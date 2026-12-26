@@ -18,7 +18,7 @@ use super::functions::{self, Face};
 use crate::MyAppApp;
 
 /// The page box's width: room for a four-digit number.
-const PAGE_FIELD: f32 = 48.0;
+const PAGE_FIELD: f32 = 52.0;
 /// The zoom field's: three digits and the percent sign.
 const ZOOM_FIELD: f32 = 66.0;
 /// The room of the page count after the page box.

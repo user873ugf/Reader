@@ -27,6 +27,10 @@ pub struct Look {
     pub done: bool,
     /// `<span style="color:#rrggbb">`: the text's colour.
     pub color: Option<[u8; 3]>,
+    /// `<mark style="background:#rrggbb">`: the colour behind the text.
+    pub back: Option<[u8; 3]>,
+    /// `$x$`: a formula in the line.
+    pub math: bool,
 }
 
 /// One styled stretch of the source, by byte range.
@@ -91,8 +95,8 @@ pub fn lines(text: &str) -> Vec<Line> {
 }
 
 /// What `line` is, outside a code block.
-fn classify(line: &str) -> Line {
-    let indent = line.len() - line.trim_start_matches(' ').len();
+pub(super) fn classify(line: &str) -> Line {
+    let indent = line.len() - line.trim_start_matches([' ', '\t']).len();
     let rest = &line[indent..];
     if rest.trim().is_empty() {
         return Line::Blank;
@@ -173,7 +177,7 @@ fn line_spans(line: &str, at: usize, kind: &Line, out: &mut Vec<Span>) {
             out.push(Span { range: at..at + line.len(), look });
         }
     };
-    let indent = line.len() - line.trim_start_matches(' ').len();
+    let indent = line.len() - line.trim_start_matches([' ', '\t']).len();
     match kind {
         Line::Blank | Line::Rule => whole(mark, out),
         Line::Fence => whole(Look { code: true, mark: true, ..Look::default() }, out),
@@ -218,12 +222,21 @@ struct Pair {
     apply: fn(&mut Look),
 }
 
-const PAIRS: [Pair; 8] = [
+const PAIRS: [Pair; 10] = [
+    Pair {
+        open: "***",
+        close: "***",
+        apply: |l| {
+            l.bold = true;
+            l.italic = true;
+        },
+    },
     Pair { open: "**", close: "**", apply: |l| l.bold = true },
     Pair { open: "__", close: "__", apply: |l| l.bold = true },
     Pair { open: "~~", close: "~~", apply: |l| l.strike = true },
     Pair { open: "==", close: "==", apply: |l| l.highlight = true },
     Pair { open: "<u>", close: "</u>", apply: |l| l.underline = true },
+    Pair { open: "%%", close: "%%", apply: |l| l.mark = true },
     Pair { open: "<mark>", close: "</mark>", apply: |l| l.highlight = true },
     Pair { open: "*", close: "*", apply: |l| l.italic = true },
     Pair { open: "_", close: "_", apply: |l| l.italic = true },
@@ -241,6 +254,43 @@ fn inline_spans(text: &str, at: usize, base: Look, out: &mut Vec<Span>) {
     };
     while i < text.len() {
         let rest = &text[i..];
+        // `\*`: the character itself.
+        if let Some(escaped) = rest.strip_prefix('\\').and_then(|r| r.chars().next()).filter(char::is_ascii_punctuation) {
+            flush(plain, i, out);
+            out.push(Span { range: at + i..at + i + 1, look: mark });
+            out.push(Span { range: at + i + 1..at + i + 1 + escaped.len_utf8(), look: base });
+            i += 1 + escaped.len_utf8();
+            plain = i;
+            continue;
+        }
+        // $x$: a formula, not two prices ("$5 and $6").
+        if let Some(inner) = math_at(rest) {
+            flush(plain, i, out);
+            out.push(Span { range: at + i..at + i + 1, look: mark });
+            out.push(Span { range: at + i + 1..at + i + 1 + inner, look: Look { math: true, italic: true, ..base } });
+            out.push(Span { range: at + i + 1 + inner..at + i + 2 + inner, look: mark });
+            i += inner + 2;
+            plain = i;
+            continue;
+        }
+        // [[note]], [[note|text]] and [^1], and an address or a #tag as it is.
+        if let Some((shown, whole)) = wiki_at(rest) {
+            flush(plain, i, out);
+            out.push(Span { range: at + i..at + i + shown.start, look: mark });
+            out.push(Span { range: at + i + shown.start..at + i + shown.end, look: Look { link: true, ..base } });
+            out.push(Span { range: at + i + shown.end..at + i + whole, look: mark });
+            i += whole;
+            plain = i;
+            continue;
+        }
+        let word_starts = !text[..i].ends_with(|c: char| c.is_alphanumeric() || c == '/' || c == '_');
+        if let Some(len) = word_starts.then(|| bare_link(rest)).flatten() {
+            flush(plain, i, out);
+            out.push(Span { range: at + i..at + i + len, look: Look { link: true, ..base } });
+            i += len;
+            plain = i;
+            continue;
+        }
         // `code`: nothing inside is formatting.
         if rest.starts_with('`')
             && let Some(end) = rest[1..].find('`')
@@ -264,14 +314,15 @@ fn inline_spans(text: &str, at: usize, base: Look, out: &mut Vec<Span>) {
             plain = i;
             continue;
         }
-        // <span style="color:#rrggbb">text</span>.
-        if let Some((color, open, inner)) = colour_span_at(rest) {
+        // <span style="color:#rrggbb">text</span> and <mark style="background:#rrggbb">text</mark>.
+        if let Some(tint) = tint_at(rest) {
             flush(plain, i, out);
-            out.push(Span { range: at + i..at + i + open, look: mark });
-            inline_spans(&rest[open..open + inner], at + i + open, Look { color: Some(color), ..base }, out);
-            let close = open + inner;
-            out.push(Span { range: at + i + close..at + i + close + "</span>".len(), look: mark });
-            i += close + "</span>".len();
+            out.push(Span { range: at + i..at + i + tint.open, look: mark });
+            let look = if tint.behind { Look { back: Some(tint.color), ..base } } else { Look { color: Some(tint.color), ..base } };
+            inline_spans(&rest[tint.open..tint.open + tint.inner], at + i + tint.open, look, out);
+            let close = tint.open + tint.inner;
+            out.push(Span { range: at + i + close..at + i + close + tint.close, look: mark });
+            i += close + tint.close;
             plain = i;
             continue;
         }
@@ -303,12 +354,14 @@ fn pair_at(text: &str, pair: &Pair) -> Option<usize> {
     if pair.open.len() == 1 && after.starts_with(pair.open) {
         return None;
     }
-    let inner = after.find(pair.close)?;
+    // A mark written `\*` closes nothing.
+    let escaped = |at: usize| after[..at].bytes().rev().take_while(|b| *b == b'\\').count() % 2 == 1;
+    let inner = after.match_indices(pair.close).map(|(at, _)| at).find(|at| !escaped(*at))?;
     (inner > 0 && !after[..inner].ends_with(char::is_whitespace)).then_some(inner)
 }
 
 /// `[label](target)` or `![label](target)` at the start of `text`: the label's length and the whole's.
-fn link_at(text: &str) -> Option<(usize, usize)> {
+pub(super) fn link_at(text: &str) -> Option<(usize, usize)> {
     let open = if text.starts_with("![") {
         2
     } else if text.starts_with('[') {
@@ -316,23 +369,99 @@ fn link_at(text: &str) -> Option<(usize, usize)> {
     } else {
         return None;
     };
-    let label = text[open..].find("](")?;
+    // The label ends at the `]` that closes it: brackets inside it come in pairs, or escaped.
+    let (mut depth, mut escaped) = (0usize, false);
+    let label = text[open..].char_indices().find_map(|(i, c)| {
+        let skip = escaped;
+        escaped = c == '\\' && !skip;
+        match c {
+            _ if skip => {}
+            '[' => depth += 1,
+            ']' if depth == 0 => return Some(i),
+            ']' => depth -= 1,
+            _ => {}
+        }
+        None
+    })?;
+    if !text[open + label..].starts_with("](") {
+        return None;
+    }
     let target = text[open + label + 2..].find(')')?;
     let line_break = text[..open + label + 2 + target].contains('\n');
     (!line_break).then_some((label, open + label + 2 + target + 1))
 }
 
-/// `<span style="color:#rrggbb">` at the start of `text`: the colour, the opening tag's length and the inner text's.
-fn colour_span_at(text: &str) -> Option<([u8; 3], usize, usize)> {
-    let rest = text.strip_prefix("<span style=\"color:")?;
-    let hex = rest.get(..7)?;
-    let color = parse_hex(hex)?;
-    let open = "<span style=\"color:".len() + 7 + "\">".len();
-    if text.get(open - 2..open)? != "\">" {
+/// The formula `$…$` at the start of `text`: its length without the signs.
+fn math_at(text: &str) -> Option<usize> {
+    let after = text.strip_prefix('$')?;
+    if after.starts_with(|c: char| c.is_whitespace() || c == '$') {
         return None;
     }
-    let inner = text[open..].find("</span>")?;
-    Some((color, open, inner))
+    let inner = after.find('$')?;
+    let next = after[inner + 1..].chars().next();
+    (inner > 0 && !after[..inner].ends_with(char::is_whitespace) && !after[..inner].contains('\n') && !next.is_some_and(|c| c.is_ascii_digit()))
+        .then_some(inner)
+}
+
+/// `[[target]]`, `[[target|text]]` or `[^note]` at the start of `text`: the part that shows and the whole's length.
+pub(super) fn wiki_at(text: &str) -> Option<(Range<usize>, usize)> {
+    if text.starts_with("[^") {
+        let end = text.find(']')?;
+        return (end > 2 && !text[..end].contains(char::is_whitespace)).then_some((2..end, end + 1));
+    }
+    let open = if text.starts_with("![[") {
+        3
+    } else if text.starts_with("[[") {
+        2
+    } else {
+        return None;
+    };
+    let end = open + text[open..].find("]]")?;
+    if end == open || text[..end].contains('\n') {
+        return None;
+    }
+    let shown = text[open..end].find('|').map_or(open, |bar| open + bar + 1);
+    Some((if shown < end { shown } else { open }..end, end + 2))
+}
+
+/// An address (`https://…`) or a tag (`#idea/plato`) at the start of `text`: its length.
+pub(super) fn bare_link(text: &str) -> Option<usize> {
+    if text.starts_with("https://") || text.starts_with("http://") {
+        let end = text.find(|c: char| c.is_whitespace() || matches!(c, '<' | '>' | '"' | '*' | '|')).unwrap_or(text.len());
+        let address = text[..end].trim_end_matches(['.', ',', ';', ':', '!', '?', ')', ']']);
+        return (address.len() > "https://".len()).then_some(address.len());
+    }
+    let tag = text.strip_prefix('#')?;
+    let end = tag.find(|c: char| !(c.is_alphanumeric() || matches!(c, '_' | '-' | '/'))).unwrap_or(tag.len());
+    // A number alone is no tag ("#3").
+    tag[..end].contains(char::is_alphabetic).then_some(end + 1)
+}
+
+/// Coloured text: the colour, whether it goes behind the text, and the lengths of the opening tag, the text and the closing
+/// tag.
+struct Tint {
+    color: [u8; 3],
+    behind: bool,
+    open: usize,
+    inner: usize,
+    close: usize,
+}
+
+/// `<span style="color:#rrggbb">`, or a `span` or `mark` with `background:#rrggbb`, at the start of `text`.
+fn tint_at(text: &str) -> Option<Tint> {
+    let (tag, close) = [("<span style=\"", "</span>"), ("<mark style=\"", "</mark>")].into_iter().find(|(tag, _)| text.starts_with(tag))?;
+    let end = text.find('>')?;
+    let style = text.get(tag.len()..end)?.strip_suffix('"')?.trim().trim_end_matches(';');
+    let (property, value) = style.split_once(':')?;
+    let behind = match property.trim() {
+        "color" => false,
+        "background" | "background-color" => true,
+        _ => return None,
+    };
+    // A colour may carry its opacity as two more digits, which the note keeps and the editor leaves out.
+    let color = parse_hex(value.trim().get(..7)?)?;
+    let inner = text[end + 1..].find(close)?;
+    Some(Tint { color, behind, open: end + 1, inner, close: close.len() })
 }
 
 /// `#rrggbb` as a colour.
@@ -348,6 +477,7 @@ pub fn parse_hex(hex: &str) -> Option<[u8; 3]> {
 /// What the toolbar and the "/" menu put in a note.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum Block {
+    Text,
     Heading1,
     Heading2,
     Heading3,
@@ -359,10 +489,18 @@ pub enum Block {
     Code,
     Table,
     Divider,
+    /// A box whose text folds away under its title.
+    Toggle,
+    Formula,
+    Picture,
+    Video,
+    YouTube,
+    Html,
 }
 
 impl Block {
-    pub const ALL: [Block; 11] = [
+    pub const ALL: [Block; 18] = [
+        Block::Text,
         Block::Heading1,
         Block::Heading2,
         Block::Heading3,
@@ -371,14 +509,21 @@ impl Block {
         Block::Tasks,
         Block::Quote,
         Block::Callout,
+        Block::Toggle,
         Block::Code,
         Block::Table,
         Block::Divider,
+        Block::Formula,
+        Block::Picture,
+        Block::Video,
+        Block::YouTube,
+        Block::Html,
     ];
 
     /// The name the menu shows and filters by (English; the panel translates it).
     pub fn label(self) -> &'static str {
         match self {
+            Block::Text => "Text",
             Block::Heading1 => "Heading 1",
             Block::Heading2 => "Heading 2",
             Block::Heading3 => "Heading 3",
@@ -390,12 +535,19 @@ impl Block {
             Block::Code => "Code block",
             Block::Table => "Table",
             Block::Divider => "Divider",
+            Block::Toggle => "Foldable box",
+            Block::Formula => "Formula",
+            Block::Picture => "Picture",
+            Block::Video => "Video",
+            Block::YouTube => "YouTube video",
+            Block::Html => "Interactive HTML",
         }
     }
 
     /// The id automation names it by.
     pub fn id(self) -> &'static str {
         match self {
+            Block::Text => "text",
             Block::Heading1 => "heading1",
             Block::Heading2 => "heading2",
             Block::Heading3 => "heading3",
@@ -407,6 +559,12 @@ impl Block {
             Block::Code => "code",
             Block::Table => "table",
             Block::Divider => "divider",
+            Block::Toggle => "toggle",
+            Block::Formula => "formula",
+            Block::Picture => "picture",
+            Block::Video => "video",
+            Block::YouTube => "youtube",
+            Block::Html => "html",
         }
     }
 
@@ -414,9 +572,31 @@ impl Block {
         Self::ALL.into_iter().find(|b| b.id() == id)
     }
 
-    /// The text the block starts a line with, and where the caret goes in it (bytes).
-    fn text(self) -> (&'static str, usize) {
+    /// The icon the menus show it with.
+    pub fn icon(self) -> &'static str {
         match self {
+            Block::Text => "type",
+            Block::Heading1 | Block::Heading2 | Block::Heading3 => "heading",
+            Block::Bullets => "list",
+            Block::Numbers => "list_numbered",
+            Block::Tasks => "list-checks",
+            Block::Quote => "message-square-quote",
+            Block::Callout => "info",
+            Block::Toggle => "chevron_right",
+            Block::Code => "square-terminal",
+            Block::Table => "rows-3",
+            Block::Divider => "minus",
+            Block::Formula => "fx",
+            Block::Picture => "image-plus",
+            Block::Video | Block::YouTube => "film",
+            Block::Html => "code-xml",
+        }
+    }
+
+    /// The text the block starts a line with, and where the caret goes in it (bytes).
+    pub(super) fn text(self) -> (&'static str, usize) {
+        match self {
+            Block::Text => ("", 0),
             Block::Heading1 => ("# ", 2),
             Block::Heading2 => ("## ", 3),
             Block::Heading3 => ("### ", 4),
@@ -428,6 +608,11 @@ impl Block {
             Block::Code => ("```\n\n```", 4),
             Block::Table => ("| Column 1 | Column 2 |\n| --- | --- |\n|  |  |", 41),
             Block::Divider => ("---\n", 4),
+            Block::Toggle => ("> [!note]- \n> ", 11),
+            Block::Formula => ("$$\n\n$$", 3),
+            Block::Picture | Block::Video => ("![]()", 4),
+            Block::YouTube => ("![]()", 4),
+            Block::Html => ("```html live\n\n```", 13),
         }
     }
 }
@@ -450,14 +635,14 @@ pub fn char_of(text: &str, at: usize) -> usize {
     text[..at.min(text.len())].chars().count()
 }
 
-fn edited(text: String, anchor_byte: usize, caret_byte: usize) -> Edited {
+pub(super) fn edited(text: String, anchor_byte: usize, caret_byte: usize) -> Edited {
     let anchor = char_of(&text, anchor_byte);
     let caret = char_of(&text, caret_byte);
     Edited { text, anchor, caret }
 }
 
 /// The byte range of the line that holds byte `at`.
-fn line_around(text: &str, at: usize) -> Range<usize> {
+pub(super) fn line_around(text: &str, at: usize) -> Range<usize> {
     let start = text[..at].rfind('\n').map_or(0, |i| i + 1);
     let end = text[at..].find('\n').map_or(text.len(), |i| at + i);
     start..end
@@ -498,6 +683,8 @@ pub enum Wrap {
     Code,
     /// The text's colour.
     Color([u8; 3]),
+    /// The colour behind the text.
+    Back([u8; 3]),
     /// A link: the selection becomes its text.
     Link,
 }
@@ -512,6 +699,7 @@ impl Wrap {
             Wrap::Highlight => ("==".into(), "==".into()),
             Wrap::Code => ("`".into(), "`".into()),
             Wrap::Color([r, g, b]) => (format!("<span style=\"color:#{r:02x}{g:02x}{b:02x}\">"), "</span>".into()),
+            Wrap::Back([r, g, b]) => (format!("<mark style=\"background:#{r:02x}{g:02x}{b:02x}\">"), "</mark>".into()),
             Wrap::Link => ("[".into(), "](https://)".into()),
         }
     }
@@ -524,7 +712,7 @@ pub fn wrap(text: &str, anchor: usize, caret: usize, wrap: Wrap) -> Edited {
     let (from, to) = (byte_of(text, anchor.min(caret)), byte_of(text, anchor.max(caret)));
     let before = &text[..from];
     let after = &text[to..];
-    if !matches!(wrap, Wrap::Link | Wrap::Color(_)) && before.ends_with(open.as_str()) && after.starts_with(close.as_str()) {
+    if !matches!(wrap, Wrap::Link | Wrap::Color(_) | Wrap::Back(_)) && before.ends_with(open.as_str()) && after.starts_with(close.as_str()) {
         let mut out = String::with_capacity(text.len());
         out.push_str(&before[..before.len() - open.len()]);
         out.push_str(&text[from..to]);
@@ -538,6 +726,69 @@ pub fn wrap(text: &str, anchor: usize, caret: usize, wrap: Wrap) -> Edited {
         return edited(out, target, target + "https://".len());
     }
     edited(out, from + open.len(), to + open.len())
+}
+
+/// The selection `anchor`..`caret` (chars) of `text` without the colours put on it: the ones it lies in, and the ones inside it.
+pub fn untinted(text: &str, anchor: usize, caret: usize) -> Edited {
+    let (from, to) = (byte_of(text, anchor.min(caret)), byte_of(text, anchor.max(caret)));
+    let mut cuts: Vec<Range<usize>> = Vec::new();
+    for (at, _) in text.match_indices('<') {
+        let Some(tint) = tint_at(&text[at..]) else { continue };
+        let inner = at + tint.open..at + tint.open + tint.inner;
+        let end = inner.end + tint.close;
+        if (inner.start <= from && to <= inner.end) || (from <= at && end <= to) {
+            cuts.push(at..inner.start);
+            cuts.push(inner.end..end);
+        }
+    }
+    cuts.sort_by_key(|c| c.start);
+    let moved = |at: usize| at - cuts.iter().map(|c| c.end.min(at).saturating_sub(c.start)).sum::<usize>();
+    let mut out = String::with_capacity(text.len());
+    let mut done = 0;
+    for cut in &cuts {
+        out.push_str(&text[done..cut.start]);
+        done = cut.end;
+    }
+    out.push_str(&text[done..]);
+    edited(out, moved(from), moved(to))
+}
+
+/// What a link in the text leads to.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum LinkTo {
+    /// The address of `[label](address)`, or one written out.
+    Address(String),
+    /// The note or file of `[[name|label]]`, without the heading or block after it.
+    Note(String),
+}
+
+/// The link that holds byte `at` of `text`.
+pub fn link_under(text: &str, at: usize) -> Option<LinkTo> {
+    let line = line_around(text, at);
+    let (source, at) = (&text[line.clone()], at - line.start);
+    for (start, c) in source.char_indices() {
+        let rest = &source[start..];
+        let found = match c {
+            '[' if rest.starts_with("[[") => {
+                let end = rest.find("]]")?;
+                let name = rest[2..end].split(['|', '#']).next().unwrap_or_default().trim().to_owned();
+                (end + 2, LinkTo::Note(name))
+            }
+            '[' => match link_at(rest) {
+                Some((label, whole)) => (whole, LinkTo::Address(rest[label + 3..whole - 1].trim().to_owned())),
+                None => continue,
+            },
+            'h' => match bare_link(rest) {
+                Some(len) => (len, LinkTo::Address(rest[..len].to_owned())),
+                None => continue,
+            },
+            _ => continue,
+        };
+        if (start..start + found.0).contains(&at) {
+            return Some(found.1);
+        }
+    }
+    None
 }
 
 /// `line` put at the start of the caret's line in place of its list or heading marks, or the marks taken off when the
@@ -562,8 +813,8 @@ pub fn toggle_line(text: &str, caret: usize, block: Block) -> Edited {
 }
 
 /// The bytes of a line's own marks: its heading hashes, bullet, number, task box or quote bar.
-fn line_marks(line: &str) -> usize {
-    let indent = line.len() - line.trim_start_matches(' ').len();
+pub(super) fn line_marks(line: &str) -> usize {
+    let indent = line.len() - line.trim_start_matches([' ', '\t']).len();
     let rest = &line[indent..];
     let len = match classify(line) {
         Line::Heading(_) => rest.bytes().take_while(|b| *b == b'#').count() + 1,
@@ -591,7 +842,7 @@ pub fn continue_list(text: &str, caret: usize) -> Option<Edited> {
         return None;
     }
     let current = &text[line.clone()];
-    let indent = &current[..current.len() - current.trim_start_matches(' ').len()];
+    let indent = &current[..current.len() - current.trim_start_matches([' ', '\t']).len()];
     let next = match classify(current) {
         Line::Bullet { .. } => format!("{indent}{}", &current[indent.len()..indent.len() + 2]),
         Line::Task { .. } => format!("{indent}- [ ] "),

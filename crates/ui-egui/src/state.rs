@@ -97,6 +97,8 @@ pub enum QuickTool {
     /// Edit ▸ Column Select: drag a rectangle to select only the text inside it (#740). The
     /// Select tool does the same while Alt/Option is held at the start of a drag.
     ColumnSelect,
+    /// Edit ▸ Quote passages: the words a drag selects go into the book's note as a citation.
+    Cite,
 }
 
 /// Delete pages: the document and pages (0-based) the confirmation would delete, and the

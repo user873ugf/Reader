@@ -320,6 +320,8 @@ pub struct PageSession {
     /// Addresses written as plain text on a page (#4207), with the text layer they were found in.
     pub(crate) text_links: HashMap<usize, (Arc<PageText>, Arc<[TextLink]>)>,
     pub(crate) text_failed: HashSet<usize>,
+    /// Pages whose text something beside the page asks for (a citation's link looking for its words).
+    pub(crate) wanted_text: Vec<usize>,
     /// The background jobs that extract text layers, made on the first pass that has the app's job host.
     // PLAN: pdf-canvas-w10's `want_text` and `cache.rs` read `text_queue` as a `JobQueue`; they take this `Option`
     // (`as_mut()`), since a `JobQueue` needs the host's jobs and `DocView::new` has none.
@@ -446,6 +448,7 @@ impl PageSession {
             texts: HashMap::new(),
             text_links: HashMap::new(),
             text_failed: HashSet::new(),
+            wanted_text: Vec::new(),
             text_queue: None,
             highlight_fields,
             flash: None,
@@ -980,7 +983,7 @@ struct BodyOut {
     /// The Snapshot bar's choice.
     area_choice: Option<crate::zoom_snap::AreaChoice>,
     /// The selection bar's Copy.
-    copy_selected: bool,
+    selection_ask: Option<selection::BarAsk>,
     /// What the Camera image controls asked the app for.
     action: Option<ViewAction>,
     /// The comment under the pointer (page, index): its pop-up's connector shows while it is.
@@ -1634,7 +1637,7 @@ fn page_body(ui: &mut egui::Ui, body: &PageBody<'_>, callbacks: &mut PageCallbac
             crate::zoom_snap::area_bar(ui, body, body.pages, session.area_pick, cx.rotation, |page| sizes.get(page).copied().unwrap_or_default());
     }
     if cx.unobstructed && matches!(cx.tool, QuickTool::Select | QuickTool::ColumnSelect) {
-        out.copy_selected =
+        out.selection_ask =
             selection::selection_bar(ui, body, session, cx.info, cx.rotation, cx.prefs, cx.allowed && !cx.comments_hidden, cx.can_copy);
     }
     if cx.unobstructed
@@ -1651,6 +1654,7 @@ fn text_demand(view: &DocView, visible: std::ops::Range<usize>, hand: bool) -> (
     let count = view.page_count;
     let visible: Vec<usize> = if hand { Vec::new() } else { visible.collect() };
     let mut rest: Vec<usize> = view.session.text.selection.iter().flat_map(|s| s.pages()).collect();
+    rest.extend(view.session.wanted_text.iter().copied().filter(|p| *p < count));
     if count > 0 && view.find.as_ref().is_some_and(|f| !f.case_query.trim().is_empty()) {
         let current = view.view.current;
         rest.extend((0..count).map(|k| (current + k) % count));
@@ -2132,7 +2136,7 @@ pub fn document_area_at(app: &mut MyAppApp, index: usize, rect: Rect, ui: &mut e
         image_action,
         page_action: pick.page,
         form_notice,
-        copy_selected: body_out.copy_selected,
+        selection_ask: body_out.selection_ask,
         recolour,
         link_open,
         open_table: prepare.table,
@@ -2154,7 +2158,7 @@ struct FrameRequests {
     image_action: Option<crate::edit_text_ui::ImageAction>,
     page_action: Option<PageMenuAction>,
     form_notice: Option<crate::forms_ui::FormNotice>,
-    copy_selected: bool,
+    selection_ask: Option<selection::BarAsk>,
     /// A colour picked for every selected comment (Colour in the page's menu).
     recolour: Option<myapp_engine::Rgb>,
     link_open: Option<LinkOpen>,
@@ -2196,7 +2200,7 @@ fn apply_frame_requests(app: &mut MyAppApp, ctx: &egui::Context, index: usize, r
         image_action,
         page_action,
         form_notice,
-        copy_selected,
+        selection_ask,
         recolour,
         link_open,
         open_table,
@@ -2415,8 +2419,10 @@ fn apply_frame_requests(app: &mut MyAppApp, ctx: &egui::Context, index: usize, r
     if let Some((name, identity, action)) = app.views[index].session.forms.button.take() {
         run_button(app, ctx, index, &name, identity, action);
     }
-    if copy_selected {
-        app.execute(ctx, "edit.copy");
+    match selection_ask {
+        Some(selection::BarAsk::Copy) => _ = app.execute(ctx, "edit.copy"),
+        Some(selection::BarAsk::Quote) => _ = app.execute(ctx, "notes.quote"),
+        None => {}
     }
     let copy_comments = std::mem::take(&mut app.views[index].session.comments.copy_request);
     if copy_comments {

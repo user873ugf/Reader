@@ -498,7 +498,7 @@ mod tests {
         assert!(!arrangement.top.contains(&Function::Paper));
         arrangement.place(Function::QuickTools, Some(Bar::Top), 0);
         assert_eq!(arrangement.bar_of(Function::QuickTools), None, "the page tools need a rail's height");
-        let twice = Arrangement { left: vec![Function::Save], right: vec![Function::Save, Function::File], ..arrangement };
+        let twice = Arrangement { left: vec![Function::Save], right: vec![Function::Save, Function::File], top: Vec::new(), ..arrangement };
         let checked = twice.checked();
         assert_eq!((checked.left.as_slice(), checked.right.as_slice()), ([Function::Save].as_slice(), [Function::File].as_slice()));
     }

@@ -899,8 +899,10 @@ impl MyAppApp {
             "comment.export" => self.export_data_dialog(ctx, true, false),
             "comment.summarize" => self.open_summarize(ctx),
             "edit.column_select" => self.quick_tool = crate::QuickTool::ColumnSelect,
+            "notes.cite_tool" => self.quick_tool = crate::QuickTool::Cite,
+            "notes.back" => self.back_from_citation(),
             "notes.quote" => {
-                if let Err(problem) = self.quote_in_note() {
+                if let Err(problem) = self.cite_selection() {
                     self.notify(problem);
                 }
             }

@@ -242,6 +242,7 @@ fn enabled(app: &MyAppApp, ctx: &egui::Context, command: &CommandRef) -> bool {
         PASTE => has_doc,
         // A quote takes the selected text, as Copy does.
         "notes.quote" => view.is_some_and(|v| v.selected_text().is_some_and(|t| !t.trim().is_empty())) && doc.is_some_and(|d| d.allows_copying()),
+        "notes.back" => app.notes.left.is_some(),
         SELECT_ALL | DELETE => has_doc || app.combine_showing() && !app.combine_draft.is_empty(),
         id if id.starts_with("view.zoom.") || id.starts_with("view.rotate.") => has_doc,
         menus::RAIL | menus::PAGE_BAR | menus::SIDEBAR | menus::REFLOW | menus::NEXT_PROFILE | menus::READING_PROFILE => has_doc,

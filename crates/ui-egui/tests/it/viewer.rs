@@ -2596,7 +2596,7 @@ fn a_picture_inside_form_artwork_under_text_is_selected_and_copied() {
 /// A picture in Edit text & images, right-clicked so its menu is open (in a tall window, so the
 /// whole menu is on screen).
 fn picture_menu() -> (image::RgbaImage, Harness<'static, MyAppApp>) {
-    let (px, mut h) = picture_harness_sized(egui::vec2(1400.0, 1500.0));
+    let (px, mut h) = picture_harness_sized(egui::vec2(1000.0, 1500.0));
     h.set_option("quick", "edit-text").unwrap();
     h.run_steps(3);
     let i = h.state().active.unwrap();

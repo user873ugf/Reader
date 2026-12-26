@@ -361,6 +361,37 @@ impl DocView {
         self.session.text.selection = Some(TextSelection::new(page, FwSpan::run(from, page, to)));
     }
 
+    /// Selects the words from glyph `from` on `page` to glyph `to` (included) on `last_page`.
+    pub(crate) fn select_words(&mut self, page: usize, from: usize, last_page: usize, to: usize) {
+        self.session.all_text = false;
+        self.session.text.selection = Some(TextSelection::new(page, FwSpan::run(from, last_page, to)));
+        // The words are shown, not picked to act on: no bar of actions over them.
+        self.session.actions_dismissed = self.session.text.selection;
+    }
+
+    /// Where the selected words are, in reading order. A column has only its page.
+    pub(crate) fn selected_place(&self) -> Option<crate::notes::cite::Place> {
+        let selection = self.session.text.selection?;
+        let FwSpan::Run { anchor, head, head_page, .. } = selection.span else {
+            return Some(crate::notes::cite::Place { page: selection.page, words: None });
+        };
+        let (start, end) = ((selection.page, anchor), (head_page, head));
+        let (start, end) = if start <= end { (start, end) } else { (end, start) };
+        Some(crate::notes::cite::Place { page: start.0, words: Some((start.1, end.0, end.1)) })
+    }
+
+    /// Puts the middle of the selected words on their first page in the middle of the view. `false` when their page's text
+    /// has no such glyphs.
+    pub(crate) fn center_selection(&mut self) -> bool {
+        let Some(crate::notes::cite::Place { page, words: Some((from, last_page, to)) }) = self.selected_place() else { return false };
+        let Some(text) = self.session.texts.get(&page) else { return false };
+        let end = if last_page == page { to + 1 } else { text.glyphs.len() };
+        let Some(range) = text.glyphs.get(from..end).map(|_| from..end) else { return false };
+        let Some(at) = self.glyphs_centre(page, range) else { return false };
+        self.view.go_to_point(page, at, (0.5, 0.5));
+        true
+    }
+
     /// Screen position of the centre of glyph `glyph` on `page`, if that page is on screen and its
     /// text layer is loaded (used by UI tests and automation to aim pointer input).
     pub fn glyph_screen_pos(&self, page: usize, glyph: usize) -> Option<Pos2> {
@@ -468,6 +499,14 @@ enum SelectionAction {
     Markup(comments::CommentTool),
     Replace,
     Copy,
+    Quote,
+}
+
+/// What the bar asks the app for, once the session borrow ends.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum BarAsk {
+    Copy,
+    Quote,
 }
 
 /// Edits that each add a page's part of something marked on a text selection, as one undo step:
@@ -505,8 +544,8 @@ pub(super) fn bar_anchor(selection: &TextSelection, texts: &dyn PageTexts) -> Op
     })
 }
 
-/// Actions on an existing text selection, next to the selected words. Returns whether Copy was chosen; the caller
-/// copies once the session borrow ends. It works on the page session, as the page body does, and takes the view's
+/// Actions on an existing text selection, next to the selected words. Returns Copy or Quote when one was chosen; the
+/// caller runs it once the session borrow ends. It works on the page session, as the page body does, and takes the view's
 /// `rotation` for where the words are shown.
 // PLAN: pdf-canvas-w8's body calls `selection_bar(ui, body, session, info, prefs, may_mark, can_copy)`; `rotation`
 // (`cx.rotation`) goes after `info`.
@@ -520,30 +559,30 @@ pub(super) fn selection_bar(
     prefs: &comments::CommentPrefs,
     can_comment: bool,
     can_copy: bool,
-) -> bool {
+) -> Option<BarAsk> {
     // An inline note draft may stay open after focus returns to the page.
     if body.pass.is_some_and(|p| p.press.phase.button_down()) || ui.ctx().text_edit_focused() || session.comments.composer.is_some() {
-        return false;
+        return None;
     }
     let Some(selection) = session.text.selection else {
         session.actions_dismissed = None;
-        return false;
+        return None;
     };
     if session.actions_dismissed == Some(selection) {
-        return false;
+        return None;
     }
     let sizes = page_sizes(info);
     let anchor = {
         let texts = session.doc_texts(rotation, &sizes);
         if selection.text(&texts).is_none_or(|t| t.is_empty()) {
-            return false;
+            return None;
         }
-        let Some((page, last)) = bar_anchor(&selection, &texts) else { return false };
-        let Some(placed) = body.pages.iter().find(|p| p.page == page) else { return false };
+        let Some((page, last)) = bar_anchor(&selection, &texts) else { return None };
+        let Some(placed) = body.pages.iter().find(|p| p.page == page) else { return None };
         let corners = [Point::new(last.x0, last.y0), Point::new(last.x1, last.y0), Point::new(last.x1, last.y1), Point::new(last.x0, last.y1)];
         let screen = corners.map(|c| placed.to_screen(c));
         if !body.rect.intersects(egui::Rect::from_points(&screen)) {
-            return false;
+            return None;
         }
         screen.map(|p| body.view.to_doc(p)).to_vec()
     };
@@ -567,21 +606,28 @@ pub(super) fn selection_bar(
         if IconButton::new(IconId::new("copy")).label(tl!("Copy")).enabled(can_copy).show(ui).clicked() {
             chosen = Some(SelectionAction::Copy);
         }
+        if IconButton::new(IconId::new("message-square-quote")).label(tl!("Quote in note")).enabled(can_copy).show(ui).clicked() {
+            chosen = Some(SelectionAction::Quote);
+        }
     });
-    let Some(action) = chosen else { return false };
+    let Some(action) = chosen else { return None };
     if let SelectionAction::Copy = action {
         // Copying closes the bar but keeps the words selected, for ⌘C or a second action.
         session.actions_dismissed = Some(selection);
-        return true;
+        return Some(BarAsk::Copy);
+    }
+    if let SelectionAction::Quote = action {
+        session.actions_dismissed = Some(selection);
+        return Some(BarAsk::Quote);
     }
     let marks = session.selection_quads(info, rotation);
     if marks.is_empty() {
-        return false;
+        return None;
     }
     match action {
         SelectionAction::Note | SelectionAction::Replace => {
             // Disabled across pages (above).
-            let Ok([(page, quads)]) = <[_; 1]>::try_from(marks) else { return false };
+            let Ok([(page, quads)]) = <[_; 1]>::try_from(marks) else { return None };
             let last = quads.last().copied().unwrap_or_default();
             let at = [last[2].max(last[6]), last[1].max(last[3])];
             session.clear_selection();
@@ -595,7 +641,7 @@ pub(super) fn selection_bar(
         }
         SelectionAction::Markup(tool) => {
             // Every markup button carries a markup tool; anything else adds nothing.
-            let Some(kind) = tool.markup() else { return false };
+            let Some(kind) = tool.markup() else { return None };
             session.clear_selection();
             let edits = marks.into_iter().map(|(page, quads)| {
                 Edit::AddAnnotation(myapp_engine::NewAnnotation {
@@ -608,10 +654,10 @@ pub(super) fn selection_bar(
             });
             session.pending_edit = session.selection_marks_edit(edits.collect(), head_page_of(&selection));
         }
-        // Copy is dispatched through the app after the view borrow ends.
-        SelectionAction::Copy => {}
+        // These two are dispatched through the app after the view borrow ends.
+        SelectionAction::Copy | SelectionAction::Quote => {}
     }
-    false
+    None
 }
 
 #[cfg(test)]
