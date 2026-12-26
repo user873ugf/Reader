@@ -171,7 +171,7 @@ impl<'a> Setter<'a> {
                 None => block.rect[1] - own[1],
             };
             let grown = (self.text.body.size / 100.0).clamp(0.6, 1.6);
-            let mut gap = if room > sheet.book.leading * 0.45 { room * grown } else { 0.0 };
+            let mut gap = if room > sheet.book.leading * 0.3 { room * grown } else { 0.0 };
             if before.is_some() {
                 gap = gap.max(self.text.paragraph / 100.0 * self.points(self.text.body.size));
                 if block.role.is_heading() || before.is_some_and(|b| b.role.is_heading() || b.role == Role::Original) || block.role == Role::Original

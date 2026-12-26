@@ -308,6 +308,19 @@ fn rows(raw: &Raw, crop_top: f64, worded: Option<&[String]>) -> Vec<Row> {
             None => rows.push(Row { rect: *rect, baseline: y, size: s, lines: vec![i], odd, code: false, apart: false }),
         }
     }
+    // A mark set small over a line, as a question over an equals sign, is part of a formula in it.
+    let mut whole: Vec<Row> = Vec::with_capacity(rows.len());
+    for row in rows {
+        match whole.last_mut() {
+            Some(above) if row.baseline - above.baseline < row.size * 0.95 && above.size < row.size * 0.8 && within(above.rect, row.rect) => {
+                above.rect = union(above.rect, row.rect);
+                (above.baseline, above.size, above.odd) = (row.baseline, row.size, true);
+                above.lines.extend(row.lines);
+            }
+            _ => whole.push(row),
+        }
+    }
+    let mut rows = whole;
     for row in &mut rows {
         row.lines.sort_by(|a, b| left(raw, *a).total_cmp(&left(raw, *b)));
         // An index after a letter alone, and dots as formulas set them, are mathematics.
@@ -327,6 +340,11 @@ fn rows(raw: &Raw, crop_top: f64, worded: Option<&[String]>) -> Vec<Row> {
         });
     }
     rows
+}
+
+/// Whether `inner` lies between the sides of `outer`.
+fn within(inner: Rect, outer: Rect) -> bool {
+    inner[0] >= outer[0] - 1.0 && inner[2] <= outer[2] + 1.0
 }
 
 fn left(raw: &Raw, i: usize) -> f32 {
@@ -662,6 +680,11 @@ impl Sheet {
                     bottom = bottom.min(c[1]);
                 }
             }
+            // Never through one of its own lines.
+            let own = |c: &&Rect| holds(block.rect, **c) && c[0] >= left - 6.0 && c[2] <= right + 6.0;
+            if cuts.iter().filter(own).any(|c| c[1] + (c[3] - c[1]) * 0.3 < top || c[3] - (c[3] - c[1]) * 0.3 > bottom) {
+                return Err(Reason::Behind);
+            }
             if bottom > top + 1.0 {
                 (block.rect[1], block.rect[3]) = (top, bottom);
             }
@@ -766,11 +789,11 @@ fn words_of(raw: &Raw, row: &Row) -> Vec<Vec<Piece>> {
                 Piece { text: (*part).to_owned(), from: vec![from], bold: line.bold, italic: line.italic, mono: program(&line.base_font), shift };
             // Some lines hold a space where the page draws none, after two letters joined in one.
             let touching = k > 0 && exact && !line.base_font.is_empty() && before.is_some_and(|(end, _)| from[0] - end < 0.05 * size);
-            before = Some((from[2], true));
             let glued = touching
                 || k == 0
                     && !line.text.starts_with(char::is_whitespace)
                     && before.is_some_and(|(end, space)| !space && from[0] - end < 0.16 * row.size);
+            before = Some((from[2], true));
             match words.last_mut().filter(|_| glued) {
                 Some(word) => word.push(piece),
                 None => words.push(vec![piece]),
@@ -825,6 +848,9 @@ fn paragraphs(raw: &Raw, rows: Vec<Row>, book: &Book, page: usize) -> Vec<Block>
         ((r.rect[0] + r.rect[2]) / 2.0 - middle).abs() < width * 0.03 && r.rect[0] > page_left + width * 0.04 && r.rect[2] < page_right - width * 0.04
     };
 
+    // How far right the lines reach that stand together with each: a stanza's, or a narrow column's.
+    let together = |a: &Row, b: &Row| b.baseline - a.baseline < (book.leading * a.size / book.size) * 1.15;
+    let reach: Vec<f32> = rows.chunk_by(together).flat_map(|c| vec![c.iter().map(|r| r.rect[2]).fold(0.0, f32::max); c.len()]).collect();
     let starts_at: Vec<f32> = rows.iter().map(|r| r.rect[0]).collect();
     let mut groups: Vec<Vec<Row>> = Vec::new();
     for (at, row) in rows.into_iter().enumerate() {
@@ -840,22 +866,28 @@ fn paragraphs(raw: &Raw, rows: Vec<Row>, book: &Book, page: usize) -> Vec<Block>
             let near = leading < last.size * 1.9 && leading < (book.leading * last.size / book.size) * 1.35;
             // An indented line starts a paragraph, except the second line of a hanging one.
             let em = row.size;
+            let item = is_item(&row_text(raw, first));
+            let hangs = item && g_len(&groups) == 1 && row.rect[0] < last.rect[0] + em * 3.0;
             let starts = row.rect[0] > last.rect[0] + em * 0.8
+                && !hangs
                 && !centred(&row)
                 && !(last.rect[0] < page_left + em * 0.3 && row.rect[0] > first.rect[0] + em * 3.5);
             // A line that ends early though the next word would fit ends its paragraph.
             let next = words_of(raw, &row).first().and_then(|w| w.iter().flat_map(|p| &p.from).copied().reduce(union)).map_or(0.0, |r| r[2] - r[0]);
-            let ends = last.rect[2] + next + em * 0.6 < page_right.min(first.rect[2].max(last.rect[2]).max(row.rect[2]) + em * 0.5) && !centred(last);
+            let ends = last.rect[2] + next + em * 0.6 < page_right.min(reach.get(at).copied().unwrap_or(page_right) + em * 0.5) && !centred(last);
             // Two short lines, each with a capital, are a name or an address and not one sentence.
             let capital = row_text(raw, &row).chars().next().is_some_and(char::is_uppercase);
-            let ends = ends || capital && last.rect[2] < page_left + width * 0.6 && !row_text(raw, last).ends_with(['-', ',']);
+            // Lines that all stop far short of the text's edge are verses.
+            let verse = last.rect[0] < page_left + em * 0.5 && reach.get(at).is_some_and(|r| *r < page_left + width * 0.6);
+            let open = row_text(raw, last).ends_with('-') || !verse && row_text(raw, last).ends_with(',');
+            let ends = ends || (capital || verse) && last.rect[2] < page_left + width * 0.6 && !open;
             // Two indented lines before one at the edge are two paragraphs, the first of one line.
             let indented = |x: f32| x > page_left + em * 0.8 && (x - row.rect[0]).abs() < em * 0.2;
             let both = g_len(&groups) == 1
                 && indented(last.rect[0])
                 && starts_at.get(at + 1).is_some_and(|next| *next < row.rect[0] - em * 0.8)
                 && !centred(&row);
-            let steps_out = row.rect[0] < last.rect[0] - em * 0.8 && g_len(&groups) > 1;
+            let steps_out = row.rect[0] < last.rect[0] - em * 0.8 && (item || g_len(&groups) > 1);
             set_alike && odd_alike && near && !starts && !ends && !both && !(steps_out && !centred(&row))
         });
         match groups.last_mut().filter(|_| goes_on) {
@@ -895,6 +927,13 @@ fn paragraphs(raw: &Raw, rows: Vec<Row>, book: &Book, page: usize) -> Vec<Block>
             Some(Block { rect, role, content: Content::Text(paragraph), size, like, own })
         })
         .collect()
+}
+
+/// Whether `text` starts with the mark of a list's item: a bullet, or a number or letter with a point or bracket.
+fn is_item(text: &str) -> bool {
+    let mark = text.split_whitespace().next().unwrap_or_default();
+    let numbered = |m: &str| m.chars().count() <= 3 && m.chars().all(char::is_alphanumeric) && !m.is_empty();
+    matches!(mark, "•" | "◦" | "▪" | "–" | "-" | "*") || mark.strip_suffix(['.', ')']).is_some_and(|m| numbered(m.trim_start_matches('(')))
 }
 
 /// Whether every line starts to the right of `edge`, as an item of a list does, but not far from it.

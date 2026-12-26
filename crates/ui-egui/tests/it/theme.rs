@@ -260,7 +260,8 @@ fn preferences_theme_rows_and_use_system_setting_stay_in_sync() {
     }
     /// Whether the card of the theme `name` is the one chosen.
     fn wears(h: &Harness<'static, MyAppApp>, name: &str) -> bool {
-        h.get_by_role_and_label(Role::Button, name).accesskit_node().toggled() == Some(egui::accesskit::Toggled::True)
+        let card = h.get_by_role_and_label(Role::Button, name);
+        card.accesskit_node().is_selected() == Some(true) || card.accesskit_node().toggled() == Some(egui::accesskit::Toggled::True)
     }
     fn pick(h: &mut Harness<'static, MyAppApp>, choice: &str) {
         h.get_by_role_and_label(Role::RadioButton, choice).scroll_to_me();

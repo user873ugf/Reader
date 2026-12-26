@@ -29,13 +29,18 @@ fn dont_save() -> String {
 
 /// `pages` portrait pages (300 × 400) with a line of text each.
 pub(crate) fn fixture(pages: usize) -> Vec<u8> {
+    document(&(0..pages).map(|k| format!("BT /F1 18 Tf 40 300 Td (Page {}) Tj ET", k + 1)).collect::<Vec<_>>())
+}
+
+/// A document of one page for each of `contents`, which set text in `F1`.
+pub(crate) fn document(contents: &[String]) -> Vec<u8> {
+    let pages = contents.len();
     let mut objs: Vec<String> = vec!["<< /Type /Catalog /Pages 2 0 R >>".into()];
     let kids: Vec<String> = (0..pages).map(|k| format!("{} 0 R", 4 + 2 * k)).collect();
     objs.push(format!("<< /Type /Pages /Kids [{}] /Count {pages} /MediaBox [0 0 300 400] >>", kids.join(" ")));
     objs.push("<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>".into());
-    for k in 0..pages {
+    for (k, content) in contents.iter().enumerate() {
         objs.push(format!("<< /Type /Page /Parent 2 0 R /Contents {} 0 R /Resources << /Font << /F1 3 0 R >> >> >>", 5 + 2 * k));
-        let content = format!("BT /F1 18 Tf 40 300 Td (Page {}) Tj ET", k + 1);
         objs.push(format!("<< /Length {} >>\nstream\n{content}\nendstream", content.len()));
     }
     let mut out = b"%PDF-1.7\n".to_vec();

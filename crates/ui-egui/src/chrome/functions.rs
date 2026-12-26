@@ -384,7 +384,9 @@ pub(super) fn menu_from(ui: &mut Ui, opener: &egui::Response, toggle: bool, labe
     if shown.output.closed == Some(CloseReason::Outside)
         && let Some(at) = ui.input(|input| input.pointer.latest_pos())
     {
-        ui.data_mut(|data| data.insert_temp(press_key(), (ui.ctx().cumulative_frame_nr(), at)));
+        // Read first: the context is locked while its data is written.
+        let now = ui.ctx().cumulative_frame_nr();
+        ui.data_mut(|data| data.insert_temp(press_key(), (now, at)));
         ui.ctx().request_repaint();
     }
     if was != open {

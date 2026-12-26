@@ -261,3 +261,65 @@ fn the_edit_button_opens_and_closes_the_edit_panel() {
     assert!(!h.state().left_open(), "the × closes the Edit a PDF panel");
     edit(&mut h, None, true);
 }
+
+/// With Edit open, Tools shows the list of tools and Edit comes back: neither button is left without effect.
+#[test]
+fn tools_and_edit_take_turns_from_the_page_bar() {
+    let mut h = harness(|_| {});
+    let press = |h: &mut Harness<'static, MyAppApp>, name: &str| {
+        h.get_all_by_role_and_label(Role::Button, name).min_by(|a, b| a.rect().top().total_cmp(&b.rect().top())).expect(name).click();
+        h.run_steps(6);
+    };
+    for _ in 0..2 {
+        press(&mut h, "Edit");
+        assert!(h.query_by_label("Expand all tools").is_none(), "Edit has the column");
+        press(&mut h, "Tools");
+        assert!(h.query_by_label("Expand all tools").is_some(), "Tools shows its list");
+    }
+}
+
+/// With one menu of the page bar open, one press on another button opens that one's menu.
+#[test]
+fn one_press_goes_from_one_menu_of_the_page_bar_to_another() {
+    let mut h = harness(|_| {});
+    let press = |h: &mut Harness<'static, MyAppApp>, name: &str| {
+        let at = h.get_by_role_and_label(Role::Button, name).rect().center();
+        h.input_mut().events.push(egui::Event::PointerMoved(at));
+        for pressed in [true, false] {
+            h.input_mut().events.push(egui::Event::PointerButton {
+                pos: at,
+                button: egui::PointerButton::Primary,
+                pressed,
+                modifiers: Default::default(),
+            });
+            h.step();
+        }
+        h.run_steps(6);
+    };
+    press(&mut h, "Paper");
+    assert!(h.query_by_label("Paper templates…").is_some(), "Paper's menu opens");
+    press(&mut h, "Layout");
+    assert!(h.query_by_label("Paper templates…").is_none(), "Paper's menu closed");
+    press(&mut h, "Paper");
+    assert!(h.query_by_label("Paper templates…").is_some(), "one press was enough");
+}
+
+/// View ▸ Interface size makes everything larger and brings the usual size back.
+#[test]
+fn the_interface_grows_and_goes_back_to_its_usual_size() {
+    let mut h = harness(|_| {});
+    let run = |h: &mut Harness<'static, MyAppApp>, name: &str| {
+        crate::support::open_menu(h, "View");
+        for label in ["Interface size", name] {
+            h.get_by(|n| n.label().as_deref() == Some(label) && n.role() != Role::Label).click();
+            h.run_steps(3);
+        }
+        h.run_steps(3);
+        h.ctx.pixels_per_point()
+    };
+    let usual = h.ctx.pixels_per_point();
+    let larger = run(&mut h, "Larger interface");
+    assert!(larger > usual);
+    assert!(run(&mut h, "Smaller interface") < larger);
+    assert_eq!(run(&mut h, "Usual interface size"), usual);
+}
