@@ -443,7 +443,7 @@ fn name_of(id: &str) -> Option<&'static str> {
         "papel-frio" => tl!("Cool paper"),
         "meia-noite" => tl!("Midnight"),
         "ardosia" => tl!("Slate"),
-        "grafite" => tl!("Graphite"),
+        "grafite" => tl!("Cool graphite"),
         "oceano" => tl!("Ocean"),
         "indigo" => tl!("Indigo"),
         _ => return None,
