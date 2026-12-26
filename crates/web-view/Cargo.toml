@@ -1,0 +1,16 @@
+[package]
+name = "myapp-web-view"
+description = "The web view a note plays video, YouTube and HTML in"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[lints]
+workspace = true
+
+[target.'cfg(any(target_os = "windows", target_os = "macos"))'.dependencies]
+# The system's own web view (WebView2, WKWebView) behind a safe API: nothing of a browser ships with the app. Apache-2.0 or
+# MIT. Not on Linux, where it would link the app to WebKitGTK.
+wry = { version = "0.58", default-features = false, features = ["os-webview"] }
+raw-window-handle = "0.6"
+log = { workspace = true }

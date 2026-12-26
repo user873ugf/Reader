@@ -862,6 +862,9 @@ impl eframe::App for MyAppApp {
         let scope = self.agent_scope();
         crate::agent_scope::confine(scope.as_ref(), || self.guarded_frame(&ctx, |app| app.ui_unguarded(ui)));
         self.settle_agent_input(&ctx);
+        // A video or page that plays in a note goes where the note has it now, or out of sight.
+        #[cfg(not(target_arch = "wasm32"))]
+        self.notes.embeds.settle(&ctx, frame);
         self.end_ui();
         if !self.frame_panicked
             && let Some(start) = self.startup_time.take()
@@ -1026,9 +1029,6 @@ impl MyAppApp {
         crate::menus::frame(self, &ctx);
         // Screenshots are issued only after a settled pass that really drew the window.
         self.control_ui_pass(&ctx);
-        // A video or page that plays in a note goes where the note has it now, or out of sight.
-        #[cfg(not(target_arch = "wasm32"))]
-        self.notes.embeds.settle(&ctx);
         // Addresses `open_url` queued: the runtime opens them in the browser.
         for url in self.pending_urls.drain(..) {
             ctx.open_url(egui::OpenUrl::new_tab(url));

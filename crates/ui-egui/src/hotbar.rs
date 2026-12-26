@@ -23,9 +23,11 @@ const TOOL_SELECT: &str = "view.select_tool";
 const TOOL_HAND: &str = "view.hand_tool";
 const TOOL_CROP: &str = "page.crop";
 const TOOL_EDIT_TEXT: &str = "edit.edit_text";
+const TOOL_CITE: &str = "notes.cite_tool";
 
 const SLOT_SELECT: SlotId = 0;
 const SLOT_HAND: SlotId = 1;
+const SLOT_CITE: SlotId = 2;
 /// The first comment group's slot; group `g` is `SLOT_COMMENT + g`.
 const SLOT_COMMENT: SlotId = 10;
 const SLOT_EDIT_TEXT: SlotId = 22;
@@ -99,6 +101,7 @@ fn current_tool(app: &MyAppApp) -> String {
         QuickTool::Hand => TOOL_HAND.to_owned(),
         QuickTool::Crop => TOOL_CROP.to_owned(),
         QuickTool::EditText => TOOL_EDIT_TEXT.to_owned(),
+        QuickTool::Cite => TOOL_CITE.to_owned(),
         QuickTool::Comment(tool) => tool.command().to_owned(),
         QuickTool::Fill(tool) => tool.command().to_owned(),
         _ => String::new(),
@@ -119,7 +122,8 @@ fn last_used(app: &MyAppApp) -> LastUsed<String> {
 
 /// The built-in slots, then one slot for each of `user` commands.
 fn slots_with(app: &MyAppApp, user: &[String]) -> Vec<ToolSlot<String>> {
-    let mut slots = vec![ToolSlot::new(SLOT_SELECT, vec![rail_tool(TOOL_SELECT)]), ToolSlot::ending_group(SLOT_HAND, vec![rail_tool(TOOL_HAND)])];
+    let mut slots = vec![ToolSlot::new(SLOT_SELECT, vec![rail_tool(TOOL_SELECT)]), ToolSlot::new(SLOT_HAND, vec![rail_tool(TOOL_HAND)]),
+        ToolSlot::ending_group(SLOT_CITE, vec![rail_tool(TOOL_CITE)])];
     let groups = comments::GROUPS.len();
     for (g, tools) in comments::GROUPS.iter().enumerate() {
         let tools = tools.iter().map(|tool| rail_tool(tool.command())).collect();

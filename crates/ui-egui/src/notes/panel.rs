@@ -495,6 +495,7 @@ pub(crate) fn show(app: &mut MyAppApp, ui: &mut Ui) {
     let ctx = ui.ctx().clone();
     if ui.is_enabled() {
         super::editor::caret_keys(&ctx);
+        app.notes.embeds.drawn = true;
     }
     let mut asked = Asked::default();
     header(app, ui, &mut asked);

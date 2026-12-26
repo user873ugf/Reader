@@ -21,9 +21,9 @@ pub enum WebPage {
 
 /// The web view the desktop app lends the notes.
 pub trait PageHost {
-    /// Shows `page` in `rect` (physical pixels of the window), over the window's own drawing. Called each pass while the page
+    /// Shows `page` in `rect` (physical pixels) of `window`, over the window's own drawing. Called each pass while the page
     /// shows; the same page only moves.
-    fn show(&mut self, page: &WebPage, rect: egui::Rect) -> Result<(), String>;
+    fn show(&mut self, window: &eframe::Frame, page: &WebPage, rect: egui::Rect) -> Result<(), String>;
     /// Takes the page out of sight and keeps it: it scrolled away, or a menu covers it.
     fn hide(&mut self);
     /// Ends the page.
@@ -38,6 +38,8 @@ pub struct Embeds {
     pub(crate) open: Option<(String, WebPage)>,
     /// Where it was drawn this pass, points.
     pub(crate) placed: Option<egui::Rect>,
+    /// The note was drawn this pass: a page ends with the note that plays it.
+    pub(crate) drawn: bool,
     pub(crate) problem: Option<String>,
 }
 
@@ -62,8 +64,12 @@ impl Embeds {
 
     /// After a pass has drawn: moves the web view to where its block is, or out of sight when it isn't drawn or something
     /// of the app lies over it (a web view is always on top of the window's drawing).
-    pub(crate) fn settle(&mut self, ctx: &egui::Context) {
+    pub(crate) fn settle(&mut self, ctx: &egui::Context, window: &eframe::Frame) {
         let placed = self.placed.take();
+        if !std::mem::take(&mut self.drawn) && self.open.is_some() {
+            self.stop();
+            return;
+        }
         let Some(host) = &mut self.host else { return };
         let Some((_, page)) = &self.open else { return };
         let covered = placed.is_some_and(|rect| {
@@ -77,7 +83,7 @@ impl Embeds {
         });
         match placed.filter(|_| !covered) {
             Some(rect) => {
-                if let Err(problem) = host.show(page, rect * ctx.pixels_per_point()) {
+                if let Err(problem) = host.show(window, page, rect * ctx.pixels_per_point()) {
                     self.problem = Some(problem);
                     self.stop();
                 }

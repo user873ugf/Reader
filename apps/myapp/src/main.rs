@@ -48,6 +48,8 @@ mod compositor_gpu;
 mod desktop_monitors;
 mod launch_profile;
 mod nightly_session;
+#[cfg(any(target_os = "windows", target_os = "macos"))]
+mod note_player;
 mod process_identity;
 mod profile_root;
 mod reopen;
@@ -737,6 +739,10 @@ fn app_creator<'a>(
                 app.window_frame = window_frame::guard(window);
             }
             set_taskbar_icon(window);
+        }
+        #[cfg(any(target_os = "windows", target_os = "macos"))]
+        if let Some(dir) = settings_dir() {
+            app.notes.embeds.host = Some(Box::new(note_player::NotePlayer::new(dir.join("web-view"))));
         }
         app.set_startup_update_check(!is_nightly());
         app.printer_source = Some(myapp_ui_egui::system_printers());

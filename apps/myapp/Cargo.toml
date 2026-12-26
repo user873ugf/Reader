@@ -39,6 +39,10 @@ rfd = { workspace = true }
 # behind a safe API. Same version as a sibling app. Pinned exactly: review the diff before bumping.
 fmv-macos-events = "=0.2.0"
 
+[target.'cfg(any(target_os = "windows", target_os = "macos"))'.dependencies]
+# Plays the videos, YouTube and HTML of a note in place, in the system's own web view (src/note_player.rs).
+myapp-web-view = { workspace = true }
+
 [target.'cfg(target_os = "linux")'.dependencies]
 # Asks the Wayland compositor which GPU it draws with (linux-dmabuf feedback), so the window is
 # drawn on that one (src/compositor_gpu.rs). Both are already in the tree through winit.

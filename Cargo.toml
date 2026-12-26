@@ -101,6 +101,7 @@ myapp-ui-egui = { path = "crates/ui-egui", version = "0.23.1" }
 myapp-automation = { path = "crates/automation", version = "0.23.1", default-features = false }
 myapp-prc = { package = "craft-prc", git = "https://github.com/storytold/craft-libs", version = "0.1.0", rev = "9888a585552d872ec94734daf064f96a0a25c41e" }
 craft-prc = { git = "https://github.com/storytold/craft-libs", version = "0.1.0", rev = "9888a585552d872ec94734daf064f96a0a25c41e" }
+myapp-web-view = { path = "crates/web-view", version = "0.23.1" }
 myapp-prc-render = { path = "crates/prc-render", version = "0.23.1" }
 
 # pdf
