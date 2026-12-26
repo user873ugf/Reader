@@ -255,16 +255,17 @@ impl Arrangement {
         self
     }
 
-    /// The arrangement in place of one an earlier version saved with its own rails, which had every panel on the left:
-    /// the rails take this version's, and the page bar stays as the person has it.
-    pub(crate) fn with_two_rails(self) -> Self {
-        let earlier = [PanelId::Bookmarks, PanelId::Pages].map(Function::Panel).into_iter();
-        let earlier: Vec<Function> =
-            earlier.chain([Function::Find, Function::Panel(PanelId::Comments), Function::MorePanels, Function::QuickTools]).collect();
-        if self.left != earlier || !self.right.is_empty() {
-            return self;
-        }
-        Arrangement { top: self.top, ..Arrangement::default() }.checked()
+    /// The arrangement in place of one an earlier version saved, which had its panels on the left: they and their buttons
+    /// go to the right, those from the More panels menu too, and every other button stays where the person has it.
+    pub(crate) fn with_two_rails(mut self) -> Self {
+        let moves = |function: &Function| matches!(function, Function::Panel(panel) if RIGHT.contains(panel));
+        self.left.retain(|function| !moves(function) && *function != Function::MorePanels);
+        self.top.retain(|function| *function != Function::MorePanels);
+        self.right.retain(|function| *function != Function::MorePanels);
+        // A button on the page bar keeps its place, and `checked` leaves the second one out.
+        self.right.extend(RIGHT.map(Function::Panel));
+        self.right_panels.extend(Arrangement::default().right_panels);
+        self.checked()
     }
 
     /// The column `panel` opens in. Search's results are beside the page tools' column, never over them.

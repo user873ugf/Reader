@@ -347,3 +347,33 @@ fn functions_and_panels_go_where_settings_put_them() {
     again.run_steps(4);
     assert!(right_rail(&again).right() <= page(&again).left(), "the arrangement comes back");
 }
+
+/// Settings saved before the right rail existed open with it: as the first fixed layout saved them, as the version with
+/// its own arrangement did, and with buttons the person had moved, which stay where they are.
+#[test]
+fn settings_of_an_earlier_version_open_with_both_rails() {
+    let left = serde_json::json!(["bookmarks", "pages", "search", "comments", "more-panels", "quick-tools"]);
+    let top = serde_json::json!(["focus", "notes", "layout", "split", "edit", "paper", "save", "file", "tools"]);
+    let first = serde_json::json!({"left": "Comments", "right": "Notes", "left_width": 300.0, "right_width": null, "rail": true, "page_bar": true});
+    let arranged = |left: &serde_json::Value, top: &serde_json::Value| {
+        serde_json::json!({"left": "bookmarks", "right": null, "rail": true, "page_bar": true,
+            "arrangement": {"left": left, "right": [], "top": top, "right_panels": ["notes", "tools"]}})
+    };
+    let moved = serde_json::json!(["quick-tools", "bookmarks", "pages", "search", "more-panels"]);
+    let moved_top = serde_json::json!(["comments", "notes", "paper", "tools"]);
+    for (case, columns) in [("first", first), ("usual", arranged(&left, &top)), ("moved", arranged(&moved, &moved_top))] {
+        let mut settings = serde_json::to_value(crate::control::new_app().settings_snapshot()).unwrap();
+        settings["panels"]["columns"] = columns;
+        let settings: myapp_ui_egui::settings::MyAppSettings = serde_json::from_value(settings).unwrap();
+        let h = harness(move |app| app.apply_settings(&settings));
+        let page = page(&h);
+        for name in ["Bookmarks", "Form fields", "Attachments", "Tags"] {
+            let button = h.get_by_role_and_label(Role::Button, name).rect();
+            assert!(button.left() >= page.right(), "{case}: {name} stands on the right rail");
+        }
+        assert!(rail(&h).right() <= page.left(), "{case}: the thumbnails stay on the left");
+        assert!(h.query_by_role_and_label(Role::Button, "More panels").is_none(), "{case}");
+        let comments = h.get_by_role_and_label(Role::Button, "Comments").rect();
+        assert_eq!(comments.bottom() <= page.top(), case == "moved", "{case}: a button on the page bar stays there");
+    }
+}
