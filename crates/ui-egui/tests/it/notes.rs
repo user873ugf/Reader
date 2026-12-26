@@ -78,6 +78,7 @@ fn session(shelf: &Shelf) -> Session {
         let mut app = crate::support::test_app(crate::support::host_with(host_jobs, Arc::new(ScriptedFiles::new())));
         app.set_option(&egui::Context::default(), "language", "en").unwrap();
         app.set_library_root(Some(&root));
+        app.notes.dir = Some(PathBuf::from(&root).join("_index"));
         app.open_path(&book);
         app
     });
@@ -101,7 +102,8 @@ fn a_note_is_written_beside_the_library_and_comes_back_with_the_book() {
     assert_eq!(std::fs::read_to_string(&file).unwrap(), "# Republic\n\nJustice is **harmony**.");
     assert_eq!(std::fs::read(shelf.book()).unwrap(), before, "the book itself is never changed");
     s.h.run_steps(2);
-    assert!(s.h.query_by_label_contains("Note file: Plato.md").is_some(), "the panel names the note's file once it exists");
+    let title = s.h.get_by_role_and_label(Role::MultilineTextInput, "The note's name").value();
+    assert_eq!(title.as_deref(), Some("Plato"), "the title is the name of the note's file");
     drop(s);
 
     let s = session(&shelf);
@@ -153,7 +155,7 @@ fn settings_change_how_notes_look_and_keep_it() {
 
     s.h.set_option("dialog", "preferences").unwrap();
     s.h.run_steps(3);
-    crate::support::settings_tab(&mut s.h, "Library");
+    crate::support::settings_tab(&mut s.h, "Notes");
     s.h.get_by_role_and_label(Role::SpinButton, "Widest line (pt)");
 }
 
@@ -329,4 +331,38 @@ fn the_arrows_move_the_notes_caret() {
     s.h.event(egui::Event::Text("x".into()));
     s.h.run_steps(3);
     assert_eq!(s.notes()["text"], "abxc");
+}
+
+/// A new note takes half of the window, and its title is its file's name: typing another renames the file, and never puts
+/// it over another note.
+#[test]
+fn the_title_of_a_note_is_its_files_name() {
+    let shelf = Shelf::new("title");
+    let mut s = session(&shelf);
+    let half = s.h.state().views[0].viewport_rect().width();
+    assert!(half < s.h.ctx.content_rect().width() * 0.6, "the book leaves the note half of the window: {half}");
+    s.h.state_mut().set_option(&egui::Context::default(), "note_text", "What Plato says").unwrap();
+    s.wait_for_save();
+    let old = PathBuf::from(s.notes()["file"].as_str().unwrap());
+    let folder = old.parent().unwrap().to_path_buf();
+    std::fs::write(folder.join("Taken.md"), "another note").unwrap();
+    let rename = |s: &mut Session, name: &str| {
+        s.h.get_by_role_and_label(Role::MultilineTextInput, "The note's name").focus();
+        s.h.run_steps(2);
+        s.h.key_press_modifiers(egui::Modifiers::COMMAND, egui::Key::A);
+        s.h.event(egui::Event::Text(name.into()));
+        s.h.run_steps(2);
+        s.h.key_press(egui::Key::Enter);
+        s.settle();
+    };
+    rename(&mut s, "Taken");
+    assert_eq!(std::fs::read_to_string(folder.join("Taken.md")).unwrap(), "another note", "another note is never replaced");
+    assert!(old.exists() && s.notes()["problem"].is_string(), "and the note says why it keeps its name");
+    rename(&mut s, "Plato, first reading");
+    let new = folder.join("Plato, first reading.md");
+    assert_eq!(std::fs::read_to_string(&new).unwrap(), "What Plato says");
+    assert!(!old.exists(), "the old name is gone");
+    let mut again = session(&shelf);
+    again.settle();
+    assert_eq!(again.notes()["text"], "What Plato says", "the book finds its note under the new name");
 }

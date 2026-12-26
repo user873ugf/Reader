@@ -12,6 +12,7 @@ use egui::{Color32, FontFamily, FontId, Galley, Stroke, Ui, Vec2, vec2};
 
 use super::NotesStyle;
 use super::blocks::{self, Kind, Part};
+use super::cite_look::CiteLook;
 use super::markdown::{self, Line, Look, Span};
 use super::panel::Inks;
 
@@ -163,7 +164,14 @@ struct Dress {
     lead: usize,
     /// Its marks show: the caret is on it.
     live: bool,
+    /// The line that names the source of a citation: smaller, and without the marks of its link.
+    source: bool,
+    /// The colour behind the words, as of a highlighter.
+    behind: Option<Color32>,
 }
+
+/// How much smaller than the text the source of a citation is.
+const SOURCE: f32 = 0.84;
 
 /// One line of the note, `line`, laid out in `width`. `spans` are its stretches, at bytes of the note from `at`.
 fn line_galley(ui: &Ui, drawing: &Drawing<'_>, line: &str, at: usize, spans: &[Span], dress: Dress, width: f32) -> Arc<Galley> {
@@ -181,8 +189,15 @@ fn line_galley(ui: &Ui, drawing: &Drawing<'_>, line: &str, at: usize, spans: &[S
         look.code |= dress.mono;
         look.italic |= dress.italic;
         let mut format = format(drawing.style, drawing.inks, &look);
-        if let Some(color) = dress.color.filter(|_| !look.mark && !look.link && look.color.is_none()) {
+        if let Some(color) = dress.color.filter(|_| !look.mark && (!look.link || dress.source) && look.color.is_none()) {
             format.color = color;
+        }
+        if dress.source {
+            format.font_id.size *= SOURCE;
+            format.underline = Stroke::NONE;
+        }
+        if let Some(behind) = dress.behind.filter(|_| format.background == Color32::TRANSPARENT) {
+            format.background = behind;
         }
         if dress.mono {
             // The block has a ground of its own.
@@ -195,7 +210,10 @@ fn line_galley(ui: &Ui, drawing: &Drawing<'_>, line: &str, at: usize, spans: &[S
         push(0..0, words(&Look::default()));
     }
     if lead > 0 {
-        push(0..lead, hidden());
+        // A line of marks alone is as high as one with words: its caret has a place, and what follows stands clear of it.
+        let alone = lead >= line.len();
+        let height = if alone { words(&Look::default()).line_height } else { Some(HIDDEN) };
+        push(0..lead, TextFormat { line_height: height, ..hidden() });
     }
     for span in spans {
         let range = span.range.start.max(at + lead) - at..span.range.end.max(at + lead) - at;
@@ -231,6 +249,28 @@ pub(super) fn box_colour(name: &str, inks: Inks) -> Color32 {
     }
 }
 
+/// How far a line stands from the page's left edge, in text sizes. `own`: its block draws itself; `boxed`: it is in a
+/// box; `marks`: the box has its large quotation mark on the left; `depth`: how deep a list's item is.
+fn left_of(kind: &Line, own: bool, boxed: bool, marks: bool, depth: f32) -> f32 {
+    match kind {
+        _ if marks => 2.6,
+        _ if boxed => 1.1,
+        Line::Bullet { .. } | Line::Numbered { .. } | Line::Task { .. } if !own => 1.6 + depth * 0.36,
+        Line::Quote if !own => 0.9,
+        _ => 0.0,
+    }
+}
+
+/// The height a block that draws itself is given until it has been drawn once, with lines `row` high.
+fn guessed_height(kind: &Kind, source: &str, row: f32) -> f32 {
+    match kind {
+        Kind::Divider => row * 0.8,
+        Kind::Table => (source.split('\n').count().saturating_sub(1)) as f32 * (row + 8.0) + 16.0,
+        Kind::Formula => row * 1.6,
+        _ => row * 3.0,
+    }
+}
+
 /// Lays `text` out as `drawing` says.
 pub(super) fn compose(ui: &Ui, text: &str, drawing: &Drawing<'_>) -> Page {
     let (style, inks) = (drawing.style, drawing.inks);
@@ -255,6 +295,10 @@ pub(super) fn compose(ui: &Ui, text: &str, drawing: &Drawing<'_>) -> Page {
             _ if boxed => BOX_PAD,
             _ => 0.0,
         };
+        // A citation stands apart from the words around it.
+        let apart = if cites { style.size * 0.45 } else { 0.0 };
+        y += apart;
+        let from = from + apart;
         let mut start = part.range.start;
         for (nth, line) in source.split('\n').enumerate() {
             let range = start..start + line.len();
@@ -273,20 +317,22 @@ pub(super) fn compose(ui: &Ui, text: &str, drawing: &Drawing<'_>) -> Page {
             let fence = matches!(kind, Line::Fence) && matches!(part.kind, Kind::Code { .. });
             let gone = (own && !live) || (shut && nth > 0) || (fence && !live) || (part.kind == Kind::Properties && !live);
             let depth = blocks::indent(line) as f32;
-            let left = match &kind {
-                _ if boxed || cites => style.size * 0.9,
-                Line::Bullet { .. } | Line::Numbered { .. } | Line::Task { .. } if !own => style.size * (1.6 + depth * 0.36),
-                Line::Quote if !own => style.size * 0.9,
-                _ => 0.0,
-            };
+            let left = style.size * left_of(&kind, own, boxed || cites, cites && style.cite == CiteLook::Marks, depth);
             let lead = if own || matches!(part.kind, Kind::Code { .. } | Kind::Html | Kind::Properties) { 0 } else { lead_of(line, &kind) };
             let dress = Dress {
                 italic: matches!(part.kind, Kind::Quote),
-                color: (cites || part.kind == Kind::Quote).then_some(inks.quote),
+                color: match (cites, nth) {
+                    (true, 0) => Some(inks.cite.title),
+                    (true, _) => Some(inks.cite.words),
+                    _ => (part.kind == Kind::Quote).then_some(inks.quote),
+                },
+                source: cites && nth == 0,
+                behind: (cites && nth > 0 && style.cite == CiteLook::Marker).then(|| inks.cite.tint.gamma_multiply(0.28)),
                 mono: own || matches!(part.kind, Kind::Code { .. } | Kind::Html | Kind::Properties),
                 bare: own || matches!(part.kind, Kind::Code { .. } | Kind::Html | Kind::Properties),
                 lead,
-                live: caret_here,
+                // The address in a citation's source never shows: it is long, and nothing to type in.
+                live: caret_here && !(cites && nth == 0),
             };
             let top = y;
             let galley = if gone {
@@ -298,7 +344,12 @@ pub(super) fn compose(ui: &Ui, text: &str, drawing: &Drawing<'_>) -> Page {
                 line_galley(ui, drawing, line, range.start, line_spans, dress, (drawing.width - left - right).max(40.0))
             };
             if !gone {
-                y += galley.rect.height();
+                // An empty line between a citation's paragraphs is half as high, unless it is being typed in.
+                let spacer = cites && nth > 0 && lead >= line.len() && !caret_here;
+                y += galley.rect.height() * if spacer { 0.5 } else { 1.0 };
+                if cites && nth == 0 {
+                    y += style.size * 0.4;
+                }
             }
             galleys.push(galley);
             lines.push(LineAt { range, lead, left, top, bottom: y });
@@ -306,19 +357,14 @@ pub(super) fn compose(ui: &Ui, text: &str, drawing: &Drawing<'_>) -> Page {
         let gap = own.then_some(y);
         if own && !(live && matches!(part.kind, Kind::Table | Kind::Divider)) {
             let kept = drawing.heights.get(&shown_key(source, drawing.width)).copied();
-            y += kept.unwrap_or_else(|| match &part.kind {
-                Kind::Divider => row * 0.8,
-                Kind::Table => (source.split('\n').count().saturating_sub(1)) as f32 * (row + 8.0) + 16.0,
-                Kind::Formula => row * 1.6,
-                _ => row * 3.0,
-            });
+            y += kept.unwrap_or_else(|| guessed_height(&part.kind, source, row));
         }
         if boxed {
             y += BOX_PAD;
         }
         parts.push(PartAt { lines: first..lines.len(), top: from, bottom: y, gap, live, cites, part });
-        // Blocks breathe a little.
-        y += style.size * 0.15;
+        // Blocks breathe a little, and boxes more.
+        y += apart + style.size * if boxed { 0.5 } else { 0.15 };
     }
     Page { galley: Arc::new(together(ui, text, drawing, &galleys, &lines, y)), lines, parts }
 }

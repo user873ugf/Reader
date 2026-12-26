@@ -2745,7 +2745,7 @@ fn fill_and_sign_bar_controls_pick_tools_and_restyle_the_selection() {
         fill_flyout_row(h, "Fill  Sign: date").click();
         h.run_steps(2);
         assert_eq!(h.state().quick_tool, QuickTool::Fill(FillTool::Date));
-        h.key_press(egui::Key::V);
+        h.key_press_modifiers(egui::Modifiers::COMMAND | egui::Modifiers::SHIFT, egui::Key::E);
         h.run_steps(2);
         assert_eq!(h.state().quick_tool, QuickTool::Select);
         let ctx_h = h.ctx.clone();
@@ -2756,7 +2756,7 @@ fn fill_and_sign_bar_controls_pick_tools_and_restyle_the_selection() {
         h.run_steps(2);
         assert_eq!(h.state().quick_tool, QuickTool::Fill(FillTool::Date), "a click picks the shown tool, not the default");
         assert!(!pad_open(h), "the default tool's dialog stays closed");
-        h.key_press(egui::Key::V);
+        h.key_press_modifiers(egui::Modifiers::COMMAND | egui::Modifiers::SHIFT, egui::Key::E);
         h.run_steps(2);
         h.state_mut().close_tab(1);
         h.state_mut().close_tab(0);

@@ -126,9 +126,27 @@ fn to_page(info: &PageInfo, r: Rect) -> [f32; 4] {
     [r[0] + info.crop[0], info.crop[3] - r[3], r[2] + info.crop[0], info.crop[3] - r[1]]
 }
 
-/// The family name that stands for a book's serif typeface: the first of [`SERIFS`] the computer has.
+/// The family name that stands for a book's serif typeface.
 pub const SERIF: &str = "@serif";
-const SERIFS: [&str; 6] = ["Georgia", "Times New Roman", "Liberation Serif", "Noto Serif", "Source Serif 4", "DejaVu Serif"];
+/// The one for an old book's lighter serif, a newspaper's narrow one, a sturdy one, an interface's, a wide clear one and a
+/// typewriter's.
+pub const OLD_STYLE: &str = "@old-style";
+pub const NEWS: &str = "@news";
+pub const SLAB: &str = "@slab";
+pub const HUMANIST: &str = "@humanist";
+pub const CLEAR: &str = "@clear";
+pub const TYPEWRITER: &str = "@typewriter";
+
+/// The families each of those names stands for, the first the computer has.
+const STANDS_FOR: [(&str, &[&str]); 7] = [
+    (SERIF, &["Georgia", "Times New Roman", "Liberation Serif", "Noto Serif", "Source Serif 4", "DejaVu Serif"]),
+    (OLD_STYLE, &["Garamond", "EB Garamond", "Palatino Linotype", "Palatino", "Book Antiqua", "Georgia", "Liberation Serif", "DejaVu Serif"]),
+    (NEWS, &["Times New Roman", "Times", "Liberation Serif", "Noto Serif", "DejaVu Serif"]),
+    (SLAB, &["Rockwell", "Cambria", "Constantia", "Charter", "DejaVu Serif", "Liberation Serif"]),
+    (HUMANIST, &["Segoe UI", "Calibri", "Helvetica Neue", "Noto Sans", "Liberation Sans", "DejaVu Sans"]),
+    (CLEAR, &["Verdana", "Tahoma", "DejaVu Sans", "Noto Sans", "Liberation Sans"]),
+    (TYPEWRITER, &["Consolas", "Menlo", "DejaVu Sans Mono", "Liberation Mono", "Courier New"]),
+];
 
 /// The typefaces words of programs are set in: the first the computer has.
 const MONOS: [&str; 5] = ["Consolas", "Menlo", "DejaVu Sans Mono", "Liberation Mono", "Courier New"];
@@ -140,10 +158,9 @@ pub fn faces(text: &PaperText, open_only: bool) -> (Faces, Vec<String>) {
     let mut faces = Faces::own();
     let mut missing = Vec::new();
     for family in text.families().into_iter().filter(|f| !f.is_empty()) {
-        let found = if family == SERIF {
-            SERIFS.iter().any(|real| add_family(&mut faces, family, real, open_only))
-        } else {
-            add_family(&mut faces, family, family, open_only)
+        let found = match STANDS_FOR.iter().find(|(name, _)| *name == family) {
+            Some((_, real)) => real.iter().any(|real| add_family(&mut faces, family, real, open_only)),
+            None => add_family(&mut faces, family, family, open_only),
         };
         if !found {
             missing.push(family.to_owned());

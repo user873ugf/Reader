@@ -197,9 +197,9 @@ myapp-cli ui --control 4242 --control-token-file ~/.myapp-token quit
 ```
 
 `ui.panel` opens or closes a panel: `{"panel":"tools"|"side"|"notes"|"bookmarks"|…,"open":true|false}`.
-`tools` is the Tools panel, `side` the panel opened last from the icon rail, and `toolbar` and
-`navigation` the icon rail and the page bar. The places are fixed: the panels that find things open on
-the left, Tools and Notes on the right, one at a time on each side. Requests that would move a panel
+`tools` is the Tools panel, `side` the panel opened last from the icon rails, and `toolbar` and
+`navigation` the icon rail and the page bar. The places are fixed: the page thumbnails open on
+the left and the other panels, Tools and Notes on the right, one at a time on each side. Requests that would move a panel
 (`edge`, `place`, `rail_side`, `ui.dock.apply`, `ui.dock.reset`) answer with an error that says so.
 The control channel accepts `ui.panel` directly; `ui.command` also accepts
 `{"id":"ui.panel","params":{...}}`. Saved preferences keep the open panels and their widths. Invalid
@@ -412,6 +412,6 @@ the Japanese fonts of [craft-fonts](https://github.com/storytold/craft-fonts/blo
 (SIL Open Font License 1.1).
 
 
-The icon rail stays at the left edge. Its panels (outline, page thumbnails, search, comments and more) open one at a time in the column beside it, and Tools and Notes open in the column on the right. Drag a column's inner edge, or focus it and use the arrow keys, to resize it; widths are remembered. F4 shows or hides the side panel and Shift+F4 the Tools panel (also in the View menu); View ▸ Reset side panels restores the default arrangement. Settings ▸ Columns picks the side each panel opens on and the buttons each bar shows, and View ▸ Interface size makes the whole window larger or smaller.
+An icon rail stands at each edge. The left one has the page thumbnails, Search and, under a line, the page's tools; the right one has the bookmarks, comments, form fields, layers, attachments, signatures and tags. Each panel opens in the column beside its rail, one at a time on each side, and Tools and Notes open on the right. A new note takes half of the window. Drag a column's inner edge, or focus it and use the arrow keys, to resize it; widths are remembered. Ctrl+Shift+K shows or hides the side panel and Ctrl+Shift+T the Tools panel (also in the View menu); View ▸ Reset side panels restores the default arrangement. Settings ▸ Columns and toolbar picks the side each panel opens on, the buttons each bar shows and the tools of the toolbar, and View ▸ Interface size makes the whole window larger or smaller.
 
 **Paper** (on the page bar) sets a book's text again in a template of yours: typeface, size, spacing, margins, colours and a look for headings, notes, headers and page numbers. The template window shows a real page of the open book, and nothing changes until you apply it. The file itself is never changed; Save a Paper copy writes a PDF of the result.

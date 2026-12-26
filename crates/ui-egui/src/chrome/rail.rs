@@ -28,8 +28,8 @@ fn shows(app: &MyAppApp, function: Function) -> bool {
     }
 }
 
-/// Shows the rail of `bar` in the room of `ui`: the buttons before the page's tools from the top, those after them at the
-/// foot, and the tools in the middle of the room between.
+/// Shows the rail of `bar` in the room of `ui`: the buttons before the page's tools from the top, the tools under a line
+/// after them, and the buttons after the tools at the foot.
 pub(super) fn show(app: &mut MyAppApp, ui: &mut Ui, bar: Bar) {
     let (button, gap, pad) = {
         let tokens = &Env::of(ui).tokens;
@@ -48,7 +48,14 @@ pub(super) fn show(app: &mut MyAppApp, ui: &mut Ui, bar: Bar) {
     buttons(app, ui, top, above, (button, gap, pad));
     buttons(app, ui, foot, below, (button, gap, pad));
     if tools.is_some() {
-        let room = Rect::from_min_max(top.left_bottom(), foot.right_top()).shrink2(egui::vec2(0.0, gap));
+        let mut room = Rect::from_min_max(top.left_bottom(), foot.right_top());
+        if !above.is_empty() {
+            // The theme's divider barely shows on the rail's ground: its quieter ink is the line between the two groups.
+            let color = ui.visuals().weak_text_color().gamma_multiply(0.6);
+            ui.painter().hline(rect.center().x - button / 2.0..=rect.center().x + button / 2.0, room.top().round(), egui::Stroke::new(1.0, color));
+            room.min.y += pad;
+        }
+        let room = room.shrink2(egui::vec2(0.0, gap));
         Stack::new().show_at(ui, room, |ui, _| crate::hotbar::show_rail(app, ui));
     }
 }

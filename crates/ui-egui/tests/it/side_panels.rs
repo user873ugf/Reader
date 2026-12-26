@@ -35,8 +35,13 @@ fn harness(setup: impl FnOnce(&mut MyAppApp) + 'static) -> Harness<'static, MyAp
     harness_sized(egui::vec2(WIDTH, 900.0), setup)
 }
 
-/// The rail's Bookmarks button.
+/// The left rail's Page thumbnails button.
 fn rail(h: &Harness<'static, MyAppApp>) -> egui::Rect {
+    h.get_by_role_and_label(Role::Button, "Page thumbnails").rect()
+}
+
+/// The right rail's Bookmarks button.
+fn right_rail(h: &Harness<'static, MyAppApp>) -> egui::Rect {
     h.get_by_role_and_label(Role::Button, "Bookmarks").rect()
 }
 
@@ -62,27 +67,28 @@ fn divider_x(h: &Harness<'static, MyAppApp>) -> f32 {
         .expect("the left column has a divider")
 }
 
-/// A first run opens on the page alone. The panels that find things open on its left and those that work on it on its
-/// right, one at a time on each side, and closing them gives the page its room back.
+/// A first run opens on the page alone. The page thumbnails open on its left and the other panels on its right, one at a
+/// time on each side, and closing them gives the page its room back.
 #[test]
 fn a_panel_opens_in_its_own_column_and_replaces_the_one_there() {
     let mut h = harness(|_| {});
     let alone = page(&h);
+    assert!(rail(&h).right() <= alone.left() && right_rail(&h).left() >= alone.right(), "a rail on each side of the page");
     assert!(h.query_by_label("Resize panels").is_none(), "no column is open at first");
-    h.set_option("panel", "attachments").unwrap();
+    h.set_option("panel", "pages").unwrap();
     h.set_option("left", "open").unwrap();
     h.run_steps(4);
-    assert!(rail(&h).right() <= side(&h).left() && side(&h).right() <= page(&h).left(), "the left column stands between the rail and the page");
+    assert!(rail(&h).right() < page(&h).left() && page(&h).left() > alone.left(), "the thumbnails stand between the rail and the page");
     assert!(tools(&h).left() >= page(&h).right(), "Tools stands after the page");
-    h.set_option("panel", "notes").unwrap();
+    h.set_option("panel", "attachments").unwrap();
     h.run_steps(4);
-    assert!(h.query_by_label("Expand all tools").is_none(), "Notes took the place of Tools");
-    h.get_by_label(NO_ATTACHMENTS);
+    assert!(h.query_by_label("Expand all tools").is_none(), "Attachments took the place of Tools");
+    assert!(side(&h).left() >= page(&h).right() && side(&h).right() <= right_rail(&h).left(), "between the page and the right rail");
     h.set_option("panel", "bookmarks").unwrap();
     h.run_steps(4);
     assert!(h.query_by_label(NO_ATTACHMENTS).is_none(), "Bookmarks took the place of Attachments");
     assert_eq!(h.get_all_by_label("Resize panels").count(), 2, "one column on each side");
-    for panel in ["bookmarks", "notes"] {
+    for panel in ["bookmarks", "pages"] {
         myapp_ui_egui::side_panels::command(h.state_mut(), &serde_json::json!({"panel": panel, "open": false})).unwrap();
     }
     h.run_steps(4);
@@ -93,23 +99,23 @@ fn a_panel_opens_in_its_own_column_and_replaces_the_one_there() {
 #[test]
 fn a_narrow_window_shows_the_column_opened_last() {
     let mut h = harness(|_| {});
-    h.set_option("left", "open").unwrap();
+    h.set_option("panel", "pages").unwrap();
     h.set_option("panel", "attachments").unwrap();
     h.set_size(egui::vec2(760.0, 700.0));
     h.run_steps(6);
     h.get_by_label(NO_ATTACHMENTS);
-    assert!(h.query_by_label("Expand all tools").is_none());
+    assert_eq!(h.get_all_by_label("Resize panels").count(), 1);
     h.set_size(egui::vec2(WIDTH, 900.0));
     h.run_steps(6);
     h.get_by_label(NO_ATTACHMENTS);
-    h.get_by_label("Expand all tools");
+    assert_eq!(h.get_all_by_label("Resize panels").count(), 2);
 }
 
 /// The rail and the page bar hide from the View menu's commands, and a button at the page's edge brings each back.
 #[test]
 fn a_hidden_bar_leaves_a_button_that_brings_it_back() {
     let mut h = harness(|_| {});
-    for (command, inside, back) in [("view.icon_rail", "Page thumbnails", "Icon rail"), ("view.page_bar", "Current page", "Page bar")] {
+    for (command, inside, back) in [("view.icon_rail", "Bookmarks", "Icon rail"), ("view.page_bar", "Current page", "Page bar")] {
         h.get_by_label(inside);
         crate::support::fire_menu(&mut h, command);
         h.run_steps(20);
@@ -147,13 +153,13 @@ fn read_mode_shows_the_side_panel_without_tools() {
     h.set_option("mode", "read").unwrap();
     h.run_steps(4);
     assert!(h.query_by_label("Expand all tools").is_none());
-    assert!(side(&h).left() >= rail(&h).right() && side(&h).right() < WIDTH / 2.0);
+    assert!(side(&h).left() >= page(&h).right() && side(&h).right() <= right_rail(&h).left());
     // The rail closes and opens it there too.
-    h.get_by_role_and_label(Role::Button, "Page thumbnails").click();
+    h.get_by_role_and_label(Role::Button, "Bookmarks").click();
     h.run_steps(4);
     assert!(h.query_by_label(NO_ATTACHMENTS).is_none());
-    assert_eq!(crate::support::right(h.state()), Some(myapp_ui_egui::RightPanel::Pages));
-    h.get_by_role_and_label(Role::Button, "Page thumbnails").click();
+    assert_eq!(crate::support::right(h.state()), Some(myapp_ui_egui::RightPanel::Bookmarks));
+    h.get_by_role_and_label(Role::Button, "Bookmarks").click();
     h.run_steps(4);
     assert_eq!(crate::support::right(h.state()), None);
 }
@@ -182,26 +188,27 @@ fn a_dragged_width_is_remembered_across_restarts() {
 }
 
 #[test]
-fn f4_toggles_the_side_panel_and_shift_f4_the_tools_panel() {
+fn their_keys_toggle_the_side_panel_and_the_tools_panel() {
     let mut h = harness(|app| {
+        app.set_option(&egui::Context::default(), "panel_side", "attachments=left").unwrap();
         app.set_option(&egui::Context::default(), "left", "open").unwrap();
         app.set_option(&egui::Context::default(), "panel", "attachments").unwrap();
     });
     h.get_by_label(NO_ATTACHMENTS);
-    h.key_press(egui::Key::F4);
+    h.key_press_modifiers(egui::Modifiers::COMMAND | egui::Modifiers::SHIFT, egui::Key::K);
     h.run_steps(3);
     assert!(h.query_by_label(NO_ATTACHMENTS).is_none());
-    // F4 again reopens the panel that was open, not the default.
-    h.key_press(egui::Key::F4);
+    // Ctrl+Shift+K again reopens the panel that was open, not the default.
+    h.key_press_modifiers(egui::Modifiers::COMMAND | egui::Modifiers::SHIFT, egui::Key::K);
     h.run_steps(3);
     h.get_by_label(NO_ATTACHMENTS);
     assert!(tools(&h).left() > WIDTH / 2.0);
-    // Shift+F4 closes Tools and leaves the side panel alone.
-    h.key_press_modifiers(egui::Modifiers::SHIFT, egui::Key::F4);
+    // Ctrl+Shift+T closes Tools and leaves the side panel alone.
+    h.key_press_modifiers(egui::Modifiers::COMMAND | egui::Modifiers::SHIFT, egui::Key::T);
     h.run_steps(3);
     assert!(h.query_by_label("Expand all tools").is_none());
     h.get_by_label(NO_ATTACHMENTS);
-    h.key_press_modifiers(egui::Modifiers::SHIFT, egui::Key::F4);
+    h.key_press_modifiers(egui::Modifiers::COMMAND | egui::Modifiers::SHIFT, egui::Key::T);
     h.run_steps(3);
     h.get_by_label("Expand all tools");
 }
@@ -328,15 +335,15 @@ fn the_interface_grows_and_goes_back_to_its_usual_size() {
 #[test]
 fn functions_and_panels_go_where_settings_put_them() {
     let mut h = harness(|_| {});
-    assert!(rail(&h).right() <= page(&h).left());
-    h.set_option("bar_right", "bookmarks").unwrap();
-    h.set_option("panel_side", "attachments=right").unwrap();
+    assert!(right_rail(&h).left() >= page(&h).right());
+    h.set_option("bar_left", "bookmarks").unwrap();
+    h.set_option("panel_side", "attachments=left").unwrap();
     h.set_option("panel", "attachments").unwrap();
     h.run_steps(6);
-    assert!(rail(&h).left() >= page(&h).right(), "the button moved to the right");
-    assert!(side(&h).left() >= page(&h).right() && side(&h).right() <= rail(&h).left(), "the panel opens between the page and the bar");
+    assert!(right_rail(&h).right() <= page(&h).left(), "the button moved to the left");
+    assert!(right_rail(&h).right() <= side(&h).left() && side(&h).right() <= page(&h).left(), "the panel opens between the bar and the page");
     let saved = h.state().settings_snapshot();
     let mut again = harness(move |app| app.apply_settings(&saved));
     again.run_steps(4);
-    assert!(rail(&again).left() >= page(&again).right(), "the arrangement comes back");
+    assert!(right_rail(&again).right() <= page(&again).left(), "the arrangement comes back");
 }

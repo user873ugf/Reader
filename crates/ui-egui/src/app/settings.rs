@@ -176,6 +176,8 @@ pub struct Comment {
     pub comment_styles: Option<String>,
     /// JSON text: one entry per tool.
     pub comment_font_sizes: Option<String>,
+    /// The colours offered for highlights, as `#rrggbb`.
+    pub mark_colours: Option<Vec<String>>,
 }
 
 impl Comment {
@@ -256,6 +258,12 @@ impl Recent {
 #[serde(default)]
 pub struct Hotbar {
     pub tools: Option<Vec<String>>,
+    /// The app's own tools taken off the toolbar.
+    pub hidden: Option<Vec<String>>,
+    /// The buttons in the person's order.
+    pub order: Option<Vec<String>>,
+    /// The buttons a line stands after.
+    pub lines: Option<Vec<String>>,
 }
 
 impl Hotbar {
@@ -769,7 +777,7 @@ pub fn import_json(text: &str) -> (MyAppSettings, Vec<SectionError>) {
 
     let comment = {
         let r = Reader::new(&root, Comment::KEY, &mut errors);
-        Comment { comment_styles: r.text("comment_styles"), comment_font_sizes: r.text("comment_font_sizes") }
+        Comment { comment_styles: r.text("comment_styles"), comment_font_sizes: r.text("comment_font_sizes"), mark_colours: None }
     };
 
     let signature = {
@@ -795,7 +803,7 @@ pub fn import_json(text: &str) -> (MyAppSettings, Vec<SectionError>) {
         Some(legacy) if legacy.is_object() => Some(crate::hotbar::migrate_legacy(legacy)),
         _ => None,
     };
-    let hotbar = Hotbar { tools: hotbar_tools };
+    let hotbar = Hotbar { tools: hotbar_tools, ..Hotbar::default() };
 
     let recent = {
         let mut r = Reader::new(&root, Recent::KEY, &mut errors);

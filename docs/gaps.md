@@ -387,9 +387,10 @@ update the numbers.
 
 ### 19. Preferences mostly missing
 
-- **Missing:** most of Acrobat's twenty or so preference pages (General, Documents, Commenting, Forms, Identity,
-  Signatures, Security, Measuring, Units and guides, Convert, …). Today: Interface language,
-  Documents and view, Identity, Fill & Sign, JavaScript.
+- **Missing:** most of Acrobat's twenty or so preference pages (Commenting, Forms, Identity,
+  Signatures, Security, Measuring, Units and guides, Convert, …). Today: General, Appearance,
+  Columns and toolbar, Paper, Notes, Highlights and comments, Documents, Library, Fill & Sign,
+  Shortcuts, Advanced, About.
 - **Estimate:** 15–25 h. **Doc:** [ui-parity.md](ui-parity.md).
 
 ### 20. Scanners, GPU page rendering, pen pressure, Read Out Loud

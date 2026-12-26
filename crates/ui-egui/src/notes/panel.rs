@@ -13,7 +13,7 @@ use craft::ui::menu::{Menu, MenuItem};
 use craft::ui::notices::Notice;
 use egui::text::{ByteIndex, CCursor, CCursorRange, LayoutJob};
 use egui::text_edit::TextEditState;
-use egui::{Color32, Stroke, Ui};
+use egui::{Color32, Rect, Stroke, Ui, vec2};
 
 use super::editor::{Ask, Editor};
 use super::markdown::{self, Block, Edited, Look, Wrap};
@@ -46,6 +46,7 @@ pub(super) struct Inks {
     pub link: Color32,
     /// The words of a quote and a citation.
     pub quote: Color32,
+    pub cite: super::cite_look::Tone,
     pub code_bg: Color32,
     /// What is under the note.
     pub paper: Color32,
@@ -55,7 +56,8 @@ pub(super) struct Inks {
 }
 
 impl Inks {
-    pub fn of(ui: &Ui, style: &NotesStyle) -> Self {
+    /// The colours of a note about a book whose pages show in the colours `page`.
+    pub fn of(ui: &Ui, style: &NotesStyle, page: Option<super::cite_look::PageInks>) -> Self {
         let env = craft::ui::runtime::env::Env::of(ui);
         let c = &env.tokens.color;
         let ink = |[r, g, b, a]: [u8; 4]| Color32::from_rgba_unmultiplied(r, g, b, a);
@@ -67,13 +69,15 @@ impl Inks {
             None if dark => Color32::from_rgb(0x9c, 0xbf, 0xdd),
             None => Color32::from_rgb(0x2f, 0x5c, 0x84),
         };
+        let (faint, link, paper) = (ink(c.text.muted.0), ink(c.accent.solid.0), ink(c.surface.canvas.0));
         Self {
             text,
-            faint: ink(c.text.muted.0),
-            link: ink(c.accent.solid.0),
+            faint,
+            link,
             quote,
+            cite: super::cite_look::Tone::of(style, [text, faint, paper], link, quote, page),
             code_bg: text.gamma_multiply(0.07),
-            paper: ink(c.surface.canvas.0),
+            paper,
             hover: text.gamma_multiply(0.10),
             popup: ink(c.surface.raised.0),
             edge: text.gamma_multiply(0.16),
@@ -122,7 +126,7 @@ pub(super) fn layout(text: &str, style: &NotesStyle, inks: Inks, width: f32, hid
 }
 
 /// A few lines of a note in `style`, for the settings: a heading, a paragraph and a citation.
-pub(crate) fn sample(ui: &mut Ui, style: &NotesStyle) {
+pub(crate) fn sample(ui: &mut Ui, style: &NotesStyle, page: Option<super::cite_look::PageInks>) {
     let mut text = format!(
         "## {}\n{}\n\n> [!quote] [{}](book.pdf#page=1)\n> *“{}”*",
         tl!("A chapter's notes"),
@@ -131,13 +135,13 @@ pub(crate) fn sample(ui: &mut Ui, style: &NotesStyle) {
         tl!("What the book says, in its own words.")
     );
     let (mut state, mut embeds) = (super::editor::State::default(), super::embeds::Embeds::default());
-    let inks = Inks::of(ui, style);
+    let inks = Inks::of(ui, style, page);
     // A page of settings has no bottom, and the editor fills the height it is given.
-    let size = egui::vec2(ui.available_width(), style.size * style.spacing * 7.0 + 24.0);
+    let size = egui::vec2(ui.available_width(), style.size * style.spacing * 8.0 + 40.0);
     ui.allocate_ui(size, |ui| {
         egui::Frame::new().fill(inks.paper).corner_radius(8.0).inner_margin(12.0).show(ui, |ui| {
             ui.set_width(ui.available_width());
-            super::editor::Editor { text: &mut text, style, file: None, reading: true, state: &mut state, embeds: &mut embeds }.show(ui);
+            super::editor::Editor { text: &mut text, style, file: None, reading: true, page, state: &mut state, embeds: &mut embeds }.show(ui);
         });
     });
 }
@@ -299,8 +303,8 @@ fn editor(
     style: &NotesStyle,
     menu: Option<&(std::ops::Range<usize>, Vec<Block>)>,
 ) -> (bool, Option<markdown::Edited>) {
-    let inks = Inks::of(ui, style);
-    let width = ui.available_width().min(style.width);
+    let inks = Inks::of(ui, style, None);
+    let width = ui.available_width();
     let mut layouter =
         |ui: &Ui, buf: &dyn egui::TextBuffer, wrap: f32| ui.fonts_mut(|f| f.layout_job(layout(buf.as_str(), style, inks, wrap, false)));
     let had_focus = ui.ctx().memory(|m| m.has_focus(editor_id()));
@@ -526,9 +530,20 @@ pub(crate) fn show(app: &mut MyAppApp, ui: &mut Ui) {
     if source && let Some(open) = app.notes.open.as_ref() {
         toolbar(ui, &open.text, &mut asked);
     }
+    let page = app.active_look().map(|look| {
+        let (paper, words, heading) = crate::dialogs::paper_preview::inks(&look);
+        [paper, words, heading]
+    });
     let mut state = std::mem::take(&mut app.notes.editor);
+    let mut title = app.notes.title.take();
+    let mut named = None;
     egui::ScrollArea::vertical().id_salt("notes-scroll").auto_shrink([false, false]).show(ui, |ui| {
         let Some(open) = app.notes.open.as_mut() else { return };
+        // The page of the note: some room above, then its title, then its text in a column in the middle.
+        ui.add_space((ui.clip_rect().height() * 0.05).min(48.0));
+        let (left, width) = super::editor::column(ui.available_width(), &style);
+        named = title_field(ui, open, &style, (left, width), reading, &mut title);
+        ui.add_space(style.size * 0.8);
         if let Some((anchor, caret)) = open.select.take() {
             select(&ctx, anchor, caret);
         }
@@ -541,15 +556,25 @@ pub(crate) fn show(app: &mut MyAppApp, ui: &mut Ui) {
                 menu = menu_for(&ctx, &open.text);
                 asked.edit = Some(edit);
             }
-            let (changed, picked) = editor(ui, &mut open.text, &style, menu.as_ref());
+            let at = Rect::from_min_size(ui.cursor().min + vec2(left, 0.0), vec2(width, ui.available_height()));
+            let mut column = ui.new_child(egui::UiBuilder::new().max_rect(at).id_salt("markdown"));
+            let (changed, picked) = editor(&mut column, &mut open.text, &style, menu.as_ref());
+            ui.advance_cursor_after_rect(column.min_rect());
             if let Some(edit) = picked {
                 asked.edit = Some(edit);
             } else if changed {
                 open.changed_at = Some(now);
             }
         } else {
-            let editor =
-                Editor { text: &mut open.text, style: &style, file: open.file.as_deref(), reading, state: &mut state, embeds: &mut app.notes.embeds };
+            let editor = Editor {
+                text: &mut open.text,
+                style: &style,
+                file: open.file.as_deref(),
+                reading,
+                page,
+                state: &mut state,
+                embeds: &mut app.notes.embeds,
+            };
             let out = editor.show(ui);
             if out.changed {
                 open.changed_at = Some(now);
@@ -561,7 +586,72 @@ pub(crate) fn show(app: &mut MyAppApp, ui: &mut Ui) {
         }
     });
     app.notes.editor = state;
+    app.notes.title = title;
+    if let Some(name) = named {
+        app.rename_note(&name);
+    }
     act(app, &ctx, asked);
+}
+
+/// The title's egui id.
+pub(super) fn title_id() -> egui::Id {
+    egui::Id::unique("myapp.notes.title")
+}
+
+/// The note's title, which is its file's name: typed over like any text, and taken with Enter or by leaving it. Returns the
+/// new name.
+fn title_field(
+    ui: &mut Ui,
+    open: &mut super::OpenNote,
+    style: &NotesStyle,
+    (left, width): (f32, f32),
+    reading: bool,
+    draft: &mut Option<String>,
+) -> Option<String> {
+    let file = open.file.as_deref()?;
+    let name = file.file_stem()?.to_string_lossy().into_owned();
+    let mut typed = draft.clone().unwrap_or_else(|| name.clone());
+    let look = Look { heading: 1, ..Look::default() };
+    let text = Inks::of(ui, style, None).text;
+    let had_focus = ui.memory(|m| m.has_focus(title_id()));
+    let (enter, escape) = if had_focus && ui.is_enabled() {
+        ui.input_mut(|i| (i.consume_key(egui::Modifiers::NONE, egui::Key::Enter), i.consume_key(egui::Modifiers::NONE, egui::Key::Escape)))
+    } else {
+        (false, false)
+    };
+    let at = Rect::from_min_size(ui.cursor().min + vec2(left, 0.0), vec2(width, ui.available_height()));
+    let mut column = ui.new_child(egui::UiBuilder::new().max_rect(at).id_salt("note-title"));
+    // Several lines, as a book's name can be long; a break typed or pasted in is a space.
+    let field = egui::TextEdit::multiline(&mut typed)
+        .id(title_id())
+        .interactive(!reading && ui.is_enabled())
+        .font(super::page::font(style, &look))
+        .text_color(text)
+        .hint_text(tl!("The note's name"))
+        .char_limit(120)
+        .desired_width(width)
+        .desired_rows(1)
+        .frame(egui::Frame::NONE);
+    let response = column.add(field).on_hover_text(file.to_string_lossy());
+    ui.advance_cursor_after_rect(column.min_rect());
+    super::editor::keep_focus(ui, title_id(), had_focus);
+    ui.ctx().accesskit_node_builder(response.id, |node| node.set_label(tl!("The note's name")));
+    if response.changed() {
+        *draft = Some(typed.replace(['\n', '\r'], " "));
+    }
+    let taken = enter || (ui.is_enabled() && had_focus && !ui.memory(|m| m.has_focus(title_id())));
+    if escape {
+        *draft = None;
+        ui.memory_mut(|m| m.surrender_focus(title_id()));
+        return None;
+    }
+    if enter {
+        // The keys go on to the note.
+        open.select = Some((0, 0));
+    }
+    let new = taken.then(|| draft.take()).flatten()?;
+    let new = new.trim();
+    (!new.is_empty() && new != name).then(|| new.to_owned())
 }
 
 /// The panel's first line: how the note shows, a block to put in, and the note's file in the "more" menu.
@@ -608,13 +698,13 @@ fn header(app: &MyAppApp, ui: &mut Ui, asked: &mut Asked) {
                 asked.citations = Some(!app.notes.export_citations);
             }
         });
-        // Where the note is kept, so the person sees it belongs to this book and can find the file.
+        // Whether the note is written; its name is its title, below.
         if let Some(file) = open.file.as_deref() {
             let name = file.file_name().map_or_else(String::new, |n| n.to_string_lossy().into_owned());
             let shown = if open.unsaved() {
                 tl!("Saving…").to_owned()
             } else if file.exists() {
-                crate::i18n::fmt(tl!("Note file: {name}"), &[("name", &name)])
+                tl!("Saved").to_owned()
             } else {
                 crate::i18n::fmt(tl!("{name} is created when you write the first words."), &[("name", &name)])
             };

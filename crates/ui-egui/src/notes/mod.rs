@@ -19,6 +19,7 @@ use crate::MyAppApp;
 
 pub mod blocks;
 pub mod cite;
+pub mod cite_look;
 #[cfg(not(target_arch = "wasm32"))]
 pub(crate) mod editor;
 #[cfg(not(target_arch = "wasm32"))]
@@ -55,11 +56,26 @@ pub struct NotesStyle {
     pub mono: bool,
     /// The colour of a quote's words; `None` takes one that suits the theme.
     pub quote: Option<[u8; 3]>,
+    /// The room left free at each side of the text, as a share of the panel.
+    pub margin: f32,
+    /// How a citation looks, and where its colours come from.
+    pub cite: cite_look::CiteLook,
+    pub cite_ink: cite_look::CiteInk,
 }
 
 impl Default for NotesStyle {
     fn default() -> Self {
-        Self { size: 15.0, spacing: 1.35, width: 720.0, face: crate::typeface::Typeface::OWN, mono: false, quote: None }
+        Self {
+            size: 15.0,
+            spacing: 1.35,
+            width: 720.0,
+            face: crate::typeface::Typeface::OWN,
+            mono: false,
+            quote: None,
+            margin: 0.14,
+            cite: cite_look::CiteLook::default(),
+            cite_ink: cite_look::CiteInk::default(),
+        }
     }
 }
 
@@ -67,6 +83,7 @@ impl NotesStyle {
     pub const SIZES: std::ops::RangeInclusive<f32> = 10.0..=28.0;
     pub const SPACINGS: std::ops::RangeInclusive<f32> = 1.0..=2.2;
     pub const WIDTHS: std::ops::RangeInclusive<f32> = 280.0..=1600.0;
+    pub const MARGINS: std::ops::RangeInclusive<f32> = 0.0..=0.3;
 
     /// The style with every value in its range (settings are untrusted).
     pub fn clamped(self) -> Self {
@@ -79,6 +96,9 @@ impl NotesStyle {
             face: self.face,
             mono: self.mono,
             quote: self.quote,
+            margin: fit(self.margin, Self::MARGINS, d.margin),
+            cite: self.cite,
+            cite_ink: self.cite_ink,
         }
     }
 }
@@ -162,6 +182,10 @@ pub struct Notes {
     /// The reading view (formatting shown, marks hidden) in place of the editor.
     pub reading: bool,
     pub open: Option<OpenNote>,
+    /// What is typed in the title, until it is taken as the note's name.
+    pub(crate) title: Option<String>,
+    /// A new name for the note, waiting for the note to be written.
+    pub(crate) rename_to: Option<String>,
     /// The editor shows the Markdown itself, with every mark, in place of the blocks.
     pub source: bool,
     /// A citation waiting for its book's note to be read.
@@ -189,6 +213,8 @@ impl Notes {
             style: NotesStyle::default(),
             reading: false,
             source: false,
+            title: None,
+            rename_to: None,
             open: None,
             pending_quote: None,
             jump: None,
@@ -393,14 +419,19 @@ fn find(wanted: &Wanted, library: Option<&Path>, dir: Option<&Path>, chosen: Opt
 /// Writes `text` to `file` and records it in the index under `book` and `print`. An empty note never written before
 /// makes no file.
 fn write(file: &Path, text: &str, book: &str, print: Option<u64>, dir: Option<&Path>) -> Option<String> {
-    // A document with no file is remembered by its fingerprint alone: its `doc:` key lasts one session.
-    let by_path = !book.starts_with("doc:");
     if text.trim().is_empty() && !file.exists() {
         return None;
     }
     if let Err(error) = write_atomic(file, text.as_bytes()) {
         return Some(error.to_string());
     }
+    remember(file, book, print, dir)
+}
+
+/// Records in the index of `dir` that the note of `book` is `file`.
+fn remember(file: &Path, book: &str, print: Option<u64>, dir: Option<&Path>) -> Option<String> {
+    // A document with no file is remembered by its fingerprint alone: its `doc:` key lasts one session.
+    let by_path = !book.starts_with("doc:");
     if let Some(dir) = dir {
         let mut index = Index::read(Some(dir));
         if by_path {
@@ -414,6 +445,35 @@ fn write(file: &Path, text: &str, book: &str, print: Option<u64>, dir: Option<&P
         }
     }
     None
+}
+
+/// Gives the note of `open` the name `name`: its file is `<name>.md` in the folder it is in. A note not written yet is
+/// written, so its name stays. Another file is never replaced.
+fn rename(open: &OpenNote, name: &str, dir: Option<&Path>) -> Result<PathBuf, String> {
+    let file = open.file.as_deref().ok_or_else(|| tl!("Opening the note…").to_owned())?;
+    let stem = safe_name(name);
+    let to = file.with_file_name(format!("{stem}.md"));
+    if to == file {
+        return Ok(to);
+    }
+    let mut index = Index::read(dir);
+    // On a disk that takes capitals and small letters for the same, the note itself stands at its new name.
+    let itself = to.to_string_lossy().to_lowercase() == file.to_string_lossy().to_lowercase();
+    if !itself && (to.exists() || index.by_path.values().chain(index.by_print.values()).any(|known| *known == to)) {
+        return Err(crate::i18n::fmt(tl!("There is already a note called {name}."), &[("name", &stem)]));
+    }
+    if file.exists() {
+        std::fs::rename(file, &to).map_err(|e| e.to_string())?;
+    } else {
+        write_atomic(&to, open.text.as_bytes()).map_err(|e| e.to_string())?;
+    }
+    for known in index.by_path.values_mut().chain(index.by_print.values_mut()).filter(|known| known.as_path() == file) {
+        known.clone_from(&to);
+    }
+    if let Some(dir) = dir {
+        index.write(dir).map_err(|e| e.to_string())?;
+    }
+    remember(&to, &open.book, open.print, dir).map_or(Ok(to), Err)
 }
 
 /// The book at `old` is at `new` now: the index of `dir` finds its note there. A note kept without an entry, where the
@@ -459,6 +519,10 @@ impl MyAppApp {
                 open.print = found.print;
                 match found.file {
                     Ok(file) => {
+                        // A new note is written beside its book, half of the window each.
+                        if !file.exists() {
+                            self.columns.halve_notes();
+                        }
                         open.file = Some(file);
                         open.text.clone_from(&found.text);
                         open.saved = found.text;
@@ -480,6 +544,7 @@ impl MyAppApp {
                 self.notify(problem);
             }
         }
+        self.rename_note_when_written();
         if let Some(open) = &self.notes.open
             && open.unsaved()
             && open.changed_at.is_none_or(|at| now < at || now - at >= SAVE_AFTER_SECS)
@@ -506,9 +571,34 @@ impl MyAppApp {
         }
     }
 
+    /// Asks for the open note to be called `name`, its file too.
+    pub(crate) fn rename_note(&mut self, name: &str) {
+        self.save_note();
+        self.notes.rename_to = Some(name.to_owned());
+    }
+
+    /// Renames the note once no writing of it is under way, which would bring its old file back.
+    fn rename_note_when_written(&mut self) {
+        if self.notes.rename_to.is_none() || self.notes.save_jobs.counts() != craft::host::queue::QueueCounts::default() {
+            return;
+        }
+        let (Some(name), Some(open)) = (self.notes.rename_to.take(), self.notes.open.as_mut().filter(|o| o.ready())) else { return };
+        match rename(open, &name, self.notes.dir.as_deref()) {
+            Ok(file) => {
+                #[cfg(not(target_arch = "wasm32"))]
+                self.notes.editor.renamed(&file);
+                open.file = Some(file);
+                open.problem = None;
+            }
+            Err(problem) => open.problem = Some(problem),
+        }
+    }
+
     /// Shows the note of `book` (`None`: no note), writing the open one first.
     pub(crate) fn open_note(&mut self, book: Option<String>) {
         self.save_note();
+        self.notes.title = None;
+        self.notes.rename_to = None;
         let Some(book) = book else {
             self.notes.open = None;
             return;
@@ -647,7 +737,8 @@ impl MyAppApp {
     }
 
     /// `ui.set`'s notes keys: `note_text` (the whole note), `note_block` (a "/" block put at the end), `note_reading`
-    /// and `note_source` (true or false), `note_follow` (goes to the words of the note's nth citation), `note_size`, `note_spacing`, `note_width`, `note_folder` (where new notes go), `note_font` (a family installed on this computer), `note_mono`, `note_quote` (the selected text, quoted),
+    /// and `note_source` (true or false), `note_follow` (goes to the words of the note's nth citation), `note_size`, `note_spacing`, `note_width`, `note_margin` (the share of the panel free at each side), `note_cite_look` and `note_cite_colours` (how
+    /// citations look), `note_title` (the note's name, and its file's), `note_folder` (where new notes go), `note_font` (a family installed on this computer), `note_mono`, `note_quote` (the selected text, quoted),
     /// `note_citations` (export takes citations along) and `note_export` (a file path ending in .md, .html, .docx or
     /// .pdf).
     pub(crate) fn set_notes_option(&mut self, key: &str, value: &str, now: f64) -> Result<(), String> {
@@ -695,6 +786,17 @@ impl MyAppApp {
             "note_size" => self.notes.style.size = in_range(number(value)?, NotesStyle::SIZES)?,
             "note_spacing" => self.notes.style.spacing = in_range(number(value)?, NotesStyle::SPACINGS)?,
             "note_width" => self.notes.style.width = in_range(number(value)?, NotesStyle::WIDTHS)?,
+            "note_margin" => self.notes.style.margin = in_range(number(value)?, NotesStyle::MARGINS)?,
+            "note_cite_look" => {
+                self.notes.style.cite = cite_look::CiteLook::parse(value).ok_or("note_cite_look must be one of card, line, frame, marks, marker")?;
+            }
+            "note_cite_colours" => {
+                self.notes.style.cite_ink = cite_look::CiteInk::parse(value).ok_or("note_cite_colours must be one of theme, accent, page")?;
+            }
+            "note_title" => {
+                self.notes.open.as_ref().filter(|o| o.ready()).ok_or("note_title: open a book and the Notes panel first")?;
+                self.rename_note(value);
+            }
             "note_font" => self.notes.style.face = crate::typeface::Typeface::named(value),
             "note_mono" => self.notes.style.mono = flag(value)?,
             _ => return Err(format!("unknown option {key}")),

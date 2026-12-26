@@ -1,5 +1,5 @@
 //! Reading profiles: named reading colours. The default profile is the app-wide reading colours every opened PDF
-//! starts with (`MyAppApp::reading_colors`); a profile picked for one document (View ▸ Reading profile) is remembered
+//! starts with (`MyAppApp::reading_colors`); a profile picked for one document (View ▸ Paper) is remembered
 //! for that file and comes back when it opens again. Colours are remapped while rendering only; images keep theirs.
 //!
 //! A profile can also set the text ([`PaperText`]): its typefaces, sizes, spacing and margins. The Paper view then shows the
@@ -8,8 +8,8 @@
 use std::collections::BTreeMap;
 
 use myapp_engine::DocId;
-use myapp_engine::paper::{Paper, SERIF};
-use myapp_engine::paper_text::{Fix, PaperText};
+use myapp_engine::paper::{CLEAR, HUMANIST, NEWS, OLD_STYLE, Paper, SERIF, SLAB, TYPEWRITER};
+use myapp_engine::paper_text::{Align, Fix, PaperText};
 use myapp_render::{ReadingColors, ReadingParams};
 
 use crate::MyAppApp;
@@ -65,12 +65,12 @@ const fn colors(text: [u8; 3], background: [u8; 3]) -> ReadingColors {
     ReadingColors { params: Some(ReadingParams { text, background, only_black: false, line_art: true }) }
 }
 
-/// Warm brown text on cream paper.
-pub(crate) const SEPIA: ReadingColors = colors([0x5b, 0x46, 0x36], [0xf4, 0xec, 0xd8]);
+/// Warm brown text on the tan paper of an old book.
+pub(crate) const SEPIA: ReadingColors = colors([0x4a, 0x35, 0x24], [0xee, 0xdd, 0xba]);
 /// Soft grey text on a deep blue-black page.
-pub(crate) const NIGHT: ReadingColors = colors([0xc9, 0xd1, 0xd9], [0x0d, 0x11, 0x17]);
+pub(crate) const NIGHT: ReadingColors = colors([0xc9, 0xd1, 0xd9], [0x0d, 0x14, 0x21]);
 /// Slate text on a cool, pale page.
-pub(crate) const COOL_PAPER: ReadingColors = colors([0x2b, 0x34, 0x40], [0xee, 0xf2, 0xf6]);
+pub(crate) const COOL_PAPER: ReadingColors = colors([0x1f, 0x2d, 0x3d], [0xdf, 0xea, 0xf4]);
 
 /// Near-black text on a soft grey page, dimmer than paper without turning dark.
 pub(crate) const MIST: ReadingColors = colors([0x0f, 0x0f, 0x0f], [0xc1, 0xc4, 0xc9]);
@@ -79,9 +79,53 @@ pub(crate) const MIST: ReadingColors = colors([0x0f, 0x0f, 0x0f], [0xc1, 0xc4, 0
 const IVORY: ReadingColors = colors([0x2a, 0x26, 0x22], [0xf6, 0xf1, 0xe6]);
 const GRAPHITE: ReadingColors = colors([0xd6, 0xd3, 0xcd], [0x1e, 0x1e, 0x1f]);
 
-/// How the built-in templates set the text: a book's serif, with room to read.
-fn book_text() -> PaperText {
-    PaperText { face: SERIF.to_owned(), line: 1.42, ..PaperText::default() }
+/// How the built-in template `id` sets the text: each its own typeface, headings and spacing. `None` for the pages as they
+/// are.
+fn typography(id: &str) -> Option<PaperText> {
+    // The face, the line's height, and the colour of headings.
+    let (face, line, heading) = match id {
+        "black-on-white" => (NEWS, 1.28, [0x00, 0x00, 0x00]),
+        "white-on-black" => ("", 1.5, [0xff, 0xff, 0xff]),
+        "yellow-on-black" => (CLEAR, 1.5, [0xff, 0xff, 0xff]),
+        "green-on-black" => (TYPEWRITER, 1.4, [0xb6, 0xff, 0xb6]),
+        "sepia" => (OLD_STYLE, 1.36, [0x8a, 0x35, 0x18]),
+        "night" => ("", 1.5, [0x7a, 0xb8, 0xff]),
+        "cool-paper" => (HUMANIST, 1.45, [0x1b, 0x58, 0x9c]),
+        "mist" => (SLAB, 1.4, [0x3a, 0x2f, 0x5c]),
+        "book" => (SERIF, 1.42, [0x7a, 0x2a, 0x2a]),
+        "book-night" => (SERIF, 1.42, [0xd9, 0x96, 0x62]),
+        _ => return None,
+    };
+    let mut text = PaperText { face: face.to_owned(), line, ..PaperText::default() };
+    for look in [&mut text.title, &mut text.heading, &mut text.subheading] {
+        look.color = Some(heading);
+    }
+    match id {
+        "black-on-white" => text.body.align = Align::Justify,
+        "yellow-on-black" => {
+            text.body.size = 108.0;
+            text.body.align = Align::Left;
+        }
+        "green-on-black" => {
+            text.body.size = 92.0;
+            text.body.align = Align::Left;
+            text.indent = 0.0;
+            text.paragraph = 50.0;
+        }
+        "night" | "cool-paper" | "white-on-black" => {
+            text.indent = 0.0;
+            text.paragraph = 45.0;
+        }
+        "mist" => (text.heading.italic, text.subheading.italic) = (true, true),
+        "sepia" | "book" | "book-night" => {
+            text.title.bold = id == "sepia";
+            text.title.align = Align::Center;
+            (text.heading.bold, text.heading.italic) = (false, true);
+            text.body.align = Align::Justify;
+        }
+        _ => {}
+    }
+    Some(text)
 }
 
 /// The built-in profiles: id, English label and colours. `off` leaves the pages as they are.
@@ -113,7 +157,7 @@ pub(crate) type LookOf = (ReadingColors, Option<PaperText>);
 pub(crate) fn looks(saved: &[ReadingProfile]) -> Vec<(String, String, LookOf)> {
     built_in()
         .into_iter()
-        .map(|(id, label, colors)| (id.to_owned(), label.to_owned(), (colors, id.starts_with("book").then(book_text))))
+        .map(|(id, label, colors)| (id.to_owned(), label.to_owned(), (colors, typography(id))))
         .chain(saved.iter().map(|p| (saved_id(&p.name), p.name.clone(), (p.colors, p.typography.clone()))))
         .collect()
 }
@@ -210,7 +254,7 @@ impl MyAppApp {
         if let Some((id, label, _)) = profiles.get(next).cloned()
             && self.use_reading_profile(&id).is_ok()
         {
-            self.notify(crate::i18n::fmt(tl!("Reading profile: {name}"), &[("name", &label)]));
+            self.notify(crate::i18n::fmt(tl!("Paper theme: {name}"), &[("name", &label)]));
         }
     }
 

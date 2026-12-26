@@ -104,3 +104,19 @@ fn words_chosen_in_the_paper_view_are_found_in_the_book() {
     let (high, low) = (ys.iter().copied().fold(f64::MIN, f64::max), ys.iter().copied().fold(f64::MAX, f64::min));
     assert!((top - high - expected[1]).abs() < 3.0 && (top - low - expected[3]).abs() < 3.0, "{found:?} is at {expected:?}");
 }
+
+/// The eye at the end of a row of the Paper menu shows a page in that template, and the book changes only once it is used.
+#[test]
+fn the_eye_of_a_paper_row_previews_it_and_changes_nothing() {
+    let mut h = harness(|_| {});
+    h.get_by_role_and_label(Role::Button, "Paper").click();
+    h.run_steps(4);
+    h.get_by_role_and_label(Role::Button, "Preview Sepia").click();
+    h.run_steps(4);
+    assert!(h.query_by_label("Use this theme").is_some(), "the preview opens");
+    assert!(h.query_by_label("Paper templates…").is_none(), "and the menu closes");
+    assert!(doc(&h).paper_wanted().is_none(), "the book is as it was");
+    wait(&mut h, "the preview is drawn", |h| h.query_all_by_label("Setting the page…").next().is_none());
+    h.get_by_role_and_label(Role::Button, "Use this theme").click();
+    wait(&mut h, "the book is set again", |h| doc(h).paper().is_some());
+}

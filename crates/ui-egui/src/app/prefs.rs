@@ -241,7 +241,11 @@ impl MyAppApp {
             .collect();
         let font_sizes: Vec<serde_json::Value> =
             self.comment_prefs.font_sizes().map(|(t, size)| serde_json::json!({ "tool": t.command(), "font_size": size })).collect();
-        let comment = settings::Comment { comment_styles: json_text(&styles), comment_font_sizes: json_text(&font_sizes) };
+        let comment = settings::Comment {
+            comment_styles: json_text(&styles),
+            comment_font_sizes: json_text(&font_sizes),
+            mark_colours: Some(crate::comments::mark_names(&self.comment_prefs.marks)),
+        };
         let signature = settings::Signature {
             pad_coordinates: Some(true),
             signatures: Some({
@@ -267,7 +271,12 @@ impl MyAppApp {
             recent_view: name_of(&self.recent_view),
             recent_sort: name_of(&self.recent_sort),
         };
-        let hotbar = settings::Hotbar { tools: Some(self.hotbar.tools.clone()) };
+        let hotbar = settings::Hotbar {
+            tools: Some(self.hotbar.tools.clone()),
+            hidden: Some(self.hotbar.hidden.clone()),
+            order: Some(self.hotbar.order.clone()),
+            lines: self.hotbar.lines.clone(),
+        };
         // Kept only while the preference is on.
         let session = settings::Session { last_session: self.reopen_last_session.then(|| json_text(&self.session_to_save())).flatten() };
         let shortcuts = settings::Shortcuts { overrides: (*self.shortcut_overrides).clone() };
@@ -303,6 +312,10 @@ impl MyAppApp {
         if let Some(tools) = &s.tools {
             self.hotbar.tools = tools.clone();
         }
+        self.hotbar.hidden = s.hidden.clone().unwrap_or_default();
+        self.hotbar.order = s.order.clone().unwrap_or_default();
+        self.hotbar.lines = s.lines.clone();
+        self.hotbar.normalize();
     }
 
     /// The recent files, how Home lists them and how many are kept.
@@ -654,6 +667,9 @@ impl MyAppApp {
 
     /// The per-tool comment styles and font sizes.
     fn apply_comment(&mut self, c: &settings::Comment) {
+        if let Some(colours) = &c.mark_colours {
+            self.comment_prefs.set_marks(colours.iter().filter_map(|text| crate::comments::mark_of(text)).collect());
+        }
         // Per-tool comment styles (#340): each field goes through its clamping setter, so a
         // malformed or hostile entry is clamped or ignored rather than trusted.
         if let Some(styles) = parsed(&c.comment_styles).as_ref().and_then(serde_json::Value::as_array) {

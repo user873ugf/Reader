@@ -36,6 +36,7 @@ mod cache;
 pub(super) mod crop;
 mod find;
 pub(super) mod image_pick;
+mod mark_colours;
 mod navigation;
 pub(crate) mod organize;
 // PLAN: no sheet assigns the `mod` lines of the four new page-body files (pdf-canvas-w9 `page_parts.rs`,
@@ -100,6 +101,9 @@ pub struct SavedDisplay {
     /// The zoom the view had (1.0 = 100%).
     pub zoom: f64,
 }
+
+/// The room the find bar takes at the top of the pages, for what stands under it.
+const FIND_ROOM: f32 = 48.0;
 
 /// What a historical snapshot shows: the bytes a signature covers, or an earlier
 /// incremental revision.
@@ -723,7 +727,7 @@ impl DocView {
         fresh.warn_notice_dismissed = std::mem::take(&mut self.warn_notice_dismissed);
         fresh.snapshot = self.snapshot.clone();
         fresh.close_requested = self.close_requested;
-        // What the document asked to hide, and what is hidden now (F8), belong to the tab.
+        // What the document asked to hide, and what is hidden now, belong to the tab.
         fresh.interface = self.interface;
         // Still presenting, with the display to go back to on leaving.
         fresh.presentation = self.presentation.take();
@@ -2029,6 +2033,22 @@ pub fn document_area_at(app: &mut MyAppApp, index: usize, rect: Rect, ui: &mut e
     view.want_text(&app.session, &visible_pages, &rest_pages);
 
     find_bar(view, info.pages.len(), rect, tool == QuickTool::EditText && can_modify, ui);
+    // The colours of the text marks, under the find bar while that is open.
+    if let Some(marks) = mark_colours::marking(tool).filter(|_| allowed && !presenting) {
+        let under = if view.find.as_ref().is_some_and(|find| !find.in_panel) { FIND_ROOM } else { 0.0 };
+        let area = rect.with_min_y(rect.top() + under);
+        match mark_colours::show(ui, area, marks, &app.comment_prefs) {
+            Some(mark_colours::Asked::Colour(colour)) => app.mark_in(ui.ctx(), marks, crate::comments::mark_rgb(colour)),
+            Some(mark_colours::Asked::Other(request)) => {
+                app.open_colour_picker(crate::colour_picker::PickerHost::App, request, move |app, ctx, picked| {
+                    let colour = crate::comments::to_rgb(picked);
+                    app.recent_colours.remember(colour);
+                    app.mark_in(ctx, marks, colour);
+                });
+            }
+            None => {}
+        }
+    }
     // The clipboard is read when Paste is invoked, so its menu stays enabled while the document is open.
     let can_paste_image = true;
     let doc = app.session.get(doc_id)?;

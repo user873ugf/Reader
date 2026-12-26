@@ -294,7 +294,7 @@ fn leaving_image_controller_cannot_leave_hidden_image_owning_delete() {
     h.drop_at(p);
     h.run_steps(2);
     assert!(h.state().views[0].session.image_selection.is_some());
-    h.key_press(Key::V);
+    h.key_press_modifiers(egui::Modifiers::COMMAND | egui::Modifiers::SHIFT, Key::E);
     h.run_steps(2);
     assert_eq!(h.state().quick_tool, myapp_ui_egui::QuickTool::Select);
     assert!(h.state().views[0].session.image_selection.is_none());

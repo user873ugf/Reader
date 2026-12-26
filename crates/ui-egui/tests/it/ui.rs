@@ -80,19 +80,6 @@ fn app_start_registers_its_icons() {
     }
 }
 
-/// The page bar's Focus menu enters Full screen mode, which shows the document alone.
-#[test]
-fn the_focus_menu_enters_full_screen() {
-    let mut h = harness(|app| app.open_bytes(&egui::Context::default(), "fixture.pdf", None, FIXTURE.to_vec()).expect("fixture opens"));
-    h.get_by_role_and_label(egui::accesskit::Role::Button, "Focus").click();
-    h.run_steps(4);
-    h.get_by_label("Full screen mode").click();
-    h.run_steps(3);
-    assert!(h.state().full_screen());
-    assert!(h.query_by_label("Current page").is_none(), "the page bar is hidden");
-    assert!(h.query_by_role_and_label(egui::accesskit::Role::Button, "Page thumbnails").is_none(), "and the rail");
-}
-
 /// The side panel the workspace has open, as `ui.state` reports it (`side_panel`).
 pub(crate) fn right(app: &MyAppApp) -> Option<RightPanel> {
     let state = myapp_ui_egui::side_panels::state(app);
@@ -575,11 +562,12 @@ fn opening_a_pdf_shows_comments_and_bookmarks() {
 fn closed_side_panes_stay_closed_after_a_restart_and_opening_a_pdf() {
     use myapp_ui_egui::RightPanel;
     let mut h = harness(|app| app.open_bytes(&egui::Context::default(), "fixture.pdf", None, FIXTURE.to_vec()).expect("fixture opens"));
-    h.set_option("left", "open").unwrap();
     h.run_steps(3);
     assert_eq!(right(h.state()), Some(RightPanel::Comments));
-    assert!(h.state().left_open());
     h.state_mut().choose_right_panel(None);
+    h.set_option("left", "open").unwrap();
+    h.run_steps(3);
+    assert!(h.state().left_open());
     h.set_option("left", "closed").unwrap();
     h.run_steps(3);
     let saved = h.state().settings_snapshot();
@@ -632,8 +620,8 @@ fn sidebar_thumbnail(h: &Harness<'static, MyAppApp>) -> Option<egui::Rect> {
     h.query_all_by_label("Page 1").map(|n| n.rect()).find(|r| r.right() < viewport.left())
 }
 
-/// The left column opens beside the icon rail from View ▸ Left sidebar or an icon, holds one panel at a time, and gives
-/// its room back to the pages when it closes.
+/// The left column opens beside the icon rail from View ▸ Left sidebar or an icon, stays while a panel opens on the
+/// right, and gives its room back to the pages when it closes.
 #[test]
 fn the_left_sidebar_shows_page_thumbnails_and_the_outline() {
     let mut h = harness(|app| app.open_bytes(&egui::Context::default(), "fixture.pdf", None, FIXTURE.to_vec()).expect("fixture opens"));
@@ -649,15 +637,14 @@ fn the_left_sidebar_shows_page_thumbnails_and_the_outline() {
     assert_eq!(h.get_by_role_and_label(egui::accesskit::Role::Button, "Page thumbnails").rect(), rail, "the rail stays where it is");
     assert!(thumbnail.left() >= rail.right(), "the column opens between the rail and the pages: {rail:?} {thumbnail:?}");
     assert!(h.state().views[0].viewport_rect().left() > viewport.left(), "the pages make room for the sidebar");
-    // The outline is the column's next panel.
+    // The outline opens in the right column, and the thumbnails stay beside the pages.
     h.get_by_role_and_label(egui::accesskit::Role::Button, "Bookmarks").click();
     h.run_steps(4);
-    assert_eq!(right(h.state()), Some(RightPanel::Bookmarks));
-    assert!(sidebar_thumbnail(&h).is_none(), "the outline took the thumbnails' place");
-    // Comments takes the column over too: it holds one panel at a time.
-    h.set_option("panel", "comments").unwrap();
+    assert!(sidebar_thumbnail(&h).is_some(), "the left column keeps its panel");
+    let outline = h.get_by_label("Alpha section").rect();
+    assert!(outline.left() >= h.state().views[0].viewport_rect().right(), "the outline stands after the pages: {outline:?}");
+    h.get_by_role_and_label(egui::accesskit::Role::Button, "Bookmarks").click();
     h.run_steps(4);
-    assert_eq!(right(h.state()), Some(RightPanel::Comments));
     toggle_left_sidebar(&mut h);
     assert_eq!(right(h.state()), None);
     let folded = h.state().views[0].viewport_rect().left();

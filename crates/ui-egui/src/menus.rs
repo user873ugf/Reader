@@ -63,17 +63,20 @@ pub(crate) const EXTRA: &[(&str, &str, Option<Shortcut>)] = &[
     (USUAL_SIZE, "Usual interface size", None),
     // The document's text reflowed in the reader's font and size, or its pages again.
     (REFLOW, "Reflow text", Some(Shortcut::cmd("4"))),
-    (NEXT_PROFILE, "Next reading profile", Some(Shortcut::cmd_shift("Y"))),
+    (NEXT_PROFILE, "Next Paper theme", Some(Shortcut::cmd_shift("Y"))),
     // The templates that set the pages' text again, and a file of the pages as they show.
     (TEMPLATES, "Paper templates…", None),
+    (PREVIEW, "Preview the Paper themes…", None),
     (PAPER_COPY, "Save a Paper copy…", None),
 ];
 
 /// View ▸ Reflow text: the active tab's text in one flowing column, or its pages again (`crate::reflow`).
 pub(crate) const REFLOW: &str = "view.reflow";
-/// View ▸ Reading profile ▸ Paper templates: how pages are set in the Paper view (`crate::dialogs::paper_editor`).
+/// View ▸ Paper ▸ Paper templates: how pages are set in the Paper view (`crate::dialogs::paper_editor`).
 pub(crate) const TEMPLATES: &str = "view.paper.templates";
-/// View ▸ Reading profile ▸ Save a Paper copy: the document as the Paper view sets it, as a PDF of its own.
+/// The Paper menu ▸ Preview the Paper themes: a page of the book in each, one at a time.
+pub(crate) const PREVIEW: &str = "view.paper.preview";
+/// View ▸ Paper ▸ Save a Paper copy: the document as the Paper view sets it, as a PDF of its own.
 pub(crate) const PAPER_COPY: &str = "view.paper.save_copy";
 /// View ▸ Library folders: hides or shows the places beside the library's shelf.
 pub(crate) const LIBRARY_SIDE: &str = "library.sidebar";
@@ -81,9 +84,9 @@ pub(crate) const LIBRARY_SIDE: &str = "library.sidebar";
 pub(crate) const LARGER: &str = "view.interface.larger";
 pub(crate) const SMALLER: &str = "view.interface.smaller";
 pub(crate) const USUAL_SIZE: &str = "view.interface.usual";
-/// View ▸ Reading profile ▸ Next reading profile: the active document in the next profile.
+/// View ▸ Paper ▸ Next reading profile: the active document in the next profile.
 pub(crate) const NEXT_PROFILE: &str = "view.reading_profile.next";
-/// View ▸ Reading profile ▸ a profile, `{"id": id}` (`crate::reading`).
+/// View ▸ Paper ▸ a profile, `{"id": id}` (`crate::reading`).
 pub(crate) const READING_PROFILE: &str = "view.reading_profile";
 
 /// The reading profile a [`READING_PROFILE`] command names.
@@ -276,10 +279,14 @@ const SETTINGS: &[&str] = &["app.preferences", "help.shortcuts", SEP, "help.chec
 /// and the English label.
 const SETTINGS_TABS: &[(&str, &str)] = &[
     ("appearance", "Appearance"),
-    ("reading", "Reading"),
+    ("columns", "Columns and toolbar"),
+    ("reading", "Paper"),
+    ("notes", "Notes"),
+    ("marks", "Highlights and comments"),
     ("documents", "Documents"),
     ("library", "Library"),
-    ("comment", "Advanced"),
+    ("fill", "Fill & Sign"),
+    ("javascript", "Advanced"),
     ("about", "About"),
 ];
 
@@ -483,8 +490,8 @@ impl MyAppApp {
             .map(|(id, label, _)| Item::new(CommandRef::with_params(READING_PROFILE, serde_json::json!({ "id": id })), label).radio(false).into())
             .collect();
         profiles.push(Node::Separator);
-        profiles.extend(list(&[NEXT_PROFILE, TEMPLATES, PAPER_COPY], &mut used));
-        view.push(Node::submenu(tl!("Reading profile"), profiles));
+        profiles.extend(list(&[NEXT_PROFILE, PREVIEW, TEMPLATES, PAPER_COPY], &mut used));
+        view.push(Node::submenu(tl!("Paper"), profiles));
         view.push(Node::submenu(tl!("Display theme"), list(THEMES, &mut used)));
         view.push(Node::submenu(tl!("Interface size"), list(INTERFACE, &mut used)));
         view.push(Node::Separator);

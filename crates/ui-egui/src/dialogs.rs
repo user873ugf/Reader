@@ -18,6 +18,7 @@ pub(crate) mod page_dialogs;
 pub(crate) mod page_props;
 pub(super) mod pageboxes;
 pub(super) mod paper_editor;
+pub(crate) mod paper_preview;
 mod pin_tools;
 pub(super) mod preferences;
 pub(super) mod printer_marks_ui;
@@ -29,6 +30,7 @@ pub(crate) mod shortcuts;
 pub(crate) mod signature;
 pub(super) mod standards_ui;
 pub(crate) mod summarize;
+pub(crate) mod toolbar_editor;
 pub(super) mod word_count_ui;
 
 pub(crate) use prompts::shorten_middle;

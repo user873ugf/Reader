@@ -33,7 +33,7 @@ pub(crate) const CATALOG_ONLY: &[(&str, &str, &str)] = &[
     ("bookmark.expand_level", "Expand top-level bookmarks", "chevron_down"),
     ("layers.reset_visibility", "Reset to Initial Visibility", "layers"),
     (PANEL, "Side panel", "panel-right"),
-    (menus::READING_PROFILE, "Reading profile", "palette"),
+    (menus::READING_PROFILE, "Paper theme", "palette"),
     (DOCUMENT, "Switch to document", "file"),
     ("tool.group", "Tool group", "wrench"),
 ];
@@ -128,6 +128,34 @@ pub(crate) fn shared_catalog(mac: bool) -> Option<AppCatalog> {
     cell.get_or_init(|| catalog(mac).ok()).clone()
 }
 
+/// The framework's own commands on a bare key, and the keys they have here: none, or those that hold Ctrl (⌘). Typing
+/// then never pans the page, steps through a search or fills the screen.
+const NO_BARE_KEYS: &[(&str, &[&str])] = &[
+    ("screenMode.cycle", &[]),
+    ("screenMode.cycleBack", &[]),
+    ("canvasMomentary.hand", &[]),
+    ("find.next", &["Cmd+G"]),
+    ("find.previous", &["Cmd+Shift+G"]),
+];
+
+/// The keys the person changed in Settings ▸ Shortcuts, over [`NO_BARE_KEYS`]. The same `Arc` until they change, as the
+/// runtime builds its keymap again for another.
+fn keys_in_effect(app: &mut MyAppApp) -> std::sync::Arc<craft::keymap::Overrides> {
+    let own = &app.shortcut_overrides;
+    if let Some((_, keys)) = app.keys_in_effect.as_ref().filter(|(made_for, _)| std::sync::Arc::ptr_eq(made_for, own)) {
+        return std::sync::Arc::clone(keys);
+    }
+    let mut keys = (**own).clone();
+    for (id, chords) in NO_BARE_KEYS {
+        if keys.get(id).is_none() {
+            keys.insert(*id, chords.iter().map(|chord| (*chord).to_owned()).collect());
+        }
+    }
+    let keys = std::sync::Arc::new(keys);
+    app.keys_in_effect = Some((std::sync::Arc::clone(own), std::sync::Arc::clone(&keys)));
+    keys
+}
+
 /// The command state for this frame: the gate, the catalog and a state row for every command. The rows go into the
 /// app's tracked states (`MyAppApp::command_states`) only when one changed, so the runtime reads them again only then.
 pub(crate) fn command_input(app: &mut MyAppApp, ctx: &egui::Context) -> CommandInput {
@@ -144,8 +172,7 @@ pub(crate) fn command_input(app: &mut MyAppApp, ctx: &egui::Context) -> CommandI
     if let Some(catalog) = shared_catalog(super::mac_shortcuts(ctx)) {
         input = input.catalog(catalog);
     }
-    // The keys the person changed in Settings ▸ Keyboard shortcuts.
-    input = input.overrides(std::sync::Arc::clone(&app.shortcut_overrides));
+    input = input.overrides(keys_in_effect(app));
     let mut commands: Vec<CommandRef> = engine::COMMANDS.iter().map(|s| CommandRef::new(s.id)).collect();
     commands.extend(EXTRA.iter().map(|(id, ..)| CommandRef::new(*id)));
     commands.extend((0..app.recent.len()).map(|index| CommandRef::with_params("file.open_recent", serde_json::json!({ "index": index }))));
@@ -246,7 +273,7 @@ fn enabled(app: &MyAppApp, ctx: &egui::Context, command: &CommandRef) -> bool {
         SELECT_ALL | DELETE => has_doc || app.combine_showing() && !app.combine_draft.is_empty(),
         id if id.starts_with("view.zoom.") || id.starts_with("view.rotate.") => has_doc,
         menus::RAIL | menus::PAGE_BAR | menus::SIDEBAR | menus::REFLOW | menus::NEXT_PROFILE | menus::READING_PROFILE => has_doc,
-        menus::TEMPLATES => true,
+        menus::TEMPLATES | menus::PREVIEW => true,
         menus::PAPER_COPY => doc.is_some_and(|d| d.paper_wanted().is_some()),
         menus::LIBRARY_SIDE => !has_doc,
         menus::LARGER | menus::SMALLER => true,

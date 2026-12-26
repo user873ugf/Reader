@@ -24,7 +24,8 @@ pub(crate) enum Function {
     MorePanels,
     /// The page's tools: select, highlight, draw and the rest of the person's tool list.
     QuickTools,
-    Focus,
+    /// The bar that finds words in the document.
+    Find,
     Layout,
     Split,
     Edit,
@@ -36,7 +37,7 @@ pub(crate) enum Function {
 const PLAIN: [Function; 9] = [
     Function::MorePanels,
     Function::QuickTools,
-    Function::Focus,
+    Function::Find,
     Function::Layout,
     Function::Split,
     Function::Edit,
@@ -65,14 +66,6 @@ const LAYOUT: &[Option<&str>] = &[
     None,
     Some(crate::menus::REFLOW),
 ];
-const FOCUS: &[Option<&str>] = &[
-    Some("view.read_mode"),
-    Some("view.full_screen"),
-    Some("view.full_screen_with_menu_bar"),
-    None,
-    Some(crate::menus::RAIL),
-    Some(crate::menus::PAGE_BAR),
-];
 const FILE: &[Option<&str>] = &[
     Some("file.save_as"),
     Some("print.dialog"),
@@ -86,9 +79,10 @@ const FILE: &[Option<&str>] = &[
 ];
 
 impl Function {
-    /// Every function, the panels first.
+    /// Every function, the panels first. The results of Advanced search open from its command: the search's button is
+    /// [`Function::Find`]'s.
     pub(crate) fn all() -> impl Iterator<Item = Function> {
-        LEFT.into_iter().chain([PanelId::Notes, PanelId::Tools]).map(Function::Panel).chain(PLAIN)
+        LEFT.into_iter().filter(|panel| *panel != PanelId::Search).chain([PanelId::Notes, PanelId::Tools]).map(Function::Panel).chain(PLAIN)
     }
 
     /// The name settings and `ui.set` use.
@@ -97,7 +91,7 @@ impl Function {
             Self::Panel(panel) => panel.name(),
             Self::MorePanels => "more-panels",
             Self::QuickTools => "quick-tools",
-            Self::Focus => "focus",
+            Self::Find => "search",
             Self::Layout => "layout",
             Self::Split => "split",
             Self::Edit => "edit",
@@ -118,7 +112,7 @@ impl Function {
             Self::Panel(panel) => panel.side().map(side_label).unwrap_or_default(),
             Self::MorePanels => tl!("More panels").to_owned(),
             Self::QuickTools => tl!("Page tools").to_owned(),
-            Self::Focus => tl!("Focus").to_owned(),
+            Self::Find => tl!("Search").to_owned(),
             Self::Layout => tl!("Layout").to_owned(),
             Self::Split => tl!("Split").to_owned(),
             Self::Edit => tl!("Edit").to_owned(),
@@ -134,7 +128,7 @@ impl Function {
             Self::Panel(panel) => panel.side().map_or("panel-left", side_icon),
             Self::MorePanels => "more",
             Self::QuickTools => "pen-line",
-            Self::Focus => "focus",
+            Self::Find => "search",
             Self::Layout => "layout-template",
             Self::Split => "columns-2",
             Self::Edit => "file-pen-line",
@@ -147,7 +141,6 @@ impl Function {
     /// The rows of a button that opens a menu of commands.
     fn rows(self) -> Option<&'static [Option<&'static str>]> {
         match self {
-            Self::Focus => Some(FOCUS),
             Self::Layout => Some(LAYOUT),
             Self::File => Some(FILE),
             _ => None,
@@ -165,6 +158,7 @@ impl Function {
             Self::Panel(PanelId::Tools) => app.left_open() && !matches!(app.mode, Mode::Read | Mode::Edit),
             Self::Panel(panel) => panel.side().is_some_and(|panel| panel_shows(app, panel)),
             Self::MorePanels => unlisted(app).into_iter().any(|panel| panel_shows(app, panel)),
+            Self::Find => app.active.and_then(|index| app.views.get(index)).is_some_and(|view| view.find.as_ref().is_some_and(|find| !find.in_panel)),
             Self::Split => app.panes.split.is_some(),
             Self::Edit => app.mode == Mode::Edit,
             _ => false,
@@ -217,13 +211,17 @@ impl Default for Arrangement {
     fn default() -> Self {
         use Function::*;
         Arrangement {
-            left: vec![Panel(PanelId::Bookmarks), Panel(PanelId::Pages), Panel(PanelId::Search), Panel(PanelId::Comments), MorePanels, QuickTools],
-            right: Vec::new(),
-            top: vec![Focus, Panel(PanelId::Notes), Layout, Split, Edit, Paper, Save, File, Panel(PanelId::Tools)],
-            right_panels: vec![Panel(PanelId::Notes), Panel(PanelId::Tools)],
+            left: vec![Panel(PanelId::Pages), Find, QuickTools],
+            right: RIGHT.map(Panel).to_vec(),
+            top: vec![Panel(PanelId::Notes), Layout, Split, Edit, Paper, Save, File, Panel(PanelId::Tools)],
+            right_panels: RIGHT.into_iter().chain([PanelId::Accessibility, PanelId::Compare, PanelId::Notes, PanelId::Tools]).map(Panel).collect(),
         }
     }
 }
+
+/// The panels with a button on the right rail before the person arranges them.
+const RIGHT: [PanelId; 7] =
+    [PanelId::Bookmarks, PanelId::Comments, PanelId::Fields, PanelId::Layers, PanelId::Attachments, PanelId::Signatures, PanelId::Tags];
 
 /// One of the places of [`Arrangement`].
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -257,8 +255,23 @@ impl Arrangement {
         self
     }
 
-    /// The column `panel` opens in.
+    /// The arrangement in place of one an earlier version saved with its own rails, which had every panel on the left:
+    /// the rails take this version's, and the page bar stays as the person has it.
+    pub(crate) fn with_two_rails(self) -> Self {
+        let earlier = [PanelId::Bookmarks, PanelId::Pages].map(Function::Panel).into_iter();
+        let earlier: Vec<Function> =
+            earlier.chain([Function::Find, Function::Panel(PanelId::Comments), Function::MorePanels, Function::QuickTools]).collect();
+        if self.left != earlier || !self.right.is_empty() {
+            return self;
+        }
+        Arrangement { top: self.top, ..Arrangement::default() }.checked()
+    }
+
+    /// The column `panel` opens in. Search's results are beside the page tools' column, never over them.
     pub(crate) fn side_of(&self, panel: PanelId) -> Side {
+        if panel == PanelId::Search {
+            return Side::Right;
+        }
         if self.right_panels.contains(&Function::Panel(panel)) { Side::Right } else { Side::Left }
     }
 
@@ -312,7 +325,7 @@ fn unlisted(app: &MyAppApp) -> Vec<RightPanel> {
     let checked = app.active_ids().is_some_and(|(_, id)| app.a11y.report.as_ref().is_some_and(|(doc, _)| *doc == id));
     LEFT.into_iter()
         .chain([PanelId::Notes])
-        .filter(|panel| app.columns.arrangement.bar_of(Function::Panel(*panel)).is_none())
+        .filter(|panel| *panel != PanelId::Search && app.columns.arrangement.bar_of(Function::Panel(*panel)).is_none())
         .filter_map(PanelId::side)
         .filter(|panel| match panel {
             RightPanel::Accessibility => checked || panel_shows(app, *panel),
@@ -366,21 +379,30 @@ pub(super) fn button(app: &mut MyAppApp, ui: &mut Ui, function: Function, face: 
     }
     let pressed = take_press(ui, response.rect);
     if menu {
-        let profiles = if function == Function::Paper { crate::reading::all(&app.reading_profiles) } else { Vec::new() };
+        let profiles = if function == Function::Paper { crate::reading::looks(&app.reading_profiles) } else { Vec::new() };
         let more = more.unwrap_or_default();
-        menu_from(ui, &response, clicked || pressed, &function.label(), |ui| rows(ui, function, &profiles, &more));
+        let mut preview = None;
+        menu_from(ui, &response, clicked || pressed, &function.label(), |ui| {
+            preview = rows(ui, function, &profiles, &more);
+            preview.is_some()
+        });
+        if let Some(id) = preview {
+            app.preview_template(Some(&id));
+        }
     } else if clicked || pressed {
         press(app, ui.ctx(), function);
     }
 }
 
 /// The menu `label` hung from the button `opener`, opened and closed by `toggle`. The press that closes it and lands on
-/// another button of the bars presses that button too ([`take_press`]).
-pub(super) fn menu_from(ui: &mut Ui, opener: &egui::Response, toggle: bool, label: &str, mut body: impl FnMut(&mut Ui)) {
+/// another button of the bars presses that button too ([`take_press`]). `body` says whether the menu is done with.
+pub(super) fn menu_from(ui: &mut Ui, opener: &egui::Response, toggle: bool, label: &str, mut body: impl FnMut(&mut Ui) -> bool) {
     let key = opener.id.with("bar-menu");
     let was = ui.data(|data| data.get_temp::<bool>(key)).unwrap_or(false);
     let mut open = was != toggle;
-    let shown = Menu::new(label.to_owned()).opened_by(opener, Trigger::Press).open(Bind::bound(&mut open)).show(ui, |ui, _| body(ui));
+    let mut done = false;
+    let shown = Menu::new(label.to_owned()).opened_by(opener, Trigger::Press).open(Bind::bound(&mut open)).show(ui, |ui, _| done = body(ui));
+    open &= !done;
     if shown.output.closed == Some(CloseReason::Outside)
         && let Some(at) = ui.input(|input| input.pointer.latest_pos())
     {
@@ -425,6 +447,7 @@ pub(super) fn press(app: &mut MyAppApp, ctx: &egui::Context, function: Function)
             app.switch_mode(ctx, Mode::AllTools, true);
             app.set_left_open(true);
         }
+        Function::Find => app.toggle_find(),
         Function::Panel(PanelId::Tools) => set_panel_visible(app, PanelId::Tools, !app.left_open()),
         Function::Panel(panel) => app.toggle_menu_panel(panel.side()),
         function => {
@@ -435,15 +458,29 @@ pub(super) fn press(app: &mut MyAppApp, ctx: &egui::Context, function: Function)
     }
 }
 
-/// The rows of a function's menu.
-fn rows(ui: &mut Ui, function: Function, profiles: &[(String, String, myapp_render::ReadingColors)], more: &[RightPanel]) {
+/// The room a Paper row keeps at its end for its colours and the eye.
+const ROW_END: f32 = 78.0;
+
+/// The rows of a function's menu. Returns the Paper template whose eye was pressed.
+fn rows(ui: &mut Ui, function: Function, profiles: &[(String, String, crate::reading::LookOf)], more: &[RightPanel]) -> Option<String> {
+    let mut preview = None;
     match function {
         Function::Paper => {
-            for (id, label, _) in profiles {
+            let font = egui::TextStyle::Body.resolve(ui.style());
+            let name = |ui: &Ui, label: &str| ui.fonts_mut(|f| f.layout_no_wrap(label.to_owned(), font.clone(), egui::Color32::WHITE)).size().x;
+            let widest = profiles.iter().map(|(_, label, _)| name(ui, label)).fold(0.0, f32::max);
+            ui.set_min_width(widest + 2.0 * ROW_END);
+            for (id, label, look) in profiles {
                 let profile = CommandRef::with_params(crate::menus::READING_PROFILE, json!({ "id": id }));
-                MenuItem::command(profile).label(label.clone()).show(ui);
+                let row = MenuItem::command(profile).label(label.clone()).show(ui).response.rect;
+                let eye = egui::Rect::from_center_size(egui::pos2(row.right() - 18.0, row.center().y), egui::vec2(28.0, row.height()));
+                crate::dialogs::paper_preview::chip(ui, egui::pos2(eye.left() - 18.0, row.center().y), look);
+                if eye_button(ui, eye, id, label) {
+                    preview = Some(id.clone());
+                }
             }
             ui.separator();
+            MenuItem::command(crate::menus::PREVIEW).show(ui);
             MenuItem::command(crate::menus::TEMPLATES).show(ui);
             MenuItem::command(crate::menus::PAPER_COPY).show(ui);
         }
@@ -466,26 +503,49 @@ fn rows(ui: &mut Ui, function: Function, profiles: &[(String, String, myapp_rend
             }
         }
     }
+    preview
+}
+
+/// The eye at the end of the Paper row of the template `id`, over the row. Whether it was pressed.
+fn eye_button(ui: &mut Ui, rect: egui::Rect, id: &str, label: &str) -> bool {
+    let response = ui.interact(rect, ui.scope_id().with(("preview", id)), egui::Sense::click());
+    let name = crate::i18n::fmt(tl!("Preview {name}"), &[("name", label)]);
+    response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, &name));
+    if response.hovered() || response.has_focus() {
+        ui.painter().rect_filled(rect.shrink(2.0), 4.0, ui.visuals().text_color().gamma_multiply(0.16));
+    }
+    let icon = egui::Rect::from_center_size(rect.center(), egui::Vec2::splat(16.0));
+    let mut child = ui.new_child(egui::UiBuilder::new().id_salt(("eye", id)).max_rect(icon));
+    craft::ui::display::Icon::new(craft::ui::primitives::IconSpec::svg(IconId::new("eye"))).show(&mut child);
+    response.on_hover_text(name).clicked()
 }
 
 /// The "More" menu of a bar without room for `functions`, one with a menu as a submenu.
 pub(super) fn overflow(app: &mut MyAppApp, ui: &mut Ui, functions: &[Function]) {
     let button = IconButton::new(IconId::new("more")).label(tl!("More")).popup(PopupKind::Menu).show(ui);
-    let profiles = crate::reading::all(&app.reading_profiles);
+    let profiles = crate::reading::looks(&app.reading_profiles);
     let more = unlisted(app);
-    let mut pressed = None;
+    let (mut pressed, mut preview) = (None, None);
     let toggle = button.clicked() || take_press(ui, button.response.rect);
     menu_from(ui, &button.response, toggle, tl!("More"), |ui| {
         for function in functions.iter().copied() {
             if function.opens_menu() {
-                Menu::submenu_row(ui, function.label(), |ui, _| rows(ui, function, &profiles, &more));
+                Menu::submenu_row(ui, function.label(), |ui, _| {
+                    if let Some(id) = rows(ui, function, &profiles, &more) {
+                        preview = Some(id);
+                    }
+                });
             } else if let Some(command) = function.command() {
                 MenuItem::command(command).label(function.label()).show(ui);
             } else if MenuItem::new(function.label()).show(ui).ran {
                 pressed = Some(function);
             }
         }
+        preview.is_some()
     });
+    if let Some(id) = preview {
+        app.preview_template(Some(&id));
+    }
     if let Some(function) = pressed {
         press(app, ui.ctx(), function);
     }

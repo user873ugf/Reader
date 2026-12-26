@@ -61,7 +61,6 @@ const ICONS: &[(&str, &[u8])] = &[
     icon!("filter"),
     icon!("flip-horizontal-2"),
     icon!("flip-vertical-2"),
-    icon!("focus"),
     icon!("folder-plus"),
     icon!("freehand-highlighter"),
     icon!("git-compare"),
