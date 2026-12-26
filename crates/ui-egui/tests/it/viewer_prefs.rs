@@ -204,10 +204,8 @@ fn f8_hides_the_interface_of_any_document_and_shows_it_again() {
 
 #[test]
 fn hiding_the_interface_is_never_saved() {
-    let h = harness(|_| {}, &[HIDE_ALL]);
-    // PLAN: assumed the settings snapshot is `Serialize` (pdf-shell-w9)
-    let settings = serde_json::to_string(&h.state().settings_snapshot()).unwrap();
-    assert!(!settings.contains("interface"), "{settings}");
+    let saved = |catalog| serde_json::to_value(harness(|_| {}, catalog).state().settings_snapshot()).unwrap();
+    assert_eq!(saved(&[HIDE_ALL]), saved(&[""]), "the settings are those of a document that hides nothing");
 }
 
 /// The fit a document with `catalog` opens at, with the user's defaults (fit width).

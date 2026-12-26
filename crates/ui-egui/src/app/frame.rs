@@ -22,6 +22,7 @@ impl MyAppApp {
             self.set_title_bar_choice(ctx, self.title_bar_choice);
         }
         self.control_before_input(ctx);
+        #[cfg(not(target_arch = "wasm32"))]
         crate::notes::editor::hold_caret_keys(ctx, raw);
         let typing_refused = std::mem::take(&mut self.typing_refused);
         embed::before_input(ctx, |output| {

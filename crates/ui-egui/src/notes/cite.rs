@@ -11,7 +11,6 @@ use crate::MyAppApp;
 /// The longest passage a citation holds, in characters.
 const MAX_CHARS: usize = 20_000;
 /// How long a book may take to open, and its text to be read, before a citation's link gives up on the exact place.
-#[cfg(not(target_arch = "wasm32"))]
 const PATIENCE_SECS: f64 = 30.0;
 
 /// Where a citation's words are: 0-based pages, and the glyphs on them, the last one included.
