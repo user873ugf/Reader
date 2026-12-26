@@ -268,6 +268,8 @@ impl MyAppApp {
             crate::menus::SMALLER => self.step_interface(ctx, false),
             crate::menus::USUAL_SIZE => self.ui_scale = None,
             crate::menus::REFLOW | crate::menus::NEXT_PROFILE | crate::menus::READING_PROFILE => self.run_reading_command(fired),
+            crate::menus::TEMPLATES => self.open_paper_editor(),
+            crate::menus::PAPER_COPY => self.save_paper_copy(),
             "home.unpin_tool" => {
                 // PLAN: assumed params `{ "tool": <group id> }` and `MyAppApp::unpin_tool(&mut self, &str)` (pdf-chrome-w9).
                 if let Some(tool) = fired.command.params.get("tool").and_then(|t| t.as_str()) {

@@ -197,6 +197,9 @@ impl Session {
             doc.config.hide_comments = old.config.hide_comments;
             doc.renderer = RenderPool::new(doc.display.clone(), render_threads(), display_config(&doc.config));
         }
+        if let Some(old) = self.docs.get_mut(old) {
+            doc.paper = std::mem::take(&mut old.paper);
+        }
         // Caches keyed by the edit generation (edit lines, images, measurements) must see a new one.
         doc.generation = generation + 1;
         // `open` pushed the new version last, so the old one is still at `old`.

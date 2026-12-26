@@ -121,6 +121,27 @@ pub(super) fn layout(text: &str, style: &NotesStyle, inks: Inks, width: f32, hid
     job
 }
 
+/// A few lines of a note in `style`, for the settings: a heading, a paragraph and a citation.
+pub(crate) fn sample(ui: &mut Ui, style: &NotesStyle) {
+    let mut text = format!(
+        "## {}\n{}\n\n> [!quote] [{}](book.pdf#page=1)\n> *“{}”*",
+        tl!("A chapter's notes"),
+        tl!("An ordinary line with **bold**, *italic* and ==marked== words."),
+        tl!("The book, p. 1"),
+        tl!("What the book says, in its own words.")
+    );
+    let (mut state, mut embeds) = (super::editor::State::default(), super::embeds::Embeds::default());
+    let inks = Inks::of(ui, style);
+    // A page of settings has no bottom, and the editor fills the height it is given.
+    let size = egui::vec2(ui.available_width(), style.size * style.spacing * 7.0 + 24.0);
+    ui.allocate_ui(size, |ui| {
+        egui::Frame::new().fill(inks.paper).corner_radius(8.0).inner_margin(12.0).show(ui, |ui| {
+            ui.set_width(ui.available_width());
+            super::editor::Editor { text: &mut text, style, file: None, reading: true, state: &mut state, embeds: &mut embeds }.show(ui);
+        });
+    });
+}
+
 /// What the panel asked for this pass, done once it has been drawn.
 #[derive(Default)]
 struct Asked {
@@ -499,7 +520,8 @@ pub(crate) fn show(app: &mut MyAppApp, ui: &mut Ui) {
     }
     let mut asked = Asked::default();
     header(app, ui, &mut asked);
-    let style = app.notes.style;
+    let mut style = app.notes.style;
+    style.face = style.face.ready(ui.ctx());
     let (reading, source) = (app.notes.reading, app.notes.source && !app.notes.reading);
     if source && let Some(open) = app.notes.open.as_ref() {
         toolbar(ui, &open.text, &mut asked);

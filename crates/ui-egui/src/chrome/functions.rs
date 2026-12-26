@@ -441,6 +441,9 @@ fn rows(ui: &mut Ui, function: Function, profiles: &[(String, String, myapp_rend
                 let profile = CommandRef::with_params(crate::menus::READING_PROFILE, json!({ "id": id }));
                 MenuItem::command(profile).label(label.clone()).show(ui);
             }
+            ui.separator();
+            MenuItem::command(crate::menus::TEMPLATES).show(ui);
+            MenuItem::command(crate::menus::PAPER_COPY).show(ui);
         }
         Function::MorePanels => {
             for panel in more {

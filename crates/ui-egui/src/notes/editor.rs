@@ -287,7 +287,8 @@ impl Editor<'_> {
             if self.reading {
                 let mut shown = self.text.as_str();
                 egui::TextEdit::multiline(&mut shown)
-                    .id(editor_id().with("reading"))
+                    // The settings show a sample of a note while a note may be open.
+                    .id(ui.scope_id().with("note-reading"))
                     .desired_width(width)
                     .frame(egui::Frame::NONE)
                     .layouter(&mut layouter)
@@ -376,6 +377,7 @@ impl Editor<'_> {
             n.to_bits().hash(&mut hasher);
         }
         self.style.mono.hash(&mut hasher);
+        self.style.face.hash(&mut hasher);
         inks.hash(&mut hasher);
         let mut heights: Vec<(u64, u32)> = self.state.heights.iter().map(|(k, h)| (*k, h.to_bits())).collect();
         heights.sort_unstable();

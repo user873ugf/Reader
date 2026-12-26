@@ -246,6 +246,8 @@ fn enabled(app: &MyAppApp, ctx: &egui::Context, command: &CommandRef) -> bool {
         SELECT_ALL | DELETE => has_doc || app.combine_showing() && !app.combine_draft.is_empty(),
         id if id.starts_with("view.zoom.") || id.starts_with("view.rotate.") => has_doc,
         menus::RAIL | menus::PAGE_BAR | menus::SIDEBAR | menus::REFLOW | menus::NEXT_PROFILE | menus::READING_PROFILE => has_doc,
+        menus::TEMPLATES => true,
+        menus::PAPER_COPY => doc.is_some_and(|d| d.paper_wanted().is_some()),
         menus::LIBRARY_SIDE => !has_doc,
         menus::LARGER | menus::SMALLER => true,
         menus::USUAL_SIZE => app.ui_scale.is_some(),
@@ -276,8 +278,8 @@ fn checked(app: &MyAppApp, command: &CommandRef) -> Option<bool> {
         menus::PAGE_BAR => app.columns.is_open(crate::side_panels::PanelId::Navigation),
         menus::REFLOW => app.reflow_on(),
         menus::READING_PROFILE => {
-            let chosen = menus::reading_profile(command).and_then(|id| crate::reading::colors_of(&app.reading_profiles, id));
-            chosen.is_some() && chosen == app.active_reading_colors()
+            let chosen = menus::reading_profile(command).and_then(|id| crate::reading::look_of(&app.reading_profiles, id));
+            chosen.is_some() && chosen == app.active_look()
         }
         "view.theme.system" => app.theme_preference == ModeChoice::System,
         "view.theme.light" => app.theme_preference == ModeChoice::Light,

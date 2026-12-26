@@ -128,7 +128,9 @@ pub struct DocPages<'a> {
     id: DocId,
     generation: u64,
     info: Option<&'a DocInfo>,
+    /// What the viewer draws, and what prints: the Paper view never does.
     bytes: Arc<Vec<u8>>,
+    printed: Arc<Vec<u8>>,
     config: RenderConfig,
     rotation: u16,
     revisions: Option<&'a PageRevisions>,
@@ -143,7 +145,8 @@ impl<'a> DocPages<'a> {
             id: doc,
             generation: document.map_or(0, |doc| doc.edit_generation()),
             info: document.map(|d| &d.info),
-            bytes: document.map(|d| d.display.clone()).unwrap_or_default(),
+            bytes: document.map(|d| d.shown().clone()).unwrap_or_default(),
+            printed: document.map(|d| d.display.clone()).unwrap_or_default(),
             config: session.render_config(doc).unwrap_or_default(),
             rotation: 0,
             revisions: None,
@@ -198,7 +201,8 @@ impl<'a> DocPages<'a> {
             w: (part.0 * f64::from(scale)).ceil().max(1.0) as u32,
             h: (part.1 * f64::from(scale)).ceil().max(1.0) as u32,
         });
-        let (bytes, rotation) = (self.bytes.clone(), self.rotation);
+        let bytes = if print.is_some() { self.printed.clone() } else { self.bytes.clone() };
+        let rotation = self.rotation;
         // Installed faces draw on screen only: a print preview must match the printout.
         let config = if print.is_some() { self.config.clone() } else { self.config.clone().on_screen() };
         let tag = if print.is_some() { PRINT_TAG } else { 0 };

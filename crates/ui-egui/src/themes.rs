@@ -743,6 +743,45 @@ fn colours_of(id: &str, accent: &str, custom: &[CustomTheme]) -> Option<([u8; 3]
     custom.iter().find(|t| t.id() == id).map(|t| (t.accent, custom_json(t)))
 }
 
+/// The colours a small picture of a theme is drawn in.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct Swatch {
+    pub window: [u8; 3],
+    pub panel: [u8; 3],
+    pub raised: [u8; 3],
+    pub line: [u8; 3],
+    pub text: [u8; 3],
+    pub muted: [u8; 3],
+    pub accent: [u8; 3],
+}
+
+/// The colours of the theme `id` with `accent` chosen; `None` for an id no theme has.
+pub(crate) fn swatch(id: &str, accent: &str, custom: &[CustomTheme]) -> Option<Swatch> {
+    let (accent, colours) = colours_of(id, accent, custom)?;
+    let window = rgb(colours.get("surface.background")?.as_str()?);
+    let colour = |token: &str, usually| colours.get(token).and_then(serde_json::Value::as_str).filter(|c| c.len() == 7).map_or(usually, rgb);
+    let panel = colour("surface.panel", window);
+    let text = colour("text.normal", if is_dark(window) { [0xff; 3] } else { [0; 3] });
+    Some(Swatch {
+        window,
+        panel,
+        raised: colour("surface.raised", panel),
+        line: mix(panel, text, 0.12),
+        text,
+        muted: colour("text.muted", mix(text, window, 0.4)),
+        accent: colour("accent.solid", accent),
+    })
+}
+
+fn is_dark(colour: [u8; 3]) -> bool {
+    colour.iter().map(|c| u32::from(*c)).sum::<u32>() < 384
+}
+
+/// The colour of accent `id`, `None` for the theme's own.
+pub(crate) fn accent_colour(id: &str) -> Option<[u8; 3]> {
+    ACCENTS.iter().find(|(known, _)| *known == id).map(|(_, colour)| *colour)
+}
+
 /// The theme the window wears with `light` and `dark` chosen, either of them MyApp's or one of `custom`, and the accent
 /// `accent` on the neutral ones: unknown ids stand for the defaults. `None` only if the pairing could not be built.
 pub fn theme(light: &str, dark: &str, accent: &str, custom: &[CustomTheme]) -> Option<Arc<ThemeDef>> {

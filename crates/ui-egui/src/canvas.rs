@@ -167,6 +167,8 @@ pub struct DocView {
     /// What the page view shows: the page, display, zoom, fit, rotation and scroll offset.
     pub view: PageViewState,
     shown_boxes: crate::shown_boxes::ShownBoxes,
+    /// The Paper copy the pages show, with the places its links and comments have.
+    pub(crate) shown_copy: Option<crate::paper_view::ShownCopy>,
     /// The reflow view, while the tab shows its text reflowed instead of its pages (`crate::reflow`).
     pub(crate) reflow: Option<crate::reflow::ReflowView>,
     /// Everything the page body touches: the tools' and editors' state, the text selection, the pages placed.
@@ -320,6 +322,8 @@ pub struct PageSession {
     /// Addresses written as plain text on a page (#4207), with the text layer they were found in.
     pub(crate) text_links: HashMap<usize, (Arc<PageText>, Arc<[TextLink]>)>,
     pub(crate) text_failed: HashSet<usize>,
+    /// The Paper copy the pages show, whose words stand elsewhere than the document's.
+    pub(crate) paper: Option<Arc<myapp_engine::paper::PaperCopy>>,
     /// Pages whose text something beside the page asks for (a citation's link looking for its words).
     pub(crate) wanted_text: Vec<usize>,
     /// The background jobs that extract text layers, made on the first pass that has the app's job host.
@@ -448,6 +452,7 @@ impl PageSession {
             texts: HashMap::new(),
             text_links: HashMap::new(),
             text_failed: HashSet::new(),
+            paper: None,
             wanted_text: Vec::new(),
             text_queue: None,
             highlight_fields,
@@ -614,6 +619,7 @@ impl DocView {
             from_attachment: None,
             view: PageViewState::from_defaults(&defaults),
             shown_boxes: Default::default(),
+            shown_copy: None,
             reflow: None,
             session: PageSession::new(info, highlight_fields),
             momentary: Momentary::new(NavigationOptions::default()),
@@ -1729,7 +1735,8 @@ pub fn document_area_at(app: &mut MyAppApp, index: usize, rect: Rect, ui: &mut e
     }
     apply_notice(app, ui.ctx(), index, notice);
     let doc = app.session.get(doc_id)?;
-    let info = &doc.info;
+    let shown = app.views[index].shown_info(doc);
+    let info: &DocInfo = shown.as_deref().unwrap_or(&doc.info);
     if info.pages.is_empty() {
         let _ = Text::new(tl!("This document has no pages.")).show(ui);
         return None;
@@ -2025,7 +2032,8 @@ pub fn document_area_at(app: &mut MyAppApp, index: usize, rect: Rect, ui: &mut e
     // The clipboard is read when Paste is invoked, so its menu stays enabled while the document is open.
     let can_paste_image = true;
     let doc = app.session.get(doc_id)?;
-    let info = &doc.info;
+    let shown = app.views[index].shown_info(doc);
+    let info: &DocInfo = shown.as_deref().unwrap_or(&doc.info);
     let view = &mut app.views[index];
     // The in-place editors and comment windows over the pages, in their old order, mapped through this pass's
     // placement.

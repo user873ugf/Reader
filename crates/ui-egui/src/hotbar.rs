@@ -122,8 +122,11 @@ fn last_used(app: &MyAppApp) -> LastUsed<String> {
 
 /// The built-in slots, then one slot for each of `user` commands.
 fn slots_with(app: &MyAppApp, user: &[String]) -> Vec<ToolSlot<String>> {
-    let mut slots = vec![ToolSlot::new(SLOT_SELECT, vec![rail_tool(TOOL_SELECT)]), ToolSlot::new(SLOT_HAND, vec![rail_tool(TOOL_HAND)]),
-        ToolSlot::ending_group(SLOT_CITE, vec![rail_tool(TOOL_CITE)])];
+    let mut slots = vec![
+        ToolSlot::new(SLOT_SELECT, vec![rail_tool(TOOL_SELECT)]),
+        ToolSlot::new(SLOT_HAND, vec![rail_tool(TOOL_HAND)]),
+        ToolSlot::ending_group(SLOT_CITE, vec![rail_tool(TOOL_CITE)]),
+    ];
     let groups = comments::GROUPS.len();
     for (g, tools) in comments::GROUPS.iter().enumerate() {
         let tools = tools.iter().map(|tool| rail_tool(tool.command())).collect();

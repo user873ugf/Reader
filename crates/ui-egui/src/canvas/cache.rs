@@ -71,6 +71,12 @@ impl DocView {
         }
     }
 
+    /// Draws every page again; what was read of their words still holds.
+    pub(crate) fn redraw_pages(&mut self) {
+        self.revisions.bump_all();
+        self.reports.clear();
+    }
+
     /// Only `page` changed (a comment was added, edited or removed): re-render that page and
     /// re-read its text, keep everything else.
     pub fn page_changed(&mut self, page: usize) {
@@ -149,7 +155,7 @@ impl DocView {
             {
                 continue;
             }
-            let (bytes, config) = (doc.display.clone(), config.clone());
+            let (bytes, config) = (doc.shown().clone(), config.clone());
             queue.submit(page, priority, move |cancel| {
                 if cancel.is_cancelled() {
                     return TextOutcome::default();

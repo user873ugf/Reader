@@ -61,9 +61,9 @@ impl Automation {
         // (tools that change one drop this cache so the next render reads it again).
         let config =
             self.session.render_config(id).unwrap_or_else(|| RenderConfig { password: doc.password.as_deref().map(Arc::from), ..Default::default() });
-        let fresh = || (doc.display.clone(), PageRenderer::new(doc.display.clone(), config.clone()));
+        let fresh = || (doc.shown().clone(), PageRenderer::new(doc.shown().clone(), config.clone()));
         let entry = self.renderers.entry(id).or_insert_with(fresh);
-        if !Arc::ptr_eq(&entry.0, &doc.display) {
+        if !Arc::ptr_eq(&entry.0, doc.shown()) {
             *entry = fresh();
         }
         Ok(&mut entry.1)

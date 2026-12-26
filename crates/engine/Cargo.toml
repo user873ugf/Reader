@@ -37,6 +37,7 @@ myapp-export = { workspace = true }
 myapp-fonts = { workspace = true }
 myapp-create = { workspace = true }
 myapp-model = { workspace = true }
+myapp-paper = { workspace = true }
 myapp-geom = { workspace = true }
 thiserror = { workspace = true }
 # Already in the graph (url and idna through webbrowser, icu_properties through boa): they show

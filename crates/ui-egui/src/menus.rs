@@ -64,10 +64,17 @@ pub(crate) const EXTRA: &[(&str, &str, Option<Shortcut>)] = &[
     // The document's text reflowed in the reader's font and size, or its pages again.
     (REFLOW, "Reflow text", Some(Shortcut::cmd("4"))),
     (NEXT_PROFILE, "Next reading profile", Some(Shortcut::cmd_shift("Y"))),
+    // The templates that set the pages' text again, and a file of the pages as they show.
+    (TEMPLATES, "Paper templates…", None),
+    (PAPER_COPY, "Save a Paper copy…", None),
 ];
 
 /// View ▸ Reflow text: the active tab's text in one flowing column, or its pages again (`crate::reflow`).
 pub(crate) const REFLOW: &str = "view.reflow";
+/// View ▸ Reading profile ▸ Paper templates: how pages are set in the Paper view (`crate::dialogs::paper_editor`).
+pub(crate) const TEMPLATES: &str = "view.paper.templates";
+/// View ▸ Reading profile ▸ Save a Paper copy: the document as the Paper view sets it, as a PDF of its own.
+pub(crate) const PAPER_COPY: &str = "view.paper.save_copy";
 /// View ▸ Library folders: hides or shows the places beside the library's shelf.
 pub(crate) const LIBRARY_SIDE: &str = "library.sidebar";
 /// View ▸ Interface size: everything the app draws, a step larger or smaller, or as the display asks.
@@ -476,7 +483,7 @@ impl MyAppApp {
             .map(|(id, label, _)| Item::new(CommandRef::with_params(READING_PROFILE, serde_json::json!({ "id": id })), label).radio(false).into())
             .collect();
         profiles.push(Node::Separator);
-        profiles.extend(list(&[NEXT_PROFILE], &mut used));
+        profiles.extend(list(&[NEXT_PROFILE, TEMPLATES, PAPER_COPY], &mut used));
         view.push(Node::submenu(tl!("Reading profile"), profiles));
         view.push(Node::submenu(tl!("Display theme"), list(THEMES, &mut used)));
         view.push(Node::submenu(tl!("Interface size"), list(INTERFACE, &mut used)));

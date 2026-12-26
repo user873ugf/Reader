@@ -216,8 +216,17 @@ impl PageSession {
     }
 
     /// The text selection as markup quadrilaterals in user space, one entry per page with
-    /// selected text: (page, quads). Empty when there is nothing to mark yet.
+    /// selected text: (page, quads). Empty when there is nothing to mark yet. In the Paper view they are where the
+    /// document itself has the words, which is where a mark belongs.
     pub(crate) fn selection_quads(&self, info: &DocInfo, rotation: u16) -> Vec<(usize, Vec<[f64; 8]>)> {
+        let shown = self.shown_quads(info, rotation);
+        let Some(copy) = &self.paper else { return shown };
+        let original = |(p, quads): (usize, Vec<[f64; 8]>)| Some((p, copy.original_quads(info.pages.get(p)?, p, quads)));
+        shown.into_iter().filter_map(original).filter(|(_, quads)| !quads.is_empty()).collect()
+    }
+
+    /// The text selection as quadrilaterals where the words show.
+    fn shown_quads(&self, info: &DocInfo, rotation: u16) -> Vec<(usize, Vec<[f64; 8]>)> {
         let Some(s) = self.text.selection else { return Vec::new() };
         let sizes = page_sizes(info);
         let texts = self.doc_texts(rotation, &sizes);
@@ -628,7 +637,7 @@ pub(super) fn selection_bar(
         SelectionAction::Note | SelectionAction::Replace => {
             // Disabled across pages (above).
             let Ok([(page, quads)]) = <[_; 1]>::try_from(marks) else { return None };
-            let last = quads.last().copied().unwrap_or_default();
+            let last = session.shown_quads(info, rotation).first().and_then(|(_, quads)| quads.last().copied()).unwrap_or_default();
             let at = [last[2].max(last[6]), last[1].max(last[3])];
             session.clear_selection();
             let kind = if matches!(action, SelectionAction::Replace) {

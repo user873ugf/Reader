@@ -90,6 +90,7 @@ myapp-js = { path = "crates/js", version = "0.23.1" }
 myapp-compare = { path = "crates/compare", version = "0.23.1" }
 myapp-preflight = { path = "crates/preflight", version = "0.23.1" }
 myapp-export = { path = "crates/export", version = "0.23.1" }
+myapp-paper = { path = "crates/paper", version = "0.23.1" }
 myapp-edit = { path = "crates/edit", version = "0.23.1" }
 myapp-create = { path = "crates/create", version = "0.23.1" }
 myapp-forms = { path = "crates/forms", version = "0.23.1" }

@@ -250,7 +250,7 @@ fn restored_system_tracks_native_input_without_rewriting_saved_preference() {
 }
 
 /// Settings ▸ Appearance: manual Light/Dark mode choices stay fixed across OS changes, Use system setting follows the OS
-/// both ways, and the Light theme and Dark theme rows list only MyApp's own themes, each changing its own mode.
+/// both ways, and the cards of light and dark themes show only MyApp's own, each changing its own mode.
 #[test]
 fn preferences_theme_rows_and_use_system_setting_stay_in_sync() {
     use egui::accesskit::Role;
@@ -258,9 +258,9 @@ fn preferences_theme_rows_and_use_system_setting_stay_in_sync() {
     fn chosen(h: &Harness<'static, MyAppApp>, choice: &str) -> bool {
         h.get_by_role_and_label(Role::RadioButton, choice).accesskit_node().toggled() == Some(egui::accesskit::Toggled::True)
     }
-    /// The theme picked in the row `mode`.
-    fn theme_in(h: &Harness<'static, MyAppApp>, mode: &str) -> Option<String> {
-        h.get_by_role_and_label(Role::ComboBox, mode).accesskit_node().value()
+    /// Whether the card of the theme `name` is the one chosen.
+    fn wears(h: &Harness<'static, MyAppApp>, name: &str) -> bool {
+        h.get_by_role_and_label(Role::Button, name).accesskit_node().toggled() == Some(egui::accesskit::Toggled::True)
     }
     fn pick(h: &mut Harness<'static, MyAppApp>, choice: &str) {
         h.get_by_role_and_label(Role::RadioButton, choice).scroll_to_me();
@@ -268,17 +268,13 @@ fn preferences_theme_rows_and_use_system_setting_stay_in_sync() {
         h.get_by_role_and_label(Role::RadioButton, choice).click();
         h.run_steps(3);
     }
-    /// Picks `choice` in the row `mode`'s list.
-    fn pick_theme(h: &mut Harness<'static, MyAppApp>, mode: &str, choice: &str) {
-        h.get_by_role_and_label(Role::ComboBox, mode).scroll_to_me();
-        h.run_steps(2);
-        h.get_by_role_and_label(Role::ComboBox, mode).click();
-        h.run_steps(4);
+    /// Picks the theme `choice` by its card.
+    fn pick_theme(h: &mut Harness<'static, MyAppApp>, choice: &str) {
         // Only MyApp's own themes are offered, not the framework's.
         assert!(h.query_by_label("Solarized Dark").is_none() && h.query_by_label("Adwaita").is_none());
-        h.get_by_role_and_label(Role::ListBoxOption, choice).scroll_to_me();
+        h.get_by_role_and_label(Role::Button, choice).scroll_to_me();
         h.run_steps(4);
-        h.get_by_role_and_label(Role::ListBoxOption, choice).click();
+        h.get_by_role_and_label(Role::Button, choice).click();
         h.run_steps(4);
     }
     /// The theme the window wears, as `ui.state` reports it.
@@ -294,11 +290,7 @@ fn preferences_theme_rows_and_use_system_setting_stay_in_sync() {
     h.run_steps(10);
     // The OS is dark here.
     assert_theme(&mut h, &c, "System", "Dark");
-    assert!(
-        chosen(&h, "Use system setting")
-            && theme_in(&h, "Light theme").as_deref() == Some("White")
-            && theme_in(&h, "Dark theme").as_deref() == Some("Gray")
-    );
+    assert!(chosen(&h, "Use system setting") && wears(&h, "White") && wears(&h, "Gray"));
 
     // Choosing Dark locks Dark even though the OS is already dark.
     pick(&mut h, "Dark");
@@ -306,7 +298,7 @@ fn preferences_theme_rows_and_use_system_setting_stay_in_sync() {
 
     // Another dark theme changes the window while it is dark, and the app would save it.
     assert_eq!(worn(&mut h, &c), "myapp.white.gray.theme");
-    pick_theme(&mut h, "Dark theme", "Ocean (earlier theme)");
+    pick_theme(&mut h, "Ocean (earlier theme)");
     assert_eq!(worn(&mut h, &c), "myapp.white.oceano.theme", "the dark theme changed the window");
     assert_eq!(h.state().settings_snapshot().layout.dark_theme.as_deref(), Some("oceano"));
 
@@ -317,7 +309,7 @@ fn preferences_theme_rows_and_use_system_setting_stay_in_sync() {
     os_theme(&mut h, Some(egui::Theme::Dark));
     h.run_steps(2);
     assert_theme(&mut h, &c, "Light", "Light");
-    pick_theme(&mut h, "Light theme", "Mist (earlier theme)");
+    pick_theme(&mut h, "Mist (earlier theme)");
     assert_eq!(worn(&mut h, &c), "myapp.nevoa.oceano.theme", "the light theme changed the window");
 
     // Use system setting follows the OS both ways after a manual choice.

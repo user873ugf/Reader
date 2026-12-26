@@ -84,6 +84,11 @@ pub(super) fn cites(source: &str, kind: &Kind) -> bool {
     matches!(kind, Kind::Callout { name, .. } if name == "quote") && source.split('\n').next().is_some_and(|l| super::cite::first_target(l).is_some())
 }
 
+/// Whether `look` is set in the note's typeface rather than the typewriter one.
+fn in_typeface(style: &NotesStyle, look: &Look) -> bool {
+    !(look.code || look.math || style.mono)
+}
+
 /// The font of `look` at `style`'s size.
 pub(super) fn font(style: &NotesStyle, look: &Look) -> FontId {
     let scale = match look.heading {
@@ -92,12 +97,10 @@ pub(super) fn font(style: &NotesStyle, look: &Look) -> FontId {
         3 => 1.2,
         _ => 1.0,
     };
-    let family = if look.code || look.math || style.mono {
+    let family = if !in_typeface(style, look) {
         FontFamily::Monospace
-    } else if look.bold || look.heading > 0 {
-        FontFamily::Name(craft::ui::fonts::SEMIBOLD.into())
     } else {
-        FontFamily::Proportional
+        style.face.family(look.bold || look.heading > 0, look.italic && style.face.has_italic())
     };
     FontId::new(style.size * scale, family)
 }
@@ -126,7 +129,7 @@ pub(super) fn format(style: &NotesStyle, inks: Inks, look: &Look) -> TextFormat 
         line_height: Some(style.size * style.spacing * if look.heading > 0 { 1.3 } else { 1.0 }),
         font_id: font(style, look),
         color,
-        italics: look.italic,
+        italics: look.italic && !(in_typeface(style, look) && style.face.has_italic()),
         underline: if look.underline || look.link { line } else { Stroke::NONE },
         strikethrough: if look.strike { line } else { Stroke::NONE },
         background: match look.back {

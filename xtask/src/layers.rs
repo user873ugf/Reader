@@ -75,6 +75,7 @@ pub const TABLE: &[(&str, Class)] = &[
     ("media", Class::Layer(4)),
     ("ai", Class::Layer(4)),
     // L5 interaction
+    ("paper", Class::Layer(5)),
     ("viewport", Class::Layer(5)),
     ("tools", Class::Layer(5)),
     // L6 façade

@@ -107,7 +107,7 @@ fn custom_colours_save_as_a_named_profile() {
     h.get_by_label("OK").click();
     h.run_steps(3);
     let custom = h.state().reading_colors;
-    assert_eq!(h.state().reading_profiles, vec![ReadingProfile { name: "Evening".into(), colors: custom }]);
+    assert_eq!(h.state().reading_profiles, vec![ReadingProfile { name: "Evening".into(), colors: custom, typography: None }]);
     crate::support::open_menu(&mut h, "View");
     h.get_by(|n| n.label().as_deref() == Some("Reading profile") && n.role() != Role::Label).click();
     h.run_steps(3);

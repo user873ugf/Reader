@@ -5974,6 +5974,7 @@ dependencies = [
  "myapp-ocr",
  "myapp-optimize",
  "myapp-organize",
+ "myapp-paper",
  "myapp-preflight",
  "myapp-print",
  "myapp-redact",
@@ -6128,6 +6129,19 @@ dependencies = [
  "myapp-model",
  "myapp-oracle",
  "thiserror 2.0.21",
+]
+
+[[package]]
+name = "myapp-paper"
+version = "0.23.1"
+dependencies = [
+ "myapp-cos",
+ "myapp-edit",
+ "myapp-fonts",
+ "myapp-model",
+ "myapp-render",
+ "serde",
+ "skrifa 0.44.0",
 ]
 
 [[package]]

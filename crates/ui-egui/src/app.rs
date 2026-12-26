@@ -274,6 +274,7 @@ impl MyAppApp {
             scan_cleans: queue(&host, &wake, "myapp-scan-clean"),
             export_jobs: queue(&host, &wake, "myapp-export"),
             font_scan: queue(&host, &wake, "myapp-font-scan"),
+            paper: crate::paper_view::PaperJobs::new(&host, &wake),
             print_tasks: print_ui::PrintTasks::new(host.jobs_shared().clone(), wake.clone()),
             host,
             host_date_language: None,
@@ -338,9 +339,11 @@ impl MyAppApp {
             dark_theme: crate::themes::DEFAULT_DARK.to_string(),
             accent: crate::themes::OWN_ACCENT.to_string(),
             custom_themes: Vec::new(),
+            interface_text: crate::typeface::InterfaceText::default(),
             reading_colors: Default::default(),
             reading_profiles: Vec::new(),
             remembered_profiles: Default::default(),
+            reading_text: None,
             reflow_style: Default::default(),
             show_page_edge_shadows: true,
             show_rulers: false,
@@ -540,6 +543,7 @@ impl MyAppApp {
             initials: None,
             sign_graphic: sign_ui::SignGraphic::Name,
             comment_props: None,
+            paper_editor: None,
             redact_prefs: RedactPrefs::default(),
             redact_defaults: RedactPrefs::default(),
             redact_props: None,
@@ -637,6 +641,7 @@ impl MyAppApp {
             }
             Arc::new(sizes)
         });
+        let sizes = &sized(sizes, self.interface_text);
         let lang = i18n::Lang::from_pref(&self.language);
         let direction = if lang.rtl() { craft_i18n::Direction::Rtl } else { craft_i18n::Direction::Ltr };
         let system = craft::ui::runtime::env::system_text_scale(ctx).unwrap_or(1.0);
@@ -709,6 +714,7 @@ impl MyAppApp {
             || self.pending_link.is_some()
             || self.pending_remote_link.is_some()
             || self.preferences.is_some()
+            || self.paper_editor.is_some()
             || self.shortcuts.is_some()
             || self.redact_props.is_some()
             || self.redact_search_open
@@ -743,7 +749,7 @@ impl MyAppApp {
 
     /// `true` while any open document still waits for page renders (used by headless capture).
     pub fn render_pending(&self) -> bool {
-        self.views.iter().any(|v| v.render_pending())
+        self.views.iter().any(|v| v.render_pending()) || self.paper.pending() || self.paper_editor.as_ref().is_some_and(|e| e.pending())
     }
 
     /// `true` until the installed fonts have been found and catalogued, which the Format text
@@ -915,6 +921,7 @@ impl MyAppApp {
             let out = self.session.take_js_output(id);
             self.handle_js(ctx, id, out);
         }
+        self.poll_paper();
         self.script_tick(ctx);
         self.control_logic(ctx);
         self.autosave_tick(ctx, web_time::Instant::now());
@@ -981,9 +988,13 @@ impl MyAppApp {
         // separately so that the next frame also uses the new language's font order.
         let lang = i18n::Lang::from_pref(&self.language);
         i18n::set_current(lang);
-        if self.ui_font_language != Some(lang.code()) {
-            crate::fonts::ui_fonts(lang).install(&ctx);
-            self.ui_font_language = Some(lang.code());
+        // A chosen typeface comes in once its files are read; until then, and where they are missing, Inter draws.
+        let face = self.interface_text.face;
+        let chosen = if self.ui_font_language == Some((lang.code(), face)) { None } else { face.interface_faces(&ctx) };
+        let worn = if chosen.is_some() { face } else { crate::typeface::Typeface::OWN };
+        if self.ui_font_language.is_none_or(|(code, now)| code != lang.code() || now != face && now != worn) {
+            crate::fonts::ui_fonts_led_by(lang, chosen).install(&ctx);
+            self.ui_font_language = Some((lang.code(), worn));
         }
         // Another tool lets go of a click whose picture is still being found.
         if self.quick_tool != QuickTool::Select {
@@ -1054,4 +1065,66 @@ impl MyAppApp {
             self.all_tools_full = false;
         }
     }
+}
+
+/// The usual sizes `usual` with the person's text size and spacing.
+fn sized(usual: &Arc<craft::theme::AppSizes>, text: crate::typeface::InterfaceText) -> Arc<craft::theme::AppSizes> {
+    use craft::theme::SizeValue;
+    if (text.size, text.room) == (1.0, 1.0) {
+        return Arc::clone(usual);
+    }
+    static LAST: std::sync::Mutex<Option<((f32, f32), Arc<craft::theme::AppSizes>)>> = std::sync::Mutex::new(None);
+    let mut last = LAST.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+    if let Some((_, sizes)) = last.as_ref().filter(|(of, _)| *of == (text.size, text.room)) {
+        return Arc::clone(sizes);
+    }
+    // The framework's own text sizes, for the roles the usual sizes leave alone (its `comfortable.json`).
+    const ROLES: [(&str, f32, f32); 8] = [
+        ("caption", 11.5, 16.0),
+        ("label", 12.5, 18.0),
+        ("body", 13.0, 18.0),
+        ("body_strong", 13.0, 18.0),
+        ("title", 14.0, 20.0),
+        ("heading", 17.0, 24.0),
+        ("body_large", 16.0, 22.0),
+        ("mono", 12.5, 18.0),
+    ];
+    let mut sizes = (**usual).clone();
+    let set = |sizes: &mut craft::theme::AppSizes, path: &str, value: f32, most: f32| {
+        // Half points: a finer size only blurs the text.
+        sizes.comfortable.insert(path.into(), SizeValue::Number(((value * 2.0).round() / 2.0).min(most)));
+    };
+    let number = |path: &str, usually: f32| match usual.comfortable.get(path) {
+        Some(SizeValue::Number(value)) => *value,
+        _ => usually,
+    };
+    let grown = text.size.max(1.0);
+    for (role, size, line) in ROLES {
+        let (at, height) = (format!("typography.{role}.size"), format!("typography.{role}.line_height"));
+        let size = number(&at, size) * text.size;
+        set(&mut sizes, &at, size, 32.0);
+        set(&mut sizes, &height, (number(&height, line) * text.size * text.room).max(size + 1.0), 48.0);
+    }
+    // What holds a line of text keeps room for it.
+    let body = 18.0 * text.size * text.room;
+    for (path, usually, room) in [
+        ("size.row.text", 21.0, 3.0),
+        ("size.control.sm", 24.0, 4.0),
+        ("size.control.md", 30.0, 6.0),
+        ("size.bar.tab", 30.0, 8.0),
+        ("size.bar.title", 38.0, 14.0),
+        ("size.bar.options", 42.0, 14.0),
+        ("size.panel_header", 34.0, 10.0),
+    ] {
+        let value = number(path, usually) * grown * text.room;
+        set(&mut sizes, path, value.max(body + room), 96.0);
+    }
+    for (path, usually) in
+        [("space.gap.item", 10.0), ("space.gap.row", 6.0), ("space.gap.section", 16.0), ("space.pad.control", 8.0), ("space.pad.regular", 12.0)]
+    {
+        set(&mut sizes, path, number(path, usually) * text.room, 48.0);
+    }
+    let sizes = Arc::new(sizes);
+    *last = Some(((text.size, text.room), Arc::clone(&sizes)));
+    sizes
 }

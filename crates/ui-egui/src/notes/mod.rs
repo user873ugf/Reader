@@ -49,6 +49,8 @@ pub struct NotesStyle {
     pub spacing: f32,
     /// The widest a line of text grows, points; the panel's width when narrower.
     pub width: f32,
+    /// The typeface, one installed on this computer or the interface's.
+    pub face: crate::typeface::Typeface,
     /// A typewriter (monospace) face in place of the interface's.
     pub mono: bool,
     /// The colour of a quote's words; `None` takes one that suits the theme.
@@ -57,7 +59,7 @@ pub struct NotesStyle {
 
 impl Default for NotesStyle {
     fn default() -> Self {
-        Self { size: 15.0, spacing: 1.35, width: 720.0, mono: false, quote: None }
+        Self { size: 15.0, spacing: 1.35, width: 720.0, face: crate::typeface::Typeface::OWN, mono: false, quote: None }
     }
 }
 
@@ -74,6 +76,7 @@ impl NotesStyle {
             size: fit(self.size, Self::SIZES, d.size),
             spacing: fit(self.spacing, Self::SPACINGS, d.spacing),
             width: fit(self.width, Self::WIDTHS, d.width),
+            face: self.face,
             mono: self.mono,
             quote: self.quote,
         }
@@ -153,6 +156,8 @@ pub struct Notes {
     /// The app's notes folder: the index, and the notes of books outside the library. `None` keeps notes of books
     /// outside the library nowhere (they can't be written) — tests and the web.
     pub dir: Option<PathBuf>,
+    /// The folder the person chose for new notes; the usual one when `None`.
+    pub(crate) folder: Option<PathBuf>,
     pub style: NotesStyle,
     /// The reading view (formatting shown, marks hidden) in place of the editor.
     pub reading: bool,
@@ -180,6 +185,7 @@ impl Notes {
     pub(crate) fn new(find_jobs: JobQueue<(), Found>, save_jobs: JobQueue<(), Written>) -> Self {
         Self {
             dir: None,
+            folder: None,
             style: NotesStyle::default(),
             reading: false,
             source: false,
@@ -332,8 +338,14 @@ fn free_name(dir: &Path, stem: &str, index: &Index) -> PathBuf {
     (2..1000).map(|n| dir.join(format!("{stem} ({n}).md"))).find(|f| !taken(f)).unwrap_or(first)
 }
 
-/// Finds and reads the note of `wanted`.
-fn find(wanted: &Wanted, library: Option<&Path>, dir: Option<&Path>) -> Found {
+/// The folder the note of `path` goes to in the folder the person chose for notes: its section's, for a book in the library.
+fn chosen_folder(chosen: &Path, path: Option<&Path>, library: Option<&Path>) -> PathBuf {
+    let section = path.zip(library).and_then(|(path, root)| path.strip_prefix(root).ok()?.parent());
+    section.map_or_else(|| chosen.to_owned(), |section| chosen.join(section))
+}
+
+/// Finds and reads the note of `wanted`. A note that is nowhere yet goes to the folder `chosen`, when the person chose one.
+fn find(wanted: &Wanted, library: Option<&Path>, dir: Option<&Path>, chosen: Option<&Path>) -> Found {
     let book = wanted.book.as_str();
     let print = match &wanted.path {
         Some(path) => fingerprint(path),
@@ -349,10 +361,13 @@ fn find(wanted: &Wanted, library: Option<&Path>, dir: Option<&Path>) -> Found {
         .cloned();
     let fresh = || {
         let in_library = wanted.path.as_deref().and_then(|path| library.filter(|root| path.starts_with(root)).and(default_file(path, library, dir)));
-        in_library.or_else(|| {
-            let stem = Path::new(&wanted.name).file_stem().map(|s| safe_name(&s.to_string_lossy())).unwrap_or_else(|| safe_name(""));
-            dir.map(|dir| free_name(dir, &stem, &index))
-        })
+        let stem = Path::new(&wanted.name).file_stem().map(|s| safe_name(&s.to_string_lossy())).unwrap_or_else(|| safe_name(""));
+        if let Some(chosen) = chosen {
+            // A note written before the folder was chosen stays where it is.
+            let earlier = in_library.filter(|file| file.is_file());
+            return earlier.or_else(|| Some(free_name(&chosen_folder(chosen, wanted.path.as_deref(), library), &stem, &index)));
+        }
+        in_library.or_else(|| dir.map(|dir| free_name(dir, &stem, &index)))
     };
     let Some(file) = known.or_else(fresh) else {
         return Found {
@@ -524,8 +539,33 @@ impl MyAppApp {
             select: None,
         });
         let library = self.library.root.clone().map(PathBuf::from);
-        let dir = self.notes.dir.clone();
-        self.notes.find_jobs.submit((), Priority::VISIBLE, move |_| find(&wanted, library.as_deref(), dir.as_deref()));
+        let (dir, chosen) = (self.notes.dir.clone(), self.notes.folder.clone());
+        self.notes.find_jobs.submit((), Priority::VISIBLE, move |_| find(&wanted, library.as_deref(), dir.as_deref(), chosen.as_deref()));
+    }
+
+    /// The folder new notes go to from now on, `None` for the usual one. Notes already written stay where they are.
+    pub(crate) fn set_notes_folder(&mut self, folder: Option<PathBuf>) -> Result<(), String> {
+        if folder.as_deref().is_some_and(|f| !f.is_absolute() || !f.is_dir()) {
+            return Err(tl!("The notes folder must be a folder that exists.").to_owned());
+        }
+        self.notes.folder = folder;
+        // A note not written yet has no file to keep: it is looked for again.
+        if self.notes.open.as_ref().is_some_and(|open| open.text.is_empty() && open.file.as_deref().is_none_or(|f| !f.exists())) {
+            self.notes.open = None;
+        }
+        Ok(())
+    }
+
+    /// Asks for the folder new notes go to, an Obsidian vault or a folder in it say.
+    pub(crate) fn choose_notes_folder(&mut self) {
+        #[cfg(not(target_arch = "wasm32"))]
+        self.pick_first(craft::host::PickRequest::folder("notes-folder").title(tl!("Choose the notes folder").to_string()), None, |app, _, dir| {
+            if let Err(problem) = app.set_notes_folder(Some(dir.to_path_buf())) {
+                app.notify(problem);
+            }
+        });
+        #[cfg(target_arch = "wasm32")]
+        self.notify_tr("The notes folder needs the desktop app");
     }
 
     /// Writes the open note if it changed (on a job).
@@ -594,6 +634,7 @@ impl MyAppApp {
             "text": open.filter(|o| o.ready()).map(|o| o.text.clone()),
             "saved": open.is_some_and(|o| o.ready() && !o.unsaved()),
             "problem": open.and_then(|o| o.problem.clone()),
+            "folder": self.notes.folder,
             "reading": self.notes.reading,
             "source": self.notes.source,
             "blocks": open.filter(|o| o.ready()).map(|o| blocks::parts(&o.text).len()),
@@ -606,7 +647,7 @@ impl MyAppApp {
     }
 
     /// `ui.set`'s notes keys: `note_text` (the whole note), `note_block` (a "/" block put at the end), `note_reading`
-    /// and `note_source` (true or false), `note_follow` (goes to the words of the note's nth citation), `note_size`, `note_spacing`, `note_width`, `note_mono`, `note_quote` (the selected text, quoted),
+    /// and `note_source` (true or false), `note_follow` (goes to the words of the note's nth citation), `note_size`, `note_spacing`, `note_width`, `note_folder` (where new notes go), `note_font` (a family installed on this computer), `note_mono`, `note_quote` (the selected text, quoted),
     /// `note_citations` (export takes citations along) and `note_export` (a file path ending in .md, .html, .docx or
     /// .pdf).
     pub(crate) fn set_notes_option(&mut self, key: &str, value: &str, now: f64) -> Result<(), String> {
@@ -633,6 +674,8 @@ impl MyAppApp {
                 }
                 self.note_changed(now);
             }
+            // The folder new notes go to; empty for the usual one.
+            "note_folder" => self.set_notes_folder((!value.is_empty()).then(|| PathBuf::from(value)))?,
             "note_reading" => self.notes.reading = flag(value)?,
             "note_source" => self.notes.source = flag(value)?,
             "note_quote" => self.cite_selection()?,
@@ -652,6 +695,7 @@ impl MyAppApp {
             "note_size" => self.notes.style.size = in_range(number(value)?, NotesStyle::SIZES)?,
             "note_spacing" => self.notes.style.spacing = in_range(number(value)?, NotesStyle::SPACINGS)?,
             "note_width" => self.notes.style.width = in_range(number(value)?, NotesStyle::WIDTHS)?,
+            "note_font" => self.notes.style.face = crate::typeface::Typeface::named(value),
             "note_mono" => self.notes.style.mono = flag(value)?,
             _ => return Err(format!("unknown option {key}")),
         }
@@ -683,12 +727,12 @@ mod tests {
         std::fs::write(&book, b"%PDF-1.7 some book").unwrap();
         let wanted =
             |path: &Path| Wanted { book: path.to_string_lossy().into_owned(), path: Some(path.to_owned()), name: "first.pdf".into(), bytes: None };
-        let found = find(&wanted(&book), None, Some(&dir));
+        let found = find(&wanted(&book), None, Some(&dir), None);
         let file = found.file.unwrap();
         assert!(write(&file, "# My note", &book.to_string_lossy(), found.print, Some(&dir)).is_none());
         let moved = base.join("renamed.pdf");
         std::fs::rename(&book, &moved).unwrap();
-        let again = find(&wanted(&moved), None, Some(&dir));
+        let again = find(&wanted(&moved), None, Some(&dir), None);
         assert_eq!(again.text, "# My note");
         let _ = std::fs::remove_dir_all(&base);
     }
@@ -704,18 +748,43 @@ mod tests {
         std::fs::create_dir_all(base.join("b")).unwrap();
         let bytes: Vec<u8> = (0..200_000u32).map(|i| (i % 251) as u8).collect();
         let unsaved = Wanted { book: "doc:7".into(), path: None, name: "Report.pdf".into(), bytes: Some(std::sync::Arc::new(bytes.clone())) };
-        let found = find(&unsaved, None, Some(&dir));
+        let found = find(&unsaved, None, Some(&dir), None);
         let file = found.file.unwrap();
         assert!(write(&file, "from memory", "doc:7", found.print, Some(&dir)).is_none());
         let on_disk = base.join("a").join("Report.pdf");
         std::fs::write(&on_disk, &bytes).unwrap();
         let from_disk = Wanted { book: on_disk.to_string_lossy().into_owned(), path: Some(on_disk.clone()), name: "Report.pdf".into(), bytes: None };
-        assert_eq!(find(&from_disk, None, Some(&dir)).text, "from memory", "the file finds the note by its contents");
+        assert_eq!(find(&from_disk, None, Some(&dir), None).text, "from memory", "the file finds the note by its contents");
         let other = base.join("b").join("Report.pdf");
         std::fs::write(&other, b"%PDF another book").unwrap();
         let other = Wanted { book: other.to_string_lossy().into_owned(), path: Some(other), name: "Report.pdf".into(), bytes: None };
-        let second = find(&other, None, Some(&dir));
+        let second = find(&other, None, Some(&dir), None);
         assert_ne!(second.file.unwrap(), file, "another book of the same name gets its own note");
+        let _ = std::fs::remove_dir_all(&base);
+    }
+
+    /// In a folder the person chose, a new note goes to its book's section, and a free name keeps a stranger's file of the
+    /// same name whole; a note written beside the library before stays the book's.
+    #[test]
+    fn a_new_note_goes_to_the_folder_chosen_for_notes() {
+        let base = std::env::temp_dir().join(format!("myapp-notes-folder-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&base);
+        let (library, vault, dir) = (base.join("books"), base.join("vault"), base.join("data"));
+        std::fs::create_dir_all(library.join("Science")).unwrap();
+        std::fs::create_dir_all(vault.join("Science")).unwrap();
+        let book = |name: &str| {
+            let path = library.join("Science").join(name);
+            std::fs::write(&path, name).unwrap();
+            Wanted { book: path.to_string_lossy().into_owned(), path: Some(path), name: name.into(), bytes: None }
+        };
+        let file = |wanted: &Wanted| find(wanted, Some(&library), Some(&dir), Some(&vault)).file.unwrap();
+        assert_eq!(file(&book("Stars.pdf")), vault.join("Science").join("Stars.md"));
+        std::fs::write(vault.join("Science").join("Stars.md"), "someone else's").unwrap();
+        assert_ne!(file(&book("Stars.pdf")), vault.join("Science").join("Stars.md"));
+        let earlier = library.join(LIBRARY_NOTES).join("Science").join("Moons.md");
+        std::fs::create_dir_all(earlier.parent().unwrap()).unwrap();
+        std::fs::write(&earlier, "written before").unwrap();
+        assert_eq!(file(&book("Moons.pdf")), earlier);
         let _ = std::fs::remove_dir_all(&base);
     }
 }

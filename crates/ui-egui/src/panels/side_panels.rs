@@ -305,6 +305,12 @@ impl Columns {
         [self.left_width, self.right_width]
     }
 
+    /// Lets `side` follow its content (`free`), or holds it at the width it has.
+    pub(crate) fn free_width(&mut self, side: Side, free: bool) {
+        let width = (!free).then(|| self.width(side));
+        *(if side == Side::Left { &mut self.left_width } else { &mut self.right_width }) = width;
+    }
+
     pub(crate) fn set_width(&mut self, side: Side, width: f32) {
         if !width.is_finite() {
             return;

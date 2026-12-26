@@ -166,7 +166,12 @@ impl DocumentCopyJob {
                 None => CopyPage::ToRead,
             })
             .collect();
-        DocumentCopyJob { pages, span: None, bytes: doc.bytes.clone(), password: doc.password.as_deref().map(std::sync::Arc::from) }
+        DocumentCopyJob {
+            pages,
+            span: None,
+            bytes: doc.paper().map_or_else(|| doc.bytes.clone(), |_| doc.shown().clone()),
+            password: doc.password.as_deref().map(std::sync::Arc::from),
+        }
     }
 
     /// A copy of the reading-order text `span` covers: its pages as [`Self::of`] takes them, every
