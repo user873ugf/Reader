@@ -412,4 +412,6 @@ the Japanese fonts of [craft-fonts](https://github.com/storytold/craft-fonts/blo
 (SIL Open Font License 1.1).
 
 
-The icon rail stays at the left edge. Its panels (outline, page thumbnails, search, comments and more) open one at a time in the column beside it, and Tools and Notes open in the column on the right. Drag a column's inner edge, or focus it and use the arrow keys, to resize it; widths are remembered. F4 shows or hides the side panel and Shift+F4 the Tools panel (also in the View menu); View ▸ Reset side panels restores the default arrangement.
+The icon rail stays at the left edge. Its panels (outline, page thumbnails, search, comments and more) open one at a time in the column beside it, and Tools and Notes open in the column on the right. Drag a column's inner edge, or focus it and use the arrow keys, to resize it; widths are remembered. F4 shows or hides the side panel and Shift+F4 the Tools panel (also in the View menu); View ▸ Reset side panels restores the default arrangement. Settings ▸ Columns picks the side each panel opens on and the buttons each bar shows, and View ▸ Interface size makes the whole window larger or smaller.
+
+**Paper** (on the page bar) sets a book's text again in a template of yours: typeface, size, spacing, margins, colours and a look for headings, notes, headers and page numbers. The template window shows a real page of the open book, and nothing changes until you apply it. The file itself is never changed; Save a Paper copy writes a PDF of the result.

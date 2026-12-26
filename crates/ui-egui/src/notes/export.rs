@@ -4,6 +4,7 @@
 use std::path::Path;
 
 use super::MAX_PICTURE_BYTES;
+use super::cite;
 use super::markdown::{self, Line, Look};
 
 /// A note's export formats, by file extension.
@@ -49,44 +50,6 @@ impl Format {
     }
 }
 
-/// The link to page `page` (0-based) of the book, labelled with the page's label: `[p. 42](#page=42)`.
-pub fn page_link(label: &str, page: usize) -> String {
-    let label = if label.trim().is_empty() { (page + 1).to_string() } else { label.trim().to_owned() };
-    format!("[p. {label}](#page={})", page + 1)
-}
-
-/// `selected` quoted as a block, its lines one quote line each, ending with the link to its page.
-pub fn quote(selected: &str, label: &str, page: usize) -> String {
-    let mut out = String::new();
-    for line in selected.lines().map(|l| l.split_whitespace().collect::<Vec<_>>().join(" ")).filter(|l| !l.is_empty()) {
-        out.push_str("> ");
-        out.push_str(&line);
-        out.push('\n');
-    }
-    out.push_str("> — ");
-    out.push_str(&page_link(label, page));
-    out.push('\n');
-    out
-}
-
-/// The 0-based page the first page link of `line` goes to.
-pub fn linked_page(line: &str) -> Option<usize> {
-    let at = line.find("(#page=")? + "(#page=".len();
-    let digits: String = line[at..].chars().take_while(char::is_ascii_digit).collect();
-    line[at + digits.len()..].starts_with(')').then_some(())?;
-    digits.parse::<usize>().ok()?.checked_sub(1)
-}
-
-/// `text` with `block` appended as a block of its own: on a new line, a blank line before it after other text.
-pub fn appended(text: &str, block: &str) -> String {
-    let mut out = text.trim_end_matches('\n').to_owned();
-    if !out.is_empty() {
-        out.push_str("\n\n");
-    }
-    out.push_str(block);
-    out
-}
-
 /// The note without its citations: each quote block that links to a page of the book.
 fn without_citations(text: &str) -> String {
     let lines: Vec<&str> = text.split('\n').collect();
@@ -95,7 +58,7 @@ fn without_citations(text: &str) -> String {
     while i < lines.len() {
         if lines[i].trim_start().starts_with('>') {
             let end = (i..lines.len()).find(|&j| !lines[j].trim_start().starts_with('>')).unwrap_or(lines.len());
-            if !lines[i..end].iter().any(|l| linked_page(l).is_some()) {
+            if !lines[i..end].iter().any(|l| cite::first_target(l).is_some()) {
                 keep.extend_from_slice(&lines[i..end]);
             }
             i = end;
@@ -107,23 +70,25 @@ fn without_citations(text: &str) -> String {
     keep.join("\n")
 }
 
-/// The note as it goes out: without its citations when `citations` is off, and with each page link as its plain label
-/// (`p. 42`), which means nothing outside the app.
+/// The note as it goes out: without its citations when `citations` is off, and with each link to a place in a book as its
+/// plain label (`p. 42`), which means nothing outside the app.
 pub fn prepared(text: &str, citations: bool) -> String {
     let text = if citations { text.to_owned() } else { without_citations(text) };
     let mut out = String::with_capacity(text.len());
     let mut rest = text.as_str();
-    while let Some(open) = rest.find("[p. ") {
-        let Some(close) = rest[open..].find("](#page=").map(|c| open + c) else { break };
-        let Some(end) = rest[close..].find(')').map(|e| close + e) else { break };
-        if linked_page(&rest[close + 1..=end]).is_none() {
-            out.push_str(&rest[..close + 1]);
-            rest = &rest[close + 1..];
-            continue;
+    while let Some(open) = rest.find('[') {
+        let link = markdown::link_at(&rest[open..]).filter(|(label, whole)| cite::target(&rest[open + label + 3..open + whole - 1]).is_some());
+        match link {
+            Some((label, whole)) => {
+                out.push_str(&rest[..open]);
+                out.push_str(&rest[open + 1..open + 1 + label]);
+                rest = &rest[open + whole..];
+            }
+            None => {
+                out.push_str(&rest[..=open]);
+                rest = &rest[open + 1..];
+            }
         }
-        out.push_str(&rest[..open]);
-        out.push_str(&rest[open + 1..close]);
-        rest = &rest[end + 1..];
     }
     out.push_str(rest);
     out
@@ -383,27 +348,19 @@ fn link_targets(line: &str) -> Vec<String> {
 mod tests {
     use super::*;
 
-    /// A quoted passage keeps its words, one quote line for each of its lines, and links to its page.
-    #[test]
-    fn a_quote_links_to_its_page() {
-        let block = quote("Virtue is a   habit\nof choosing well.", "iv", 41);
-        assert!(block.lines().all(|l| l.starts_with("> ")));
-        assert!(block.contains("Virtue is a habit") && block.contains("of choosing well."));
-        assert_eq!(block.lines().find_map(linked_page), Some(41), "the link goes to the passage's page");
-        assert!(block.contains("p. iv"), "the link reads the page's own label");
-    }
-
     /// Exporting without citations drops the quoted passages and keeps the rest; with them, each link reads as its
     /// label alone.
     #[test]
     fn citations_go_out_as_their_page_or_not_at_all() {
-        let note = appended("# Thoughts\n\nMy own words.", &quote("A passage.", "12", 11));
-        let note = appended(&note, "> A quote of my own, no page.\n");
+        let place = cite::Place { page: 11, words: Some((3, 11, 9)) };
+        let block = cite::block("A [draft] book", "12", "../A%20book.pdf", place, "A passage.");
+        let note = format!("# Thoughts\n\nMy own [words](https://example.org).\n\n{block}\n> A quote of my own, no page.\n");
         let with = prepared(&note, true);
-        assert!(with.contains("A passage.") && with.contains("p. 12") && !with.contains("#page="));
+        assert!(with.contains("A passage.") && with.contains("p. 12") && !with.contains("#page="), "{with}");
+        assert!(with.contains("[words](https://example.org)"), "other links stay");
         let without = prepared(&note, false);
         assert!(!without.contains("A passage.") && !without.contains("p. 12"));
-        assert!(without.contains("My own words.") && without.contains("A quote of my own"), "the rest stays");
+        assert!(without.contains("My own") && without.contains("A quote of my own"), "the rest stays");
     }
 
     /// The web page shows the note's formatting as HTML and not its marks.

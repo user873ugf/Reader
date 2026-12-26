@@ -71,7 +71,7 @@ impl MyAppApp {
     /// This is the seed of the UI control channel (M3.9): the same verbs become `ui.set` calls.
     pub fn set_option(&mut self, ctx: &egui::Context, key: &str, value: &str) -> Result<(), String> {
         if key.starts_with("library_") {
-            return self.set_library_option(key, value);
+            return self.set_library_option(ctx, key, value);
         }
         if key.starts_with("note_") {
             return self.set_notes_option(key, value, ctx.input(|i| i.time));
@@ -99,8 +99,8 @@ impl MyAppApp {
             ("reading_profile", _) => self.use_reading_profile(value)?,
             // Saves the active document's colours as a profile named `value`.
             ("save_reading_profile", _) => {
-                let colors = self.active_reading_colors().ok_or("open a document first")?;
-                self.save_reading_profile(value, colors)?;
+                let look = self.active_look().ok_or("open a document first")?;
+                self.save_reading_profile(value, look)?;
             }
             ("reflow", _) => match value {
                 "on" => self.set_reflow(true)?,
@@ -153,6 +153,42 @@ impl MyAppApp {
                 }
                 self.light_theme = crate::themes::known(&self.light_theme, false, &self.custom_themes);
                 self.dark_theme = crate::themes::known(&self.dark_theme, true, &self.custom_themes);
+            }
+            // The functions of a bar in order, by their names (the others keep their places), and the side a panel opens on.
+            ("bar_left" | "bar_top" | "bar_right", _) => {
+                let bar = key.strip_prefix("bar_").and_then(crate::chrome::functions::Bar::parse).ok_or("no such bar")?;
+                let mut arrangement = self.columns.arrangement.clone();
+                for function in arrangement.list(bar).to_vec() {
+                    arrangement.place(function, None, 0);
+                }
+                for name in value.split(',').map(str::trim).filter(|name| !name.is_empty()) {
+                    let function = crate::chrome::functions::Function::parse(name).ok_or_else(|| format!("no function is named {name}"))?;
+                    arrangement.place(function, Some(bar), usize::MAX);
+                }
+                self.columns.arrange(arrangement);
+            }
+            ("panel_side", _) => {
+                let (panel, side) = value.split_once('=').ok_or("panel_side must be <panel>=left or <panel>=right")?;
+                let panel = crate::side_panels::PanelId::parse(panel).filter(|panel| panel.is_column()).ok_or("no such panel")?;
+                let side = match side {
+                    "left" => crate::side_panels::Side::Left,
+                    "right" => crate::side_panels::Side::Right,
+                    _ => return Err("panel_side must be <panel>=left or <panel>=right".into()),
+                };
+                let mut arrangement = self.columns.arrangement.clone();
+                arrangement.open_on(panel, side);
+                self.columns.arrange(arrangement);
+            }
+            // The interface's text: a family installed on this computer (empty for the app's own), and percentages.
+            ("interface_font", _) => self.interface_text.face = crate::typeface::Typeface::named(value),
+            ("interface_text_size" | "interface_spacing", _) => {
+                let percent: f32 = value.trim_end_matches('%').parse().map_err(|_| format!("{key} must be a percentage"))?;
+                let set = percent / 100.0;
+                let text = crate::typeface::InterfaceText { size: set, room: set, ..self.interface_text };
+                if !set.is_finite() || text.clamped() != text {
+                    return Err(format!("{key} must be 80 to 150"));
+                }
+                *(if key == "interface_text_size" { &mut self.interface_text.size } else { &mut self.interface_text.room }) = set;
             }
             ("show_page_edge_shadows", _) => {
                 self.show_page_edge_shadows = value.parse::<bool>().map_err(|_| "show_page_edge_shadows must be true or false")?;
@@ -465,6 +501,7 @@ impl MyAppApp {
                     "marquee-zoom" => QuickTool::MarqueeZoom,
                     "snapshot" => QuickTool::Snapshot,
                     "column-select" => QuickTool::ColumnSelect,
+                    "cite" => QuickTool::Cite,
                     "certify" => QuickTool::SignArea { certify: true },
                     custom if custom.starts_with("custom-stamp-") => {
                         let i: usize = custom[13..].parse().map_err(|_| format!("bad stamp {custom}"))?;
@@ -634,6 +671,9 @@ impl MyAppApp {
             "js-console" => crate::js_dialogs::open_console(self),
             "document-js" => crate::js_dialogs::open_document_scripts(self),
             "preferences" => self.open_preferences(),
+            "paper_templates" => self.open_paper_editor(),
+            // One page of the settings: `preferences/columns`, `preferences/interface_text`.
+            page if page.starts_with("preferences/") => self.open_preferences_at(page.trim_start_matches("preferences/")),
             "compare-files" => crate::compare_ui::open_compare_dialog(self, ctx),
             "action-wizard" => crate::actions_ui::open_wizard(self, ctx, None),
             "pdfa" => self.open_pdfa(),

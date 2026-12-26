@@ -4,14 +4,18 @@
 //! The library folder is only read. Covers, titles and authors are kept in the app's own cache folder, and the folder
 //! is read again every few seconds while Home shows, so a book copied into it appears by itself.
 
-use std::collections::HashMap;
+use std::collections::{BTreeSet, HashMap};
 use std::path::PathBuf;
 
 use craft::host::queue::{JobQueue, Priority};
 
 use crate::MyAppApp;
+use crate::app::queue;
 
 pub mod covers;
+pub mod own_covers;
+#[cfg(not(target_arch = "wasm32"))]
+mod rename;
 pub mod scan;
 #[cfg(not(target_arch = "wasm32"))]
 pub mod ui;
@@ -91,6 +95,15 @@ pub struct Library {
     pub search: String,
     /// The cache folder for covers and titles; `None` keeps them in memory only (tests, a run without a data folder).
     pub cache_dir: Option<PathBuf>,
+    /// The sections whose subfolders are folded away, by `rel`.
+    pub folded: BTreeSet<String>,
+    /// The column of places beside the shelf is hidden.
+    pub side_hidden: bool,
+    /// The covers the person chose.
+    pub own: own_covers::OwnCovers,
+    /// The book the Rename dialog is open for.
+    #[cfg(not(target_arch = "wasm32"))]
+    pub(crate) renaming: Option<String>,
     /// What the last scan of `root` found.
     pub shelf: Option<Shelf>,
     /// Titles, authors and pages, by book key.
@@ -103,10 +116,13 @@ pub struct Library {
     pub(crate) scan_jobs: JobQueue<(), Scanned>,
     pub(crate) meta_jobs: JobQueue<(), Vec<(u64, BookMeta)>>,
     pub(crate) save_jobs: JobQueue<(), ()>,
+    pub(crate) cover_jobs: JobQueue<(), (String, Result<own_covers::OwnCover, String>)>,
+    #[cfg(not(target_arch = "wasm32"))]
+    pub(crate) rename_jobs: JobQueue<(), rename::Renamed>,
 }
 
 impl Library {
-    pub(crate) fn new(scan_jobs: JobQueue<(), Scanned>, meta_jobs: JobQueue<(), Vec<(u64, BookMeta)>>, save_jobs: JobQueue<(), ()>) -> Self {
+    pub(crate) fn new(host: &craft::host::Host, wake: &craft::host::Wake) -> Self {
         Self {
             root: None,
             section: String::new(),
@@ -120,9 +136,17 @@ impl Library {
             stale: false,
             meta_busy: false,
             unsaved: false,
-            scan_jobs,
-            meta_jobs,
-            save_jobs,
+            folded: BTreeSet::new(),
+            side_hidden: false,
+            own: own_covers::OwnCovers::default(),
+            #[cfg(not(target_arch = "wasm32"))]
+            renaming: None,
+            scan_jobs: queue(host, wake, "myapp-library-scan"),
+            meta_jobs: queue(host, wake, "myapp-library-books"),
+            save_jobs: queue(host, wake, "myapp-library-index"),
+            cover_jobs: queue(host, wake, "myapp-library-cover"),
+            #[cfg(not(target_arch = "wasm32"))]
+            rename_jobs: queue(host, wake, "myapp-library-rename"),
         }
     }
 
@@ -241,6 +265,11 @@ impl MyAppApp {
         true
     }
 
+    /// View › Library folders: hides the places beside the shelf, or shows them.
+    pub(crate) fn toggle_library_side(&mut self) {
+        self.library.side_hidden = !self.library.side_hidden;
+    }
+
     /// Settings › Library › Choose folder…: picks the library folder.
     pub fn choose_library_folder(&mut self) {
         #[cfg(not(target_arch = "wasm32"))]
@@ -258,6 +287,7 @@ impl MyAppApp {
     /// Reads the library folder again when the last read is a few seconds old or the folder changed, and the titles
     /// of books not read yet; called while Home shows. `now` is egui time.
     pub fn refresh_library(&mut self, now: f64) {
+        self.library.own.load();
         self.poll_library();
         let Some(root) = self.library.root.clone() else {
             // Without a library only a pinned folder has covers.
@@ -353,6 +383,15 @@ impl MyAppApp {
             self.library.meta.extend(done.result);
         }
         while self.library.save_jobs.try_recv().is_some() {}
+        while let Some(done) = self.library.cover_jobs.try_recv() {
+            let (book, cover) = done.result;
+            match cover {
+                Ok(cover) => self.library.own.set(&book, Some(cover)),
+                Err(problem) => self.notify(problem),
+            }
+        }
+        #[cfg(not(target_arch = "wasm32"))]
+        self.poll_renames();
     }
 
     /// The books of the section shown, unsorted and unfiltered.
@@ -453,6 +492,36 @@ impl MyAppApp {
         books.into_iter().map(|(b, ..)| b).collect()
     }
 
+    /// Change cover… on the book at `path`: asks for a picture, which the app copies.
+    #[cfg(not(target_arch = "wasm32"))]
+    pub(crate) fn choose_cover(&mut self, path: &str) {
+        let request = craft::host::PickRequest::open("book-cover")
+            .title(tl!("Choose a cover").to_string())
+            .filter(tl!("Pictures"), &["png", "jpg", "jpeg", "gif", "webp", "bmp", "tif", "tiff"]);
+        let path = path.to_owned();
+        self.pick_first(request, None, move |app, _, picture| {
+            if let Err(problem) = app.set_cover(&path, Some(&picture)) {
+                app.notify(problem);
+            }
+        });
+    }
+
+    /// The book at `path` shows `picture` as its cover from now on, or its own first page with `None`. The picture is
+    /// copied on a job; the book's file stays as it is.
+    pub(crate) fn set_cover(&mut self, path: &str, picture: Option<&std::path::Path>) -> Result<(), String> {
+        let Some(picture) = picture else {
+            self.library.own.set(path, None);
+            return Ok(());
+        };
+        let dir = self.library.own.dir.clone().ok_or_else(|| tl!("Covers need a data folder, which this computer doesn't have.").to_owned())?;
+        let (path, picture) = (path.to_owned(), picture.to_owned());
+        self.library.cover_jobs.submit((), Priority::VISIBLE, move |_| {
+            let kept = myapp_engine::guard(|| own_covers::keep(&picture, &dir)).unwrap_or_else(|e| Err(e.to_string()));
+            (path, kept)
+        });
+        Ok(())
+    }
+
     /// `ui.state`'s `library`.
     pub fn library_state(&self) -> serde_json::Value {
         let shown: Vec<serde_json::Value> = self
@@ -460,7 +529,8 @@ impl MyAppApp {
             .iter()
             .map(|b| {
                 let (title, author) = self.library.title_author(b);
-                serde_json::json!({ "title": title, "author": author, "path": b.path, "progress": self.progress(b) })
+                let own_cover = self.library.own.get(&b.path).is_some();
+                serde_json::json!({ "title": title, "author": author, "path": b.path, "progress": self.progress(b), "own_cover": own_cover })
             })
             .collect();
         serde_json::json!({
@@ -469,6 +539,8 @@ impl MyAppApp {
             "sort": self.library.sort.id(),
             "search": self.library.search,
             "scanned": self.library.shelf.is_some(),
+            "side_hidden": self.library.side_hidden,
+            "folded": self.library.folded,
             "unavailable": self.library.shelf.as_ref().is_some_and(|s| s.unavailable),
             "sections": self.library.sections().iter().map(|s| serde_json::json!({ "section": s.rel, "name": s.name, "books": s.books })).collect::<Vec<_>>(),
             "books": shown,
@@ -476,9 +548,48 @@ impl MyAppApp {
     }
 
     /// `ui.set`'s library keys: `library_root` (a folder, or empty for none), `library_section`, `library_sort`
-    /// (title, author, added or read), `library_search` and `library_zoom`.
-    pub(crate) fn set_library_option(&mut self, key: &str, value: &str) -> Result<(), String> {
+    /// (title, author, added or read), `library_search`, `library_zoom`, `library_side` (shown or hidden),
+    /// `library_folded` (a JSON list of sections whose subfolders are folded away), and on one book
+    /// `library_rename` (`{"book": path, "name": title}`) and `library_cover` (`{"book": path, "picture": path}`, or
+    /// no picture for the book's own first page).
+    pub(crate) fn set_library_option(&mut self, ctx: &egui::Context, key: &str, value: &str) -> Result<(), String> {
+        /// What `library_rename` and `library_cover` name.
+        #[derive(serde::Deserialize)]
+        #[serde(deny_unknown_fields)]
+        struct OnBook {
+            book: String,
+            #[serde(default)]
+            name: String,
+            #[serde(default)]
+            picture: String,
+        }
+        #[cfg(target_arch = "wasm32")]
+        let _ = ctx;
         match key {
+            "library_side" => {
+                self.library.side_hidden = match value {
+                    "hidden" => true,
+                    "shown" => false,
+                    _ => return Err("library_side must be shown or hidden".into()),
+                };
+            }
+            "library_folded" => {
+                self.library.folded = serde_json::from_str(value).map_err(|_| "library_folded must be a JSON list of sections")?;
+            }
+            "library_rename" | "library_cover" => {
+                let on: OnBook = serde_json::from_str(value).map_err(|e| format!("{key}: {e}"))?;
+                if !self.shelf_books().iter().chain(self.library.shelf.iter().flat_map(|s| &s.books)).any(|b| b.path == on.book) {
+                    return Err(format!("{key}: {} is not a book of the library (ui.state lists them)", on.book));
+                }
+                if key == "library_cover" {
+                    let picture = Some(on.picture.as_str()).filter(|p| !p.is_empty()).map(std::path::Path::new);
+                    return self.set_cover(&on.book, picture);
+                }
+                #[cfg(not(target_arch = "wasm32"))]
+                return self.rename_book(ctx, &on.book, &on.name);
+                #[cfg(target_arch = "wasm32")]
+                return Err(format!("{key} needs the desktop app (\"{}\")", on.name));
+            }
             "library_root" if value.trim().is_empty() => {
                 self.set_library_root(None);
             }

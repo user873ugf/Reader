@@ -38,6 +38,10 @@ pub struct Layout {
     pub library_sort: Option<String>,
     /// The size of the library's covers.
     pub library_zoom: Option<f64>,
+    /// The library's sections whose subfolders are folded away.
+    pub library_folded: Option<Vec<String>>,
+    /// The column of places beside the library's shelf is hidden.
+    pub library_side_hidden: Option<bool>,
     pub theme: Option<ModeChoice>,
     /// The light theme's id (`crate::themes`).
     pub light_theme: Option<String>,
@@ -47,6 +51,8 @@ pub struct Layout {
     pub accent: Option<String>,
     /// The interface themes the person made (`crate::themes::CustomTheme`).
     pub custom_themes: Option<Vec<crate::themes::CustomTheme>>,
+    /// The interface's typeface, text size and spacing.
+    pub interface_text: Option<crate::typeface::InterfaceText>,
     pub scroll_speed: Option<crate::scroll_speed::ScrollSpeed>,
     pub invert_middle_drag: Option<bool>,
     pub animation_effects: Option<MotionChoice>,
@@ -139,9 +145,13 @@ pub struct View {
     /// The profile picked for each file.
     pub remembered_profiles: Option<crate::reading::RememberedProfiles>,
     /// How the reflow view sets text.
+    /// How the default reading profile sets the text; an empty one doesn't.
+    pub reading_text: Option<Option<myapp_engine::paper_text::PaperText>>,
     pub reflow_style: Option<crate::reflow::ReflowStyle>,
     /// How the notes editor shows text (Settings › Notes).
     pub notes_style: Option<crate::notes::NotesStyle>,
+    /// The folder new notes go to; empty for the usual one.
+    pub notes_folder: Option<String>,
     /// The Notes panel shows the reading view.
     pub notes_reading: Option<bool>,
     /// Absent follows the system: TOML has no null.
@@ -663,11 +673,14 @@ pub fn import_json(text: &str) -> (MyAppSettings, Vec<SectionError>) {
             library_section: r.string("library_section"),
             library_sort: r.string("library_sort"),
             library_zoom: r.typed("library_zoom"),
+            library_folded: r.list("library_folded"),
+            library_side_hidden: r.bool("library_side_hidden"),
             theme,
             light_theme: r.string("light_theme"),
             dark_theme: r.string("dark_theme"),
             accent: r.string("accent"),
             custom_themes: r.typed("custom_themes"),
+            interface_text: r.typed("interface_text"),
             scroll_speed: r.typed("scroll_speed"),
             invert_middle_drag: r.bool("invert_middle_drag"),
             animation_effects,
@@ -740,8 +753,10 @@ pub fn import_json(text: &str) -> (MyAppSettings, Vec<SectionError>) {
             reading_colors: r.typed("reading_colors"),
             reading_profiles: r.typed("reading_profiles"),
             remembered_profiles: r.typed("remembered_profiles"),
+            reading_text: r.typed("reading_text"),
             reflow_style: r.typed("reflow_style"),
             notes_style: r.typed("notes_style"),
+            notes_folder: r.string("notes_folder"),
             notes_reading: r.bool("notes_reading"),
             ui_scale: r.f64("ui_scale"),
             date_format: r.string("date_format"),

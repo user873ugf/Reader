@@ -46,6 +46,7 @@ pub const TABLE: &[(&str, Class)] = &[
     // L3 core services
     ("render", Class::Layer(3)),
     ("prc-render", Class::Layer(3)),
+    ("web-view", Class::Layer(3)),
     ("text", Class::Layer(3)),
     ("annot", Class::Layer(3)),
     ("forms", Class::Layer(3)),
@@ -74,6 +75,7 @@ pub const TABLE: &[(&str, Class)] = &[
     ("media", Class::Layer(4)),
     ("ai", Class::Layer(4)),
     // L5 interaction
+    ("paper", Class::Layer(5)),
     ("viewport", Class::Layer(5)),
     ("tools", Class::Layer(5)),
     // L6 façade

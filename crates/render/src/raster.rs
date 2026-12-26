@@ -86,6 +86,9 @@ pub struct RenderConfig {
     /// View ▸ Reading colours: solid text and line-art paints are remapped for readability and
     /// the page clears to the setting's background. Display only; the document never changes.
     pub reading_colors: ReadingColors,
+    /// Pages (0-based) already in the colours to read them in, which `reading_colors` leaves alone: the ones the Paper
+    /// view sets again. Display only.
+    pub own_colors: Arc<std::collections::BTreeSet<usize>>,
     /// The page clears to transparent instead of white (or the reading background): for a page
     /// holding only what is laid over another raster, such as a comment while it is dragged.
     pub transparent: bool,
@@ -244,7 +247,7 @@ pub const PRINT_TAG: u64 = 1 << 60;
 /// The reading colours a request renders with: print previews ([`PRINT_TAG`]) ignore the
 /// document's setting and render with reading colours off.
 fn request_reading(config: &RenderConfig, req: &RenderRequest) -> ReadingColors {
-    if req.tag & PRINT_TAG != 0 { ReadingColors::default() } else { config.reading_colors }
+    if req.tag & PRINT_TAG != 0 || config.own_colors.contains(&req.page) { ReadingColors::default() } else { config.reading_colors }
 }
 
 /// What a render that panicked or overran the watchdog is remembered by: its page and kind. Not

@@ -340,7 +340,8 @@ impl Session {
     /// timers show them (#169). `None` when no such document is open.
     pub fn render_config(&self, id: DocId) -> Option<RenderConfig> {
         let doc = self.get(id)?;
-        Some(crate::live_scripts::with_live_view(doc, doc.config.clone()))
+        let config = RenderConfig { own_colors: crate::paper::own_colors(doc), ..doc.config.clone() };
+        Some(crate::live_scripts::with_live_view(doc, config))
     }
 
     /// Acrobat's Summarize Comments ("Comments only" layout): a new PDF listing every comment

@@ -61,6 +61,7 @@ fn kind_of(id: &str) -> CommandKind {
         | "view.split"
         | "view.rulers"
         | menus::RAIL
+        | menus::LIBRARY_SIDE
         | menus::PAGE_BAR => CommandKind::Toggle,
         _ => CommandKind::Command,
     }
@@ -241,9 +242,15 @@ fn enabled(app: &MyAppApp, ctx: &egui::Context, command: &CommandRef) -> bool {
         PASTE => has_doc,
         // A quote takes the selected text, as Copy does.
         "notes.quote" => view.is_some_and(|v| v.selected_text().is_some_and(|t| !t.trim().is_empty())) && doc.is_some_and(|d| d.allows_copying()),
+        "notes.back" => app.notes.left.is_some(),
         SELECT_ALL | DELETE => has_doc || app.combine_showing() && !app.combine_draft.is_empty(),
         id if id.starts_with("view.zoom.") || id.starts_with("view.rotate.") => has_doc,
         menus::RAIL | menus::PAGE_BAR | menus::SIDEBAR | menus::REFLOW | menus::NEXT_PROFILE | menus::READING_PROFILE => has_doc,
+        menus::TEMPLATES => true,
+        menus::PAPER_COPY => doc.is_some_and(|d| d.paper_wanted().is_some()),
+        menus::LIBRARY_SIDE => !has_doc,
+        menus::LARGER | menus::SMALLER => true,
+        menus::USUAL_SIZE => app.ui_scale.is_some(),
         PANEL => menus::panel(command).is_some(),
         id => enabled_id(id),
     }
@@ -266,12 +273,13 @@ fn checked(app: &MyAppApp, command: &CommandRef) -> Option<bool> {
         "view.tools_pane" => app.left_open(),
         "view.split" => app.panes.split.is_some(),
         menus::SIDEBAR => crate::side_panels::left_sidebar_open(app),
+        menus::LIBRARY_SIDE => !app.library.side_hidden,
         menus::RAIL => app.columns.is_open(crate::side_panels::PanelId::Toolbar),
         menus::PAGE_BAR => app.columns.is_open(crate::side_panels::PanelId::Navigation),
         menus::REFLOW => app.reflow_on(),
         menus::READING_PROFILE => {
-            let chosen = menus::reading_profile(command).and_then(|id| crate::reading::colors_of(&app.reading_profiles, id));
-            chosen.is_some() && chosen == app.active_reading_colors()
+            let chosen = menus::reading_profile(command).and_then(|id| crate::reading::look_of(&app.reading_profiles, id));
+            chosen.is_some() && chosen == app.active_look()
         }
         "view.theme.system" => app.theme_preference == ModeChoice::System,
         "view.theme.light" => app.theme_preference == ModeChoice::Light,

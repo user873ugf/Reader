@@ -23,9 +23,11 @@ const TOOL_SELECT: &str = "view.select_tool";
 const TOOL_HAND: &str = "view.hand_tool";
 const TOOL_CROP: &str = "page.crop";
 const TOOL_EDIT_TEXT: &str = "edit.edit_text";
+const TOOL_CITE: &str = "notes.cite_tool";
 
 const SLOT_SELECT: SlotId = 0;
 const SLOT_HAND: SlotId = 1;
+const SLOT_CITE: SlotId = 2;
 /// The first comment group's slot; group `g` is `SLOT_COMMENT + g`.
 const SLOT_COMMENT: SlotId = 10;
 const SLOT_EDIT_TEXT: SlotId = 22;
@@ -99,6 +101,7 @@ fn current_tool(app: &MyAppApp) -> String {
         QuickTool::Hand => TOOL_HAND.to_owned(),
         QuickTool::Crop => TOOL_CROP.to_owned(),
         QuickTool::EditText => TOOL_EDIT_TEXT.to_owned(),
+        QuickTool::Cite => TOOL_CITE.to_owned(),
         QuickTool::Comment(tool) => tool.command().to_owned(),
         QuickTool::Fill(tool) => tool.command().to_owned(),
         _ => String::new(),
@@ -119,7 +122,11 @@ fn last_used(app: &MyAppApp) -> LastUsed<String> {
 
 /// The built-in slots, then one slot for each of `user` commands.
 fn slots_with(app: &MyAppApp, user: &[String]) -> Vec<ToolSlot<String>> {
-    let mut slots = vec![ToolSlot::new(SLOT_SELECT, vec![rail_tool(TOOL_SELECT)]), ToolSlot::ending_group(SLOT_HAND, vec![rail_tool(TOOL_HAND)])];
+    let mut slots = vec![
+        ToolSlot::new(SLOT_SELECT, vec![rail_tool(TOOL_SELECT)]),
+        ToolSlot::new(SLOT_HAND, vec![rail_tool(TOOL_HAND)]),
+        ToolSlot::ending_group(SLOT_CITE, vec![rail_tool(TOOL_CITE)]),
+    ];
     let groups = comments::GROUPS.len();
     for (g, tools) in comments::GROUPS.iter().enumerate() {
         let tools = tools.iter().map(|tool| rail_tool(tool.command())).collect();
@@ -216,19 +223,28 @@ pub(crate) fn show_rail(app: &mut MyAppApp, ui: &mut egui::Ui) {
     keep_rail_model(app, model);
 }
 
+/// The rail of the slots `toolbar`.
+fn rail_of<'a>(
+    toolbar: &'a Tracked<Vec<ToolSlot<String>>>,
+    current: &'a String,
+    last_used: &'a Tracked<LastUsed<String>>,
+    editing: bool,
+) -> ToolRail<'a, String> {
+    let rail = ToolRail::new(tl!("Toolbar").to_string(), toolbar, current, last_used)
+        .edit_toolbar(tl!("Edit toolbar").to_string())
+        .edit_icon(IconId::new("settings"));
+    if editing { rail.editing() } else { rail }
+}
+
 /// [`show_rail`] over the rail's slots `toolbar` and its last-used tools `last_used`.
 fn show_rail_over(app: &mut MyAppApp, ui: &mut egui::Ui, toolbar: &Tracked<Vec<ToolSlot<String>>>, last_used: &Tracked<LastUsed<String>>) {
     let current = current_tool(app);
     let editing = app.hotbar.drawer_open;
-    let mut rail = ToolRail::new(tl!("Toolbar").to_string(), toolbar, &current, last_used)
-        .edit_toolbar(tl!("Edit toolbar").to_string())
-        .edit_icon(IconId::new("settings"))
-        // The rail ends with the window: the tools scroll and its foot stays in view.
-        .sizing(Sizing::Fill);
-    if editing {
-        rail = rail.editing();
-    }
-    let output = rail.show_rail(ui, |ui, _footer| footer_controls(ui, app));
+    // With height to spare the tools stand in the middle of it.
+    let natural = rail_of(toolbar, &current, last_used, editing).measure_rail(ui, ui.available_width(), |ui, _footer| footer_controls(ui, app)).y;
+    ui.add_space(((ui.available_height() - natural) / 2.0).max(0.0).floor());
+    // The rail ends with the window: without the height for them all the tools scroll and its foot stays in view.
+    let output = rail_of(toolbar, &current, last_used, editing).sizing(Sizing::Fill).show_rail(ui, |ui, _footer| footer_controls(ui, app));
     if let Some(next) = output.last_used {
         app.hotbar.last_used = next;
     }

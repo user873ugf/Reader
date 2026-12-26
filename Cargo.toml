@@ -52,6 +52,7 @@ craft-mime = { git = "https://github.com/storytold/craft-libs", version = "0.1.0
 craft-csv = { git = "https://github.com/storytold/craft-libs", version = "0.1.0", rev = "9888a585552d872ec94734daf064f96a0a25c41e" }
 craft-xml = { git = "https://github.com/storytold/craft-libs", version = "0.1.0", rev = "9888a585552d872ec94734daf064f96a0a25c41e" }
 craft-image-codecs = { git = "https://github.com/storytold/craft-libs", version = "0.1.0", rev = "9888a585552d872ec94734daf064f96a0a25c41e" }
+craft-math = { git = "https://github.com/storytold/craft-libs", version = "0.1.0", rev = "9888a585552d872ec94734daf064f96a0a25c41e" }
 craft-tiff = { git = "https://github.com/storytold/craft-libs", version = "0.1.0", rev = "9888a585552d872ec94734daf064f96a0a25c41e" }
 craft-jpeg = { git = "https://github.com/storytold/craft-libs", version = "0.1.0", rev = "9888a585552d872ec94734daf064f96a0a25c41e" }
 craft-docx = { git = "https://github.com/storytold/craft-libs", version = "0.1.0", rev = "9888a585552d872ec94734daf064f96a0a25c41e" }
@@ -89,6 +90,7 @@ myapp-js = { path = "crates/js", version = "0.23.1" }
 myapp-compare = { path = "crates/compare", version = "0.23.1" }
 myapp-preflight = { path = "crates/preflight", version = "0.23.1" }
 myapp-export = { path = "crates/export", version = "0.23.1" }
+myapp-paper = { path = "crates/paper", version = "0.23.1" }
 myapp-edit = { path = "crates/edit", version = "0.23.1" }
 myapp-create = { path = "crates/create", version = "0.23.1" }
 myapp-forms = { path = "crates/forms", version = "0.23.1" }
@@ -100,6 +102,7 @@ myapp-ui-egui = { path = "crates/ui-egui", version = "0.23.1" }
 myapp-automation = { path = "crates/automation", version = "0.23.1", default-features = false }
 myapp-prc = { package = "craft-prc", git = "https://github.com/storytold/craft-libs", version = "0.1.0", rev = "9888a585552d872ec94734daf064f96a0a25c41e" }
 craft-prc = { git = "https://github.com/storytold/craft-libs", version = "0.1.0", rev = "9888a585552d872ec94734daf064f96a0a25c41e" }
+myapp-web-view = { path = "crates/web-view", version = "0.23.1" }
 myapp-prc-render = { path = "crates/prc-render", version = "0.23.1" }
 
 # pdf

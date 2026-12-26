@@ -103,6 +103,20 @@ impl MyAppApp {
         }
     }
 
+    /// The profile every document opens with. A change of it shows in the open documents too, but for those a profile was
+    /// picked for.
+    pub(crate) fn set_default_look(&mut self, look: crate::reading::LookOf) {
+        if (self.reading_colors, &self.reading_text) == (look.0, &look.1) {
+            return;
+        }
+        (self.reading_colors, self.reading_text) = look.clone();
+        let picked = |path: Option<&String>| path.is_some_and(|p| self.remembered_profiles.files.contains_key(p));
+        let follow: Vec<_> = self.session.docs().iter().filter(|d| !picked(d.path.as_ref())).map(|d| d.id).collect();
+        for id in follow {
+            self.show_look(id, look.clone());
+        }
+    }
+
     /// Today in `fmt` (or Preferences ▸ Date format), with month and weekday names in the date
     /// language, or the interface language when it follows that.
     pub fn date_text(&self, fmt: Option<&str>) -> Result<String, String> {
@@ -130,11 +144,14 @@ impl MyAppApp {
             library_section: Some(self.library.section.clone()),
             library_sort: Some(self.library.sort.id().to_owned()),
             library_zoom: Some(self.library.zoom),
+            library_folded: Some(self.library.folded.iter().cloned().collect()),
+            library_side_hidden: Some(self.library.side_hidden),
             theme: Some(self.theme_preference),
             light_theme: Some(self.light_theme.clone()),
             dark_theme: Some(self.dark_theme.clone()),
             accent: Some(self.accent.clone()),
             custom_themes: Some(self.custom_themes.clone()),
+            interface_text: Some(self.interface_text),
             scroll_speed: Some(self.scroll_speed),
             invert_middle_drag: Some(self.invert_middle_drag),
             animation_effects: Some(self.animation_effects),
@@ -193,9 +210,11 @@ impl MyAppApp {
             reading_colors: Some(self.reading_colors),
             reading_profiles: Some(self.reading_profiles.clone()),
             remembered_profiles: Some(self.remembered_profiles.clone()),
+            reading_text: Some(self.reading_text.clone()),
             reflow_style: Some(self.reflow_style),
             notes_style: Some(self.notes.style),
             notes_reading: Some(self.notes.reading),
+            notes_folder: Some(self.notes.folder.as_ref().map(|f| f.to_string_lossy().into_owned()).unwrap_or_default()),
             ui_scale: self.ui_scale.map(f64::from),
             date_format: Some(self.session.date_format().to_string()),
             date_language: self.session.date_language().map(str::to_string),
@@ -350,6 +369,10 @@ impl MyAppApp {
         self.pinned.restore(&parsed(&s.pinned_folders).unwrap_or(serde_json::Value::Null));
         self.pinned.restore_collapsed(&parsed(&s.pinned_folders_collapsed).unwrap_or(serde_json::Value::Null));
         self.library.restore(s.library_root.as_deref(), s.library_section.as_deref(), s.library_sort.as_deref(), s.library_zoom);
+        if let Some(folded) = &s.library_folded {
+            self.library.folded = folded.iter().cloned().collect();
+        }
+        self.library.side_hidden = s.library_side_hidden.unwrap_or(self.library.side_hidden);
         if let Some(items) = &s.pinned_tools {
             let mut tools: Vec<String> = Vec::new();
             for id in items {
@@ -381,6 +404,9 @@ impl MyAppApp {
                     self.custom_themes.push(theme);
                 }
             }
+        }
+        if let Some(text) = s.interface_text {
+            self.interface_text = text.clamped();
         }
         // An id this release has no theme for (a hand edit, a later release's theme) keeps the default.
         if let Some(id) = s.light_theme.as_ref().filter(|_| !untouched) {
@@ -570,7 +596,12 @@ impl MyAppApp {
             self.reading_profiles.clear();
             for p in profiles {
                 if crate::reading::name_refused(&self.reading_profiles, &p.name).is_none() {
-                    self.reading_profiles.push(crate::reading::ReadingProfile { name: crate::reading::clean_name(&p.name), colors: p.colors });
+                    let typography = p.typography.clone().map(myapp_engine::paper_text::PaperText::clamped);
+                    self.reading_profiles.push(crate::reading::ReadingProfile {
+                        name: crate::reading::clean_name(&p.name),
+                        colors: p.colors,
+                        typography,
+                    });
                 }
             }
         }
@@ -579,12 +610,22 @@ impl MyAppApp {
             for path in files.order.iter().filter_map(|p| Some((p, files.files.get(p)?))) {
                 self.remembered_profiles.remember(path.0, path.1);
             }
+            let known = |path: &String| self.remembered_profiles.files.contains_key(path);
+            let fixes = files.fixes.iter().filter(|(path, _)| known(path));
+            let fixes = fixes.map(|(path, list)| (path.clone(), list.iter().take(crate::reading::MAX_FIXES).cloned().collect())).collect();
+            self.remembered_profiles.fixes = fixes;
+        }
+        if let Some(text) = &v.reading_text {
+            self.reading_text = text.clone().map(myapp_engine::paper_text::PaperText::clamped);
         }
         if let Some(style) = v.reflow_style {
             self.reflow_style = style.clamped();
         }
         if let Some(style) = v.notes_style {
             self.notes.style = style.clamped();
+        }
+        if let Some(folder) = &v.notes_folder {
+            self.notes.folder = Some(std::path::PathBuf::from(folder)).filter(|f| f.is_absolute());
         }
         if let Some(reading) = v.notes_reading {
             self.notes.reading = reading;

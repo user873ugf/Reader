@@ -17,7 +17,7 @@ impl crate::MyAppApp {
         format!(
             "{:?}/{:?}/{:?}/{:?}/{:?}/{:?}",
             self.dialogs.open_dialogs().iter().map(|d| (d.id, d.key.as_deref())).collect::<Vec<_>>(),
-            (self.preferences.is_some(), self.shortcuts.is_some()),
+            (self.preferences.is_some(), self.shortcuts.is_some(), self.paper_editor.is_some()),
             self.modal_open(),
             self.palette_open,
             self.close_guard.is_some(),
@@ -131,6 +131,7 @@ impl crate::MyAppApp {
                 crate::QuickTool::MarqueeZoom => "marquee-zoom".to_string(),
                 crate::QuickTool::Snapshot => "snapshot".to_string(),
                 crate::QuickTool::ColumnSelect => "column-select".to_string(),
+                crate::QuickTool::Cite => "cite".to_string(),
                 crate::QuickTool::Stamp(k) => format!("stamp-{}", k.name().trim_start_matches("PC").to_ascii_lowercase()),
                 crate::QuickTool::CustomStamp(i) => format!("custom-stamp-{i}"),
                 crate::QuickTool::Fill(f) => format!("fill-{}", f.command().trim_start_matches("sign.fill.")),
@@ -139,7 +140,7 @@ impl crate::MyAppApp {
             },
             "home": self.active.is_none(),
             // The reading profile the active document shows, and its reflowed text while the reflow view is on.
-            "reading_profile": self.active_reading_colors().map(|c| crate::reading::id_of(&self.reading_profiles, c).unwrap_or_else(|| "custom".into())),
+            "reading_profile": self.active_look().map(|(c, t)| crate::reading::id_of(&self.reading_profiles, c, t.as_ref()).unwrap_or_else(|| "custom".into())),
             "reading_profiles": crate::reading::all(&self.reading_profiles).into_iter().map(|(id, ..)| id).collect::<Vec<_>>(),
             "reflow": self.reflow_state().map(|(text, top_page)| json!({
                 "text": text,
@@ -166,6 +167,7 @@ impl crate::MyAppApp {
                 .last()
                 .and_then(|d| d.key.clone())
                 .or_else(|| self.preferences.is_some().then(|| "preferences".to_string()))
+                .or_else(|| self.paper_editor.is_some().then(|| "paper_templates".to_string()))
                 .or_else(|| self.shortcuts.is_some().then(|| "shortcuts".to_string())),
             "palette_open": self.palette_open,
             "theme": format!("{:?}", self.root_env(ctx).resolved(ctx).mode),
@@ -176,6 +178,7 @@ impl crate::MyAppApp {
             "dark_theme": self.dark_theme,
             "accent": self.accent,
             "custom_themes": self.custom_themes,
+            "interface_text": self.interface_text,
             // Settings › Library and the shelf Home shows: its sections, and the books of the section chosen as shown.
             "library": self.library_state(),
             // The note the Notes panel shows, and Settings › Notes.

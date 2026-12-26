@@ -10,11 +10,13 @@ use craft::ui::buttons::Button;
 use craft::ui::contract::{
     ActivateOn, Bind, CollectionEvent, Entry, Gap, Props as _, SelectMode, Show as _, ShowCollection as _, ShowContainer as _,
 };
+use craft::ui::layout_components::Stack;
 use craft::ui::list::ThumbAspect;
+use craft::ui::menu::Menu;
 use craft::ui::notices::Notice;
 use craft::ui::pickers::Select;
 use craft::ui::primitives::textures::{Priority, ThumbPaint, ThumbRequest, Thumbnails};
-use craft::ui::runtime::env::Env;
+use craft::ui::runtime::env::{Env, ThemeScope};
 use craft::ui::sections::{HeaderStrength, Section};
 use craft::ui::style::DataColor;
 use craft::ui::text::TextField;
@@ -83,20 +85,53 @@ fn book_tile<'a>(app: &MyAppApp, book: &Book, pictures: Pictures<'a>, env: &Env)
         name.push_str(&format!(", {}", fmt("{n}% read", &[("n", &((p * 100.0).round() as u32).to_string())])));
     }
     let tile = Tile::new(title).detail(shown_author).tooltip(tip).accessible_name(name);
-    let tile = pictures.put(tile, book.key, meta.map_or(0.0, |m| m.aspect));
+    let tile = pictures.put(tile, book.key, app.library.own.get(&book.path).map(|c| c.aspect).or(meta.map(|m| m.aspect)).unwrap_or(0.0));
     match progress {
         Some(p) if p > 0.0 => tile.range((0.0, p)),
         _ => tile,
     }
 }
 
-/// A grid of `books`' covers named `name`; returns the book clicked.
-fn book_grid(app: &MyAppApp, ui: &mut egui::Ui, name: &str, books: &[Book], zoom: GridZoom<'_>, pictures: Pictures<'_>) -> Option<String> {
+/// What the shelf asks for on a book, by its path.
+enum Ask {
+    Open(String),
+    Rename(String),
+    Cover(String),
+    OwnPage(String),
+    Reveal(String),
+}
+
+/// The rows of a book's context menu.
+#[derive(Clone, Copy, PartialEq, Eq, Hash)]
+enum Row {
+    Open,
+    Rename,
+    Cover,
+    OwnPage,
+    Reveal,
+}
+
+/// A grid of `books`' covers named `name`, at the size `zoom` holds or the fixed small one; returns what was asked of a book: a click opens it, a right-click offers the rest.
+fn book_grid(app: &MyAppApp, ui: &mut egui::Ui, name: &str, books: &[Book], mut zoom: Option<&mut f64>, pictures: Pictures<'_>) -> Option<Ask> {
+    // The books lie on the page: no card behind a cover.
+    let mut scope = ThemeScope::new();
+    if let Some(theme) = crate::themes::shelf_theme(&app.light_theme, &app.dark_theme, &app.accent, &app.custom_themes) {
+        scope = scope.theme(theme);
+    }
+    Stack::new().fill_width().theme(scope).show(ui, |ui, _| shelf_grid(app, ui, name, books, zoom.as_deref_mut(), pictures)).inner.flatten()
+}
+
+fn shelf_grid(app: &MyAppApp, ui: &mut egui::Ui, name: &str, books: &[Book], zoom: Option<&mut f64>, pictures: Pictures<'_>) -> Option<Ask> {
     let env = Env::of(ui);
     let out = TileGrid::<u64>::new(name.to_string())
         .card()
+        .regular_card_padding()
+        .aspect(BOOK_ASPECT)
         .detail_line()
-        .zoom(zoom)
+        .zoom(match zoom {
+            Some(zoom) => GridZoom::Bound(Bind::bound(zoom), TileZoom::Ladder),
+            None => GridZoom::Fixed(CONTINUE_ZOOM),
+        })
         .select(SelectMode::Single)
         .activate(ActivateOn::Click)
         .natural_height(true)
@@ -104,8 +139,29 @@ fn book_grid(app: &MyAppApp, ui: &mut egui::Ui, name: &str, books: &[Book], zoom
             Some(book) => book_tile(app, book, pictures, &env),
             None => Tile::new(String::new()),
         });
+    let path_of = |key: u64| books.iter().find(|b| b.key == key).map(|b| b.path.clone());
+    if let Some(path) = out.response.menu.as_ref().and_then(|request| path_of(request.key)) {
+        let mut rows = vec![
+            Entry::new(Row::Open, tl!("Open")).icon(IconId::new("book-open")),
+            Entry::new(Row::Rename, tl!("Rename…")).icon(IconId::new("pencil")),
+            Entry::new(Row::Cover, tl!("Change cover…")).icon(IconId::new("image")),
+        ];
+        if app.library.own.get(&path).is_some() {
+            rows.push(Entry::new(Row::OwnPage, tl!("Use the first page as cover")).icon(IconId::new("file")));
+        }
+        rows.push(Entry::new(Row::Reveal, tl!("Show in folder")).icon(IconId::new("folder_open")));
+        if let Some(row) = Menu::context(tl!("Book"), &out.response.response).pick(ui, &rows).picked {
+            return Some(match row {
+                Row::Open => Ask::Open(path),
+                Row::Rename => Ask::Rename(path),
+                Row::Cover => Ask::Cover(path),
+                Row::OwnPage => Ask::OwnPage(path),
+                Row::Reveal => Ask::Reveal(path),
+            });
+        }
+    }
     out.response.events.into_iter().find_map(|event| match event {
-        CollectionEvent::Activate(key) => books.iter().find(|b| b.key == key).map(|b| b.path.clone()),
+        CollectionEvent::Activate(key) => path_of(key).map(Ask::Open),
         _ => None,
     })
 }
@@ -114,12 +170,14 @@ fn book_grid(app: &MyAppApp, ui: &mut egui::Ui, name: &str, books: &[Book], zoom
 fn shelf_header(app: &mut MyAppApp, ui: &mut egui::Ui, shown: usize) {
     let title = shelf_title(app);
     ui.horizontal_wrapped(|ui| {
+        if app.library.side_hidden {
+            crate::home::side::hide_button(app, ui);
+        }
         craft::ui::display::Text::new(title).role(craft::theme::TypeRole::Heading).show(ui);
         craft::ui::display::Text::new(crate::i18n::trn(crate::i18n::current(), shown as u64, "{n} book", "{n} books"))
             .shade(craft::ui::display::Shade::Faint)
             .show(ui);
-    });
-    ui.horizontal_wrapped(|ui| {
+        ui.add_space(12.0);
         TextField::new(tl!("Search the library").to_string(), Bind::bound(&mut app.library.search))
             .placeholder(tl!("Search by title or author").to_string())
             .limit(MAX_SEARCH_CHARS)
@@ -182,12 +240,13 @@ fn empty_shelf(app: &MyAppApp, books: usize) -> Option<(Tone, &'static str)> {
 
 /// The covers of the section chosen; every book's page starts with the books being read.
 pub(crate) fn shelf(app: &mut MyAppApp, ui: &mut egui::Ui) {
-    let mut open: Option<String> = None;
+    let mut ask: Option<Ask> = None;
     let shelf = app.shelf_shown();
     let recent: Vec<Book> = if app.library.section.is_empty() { app.recent_books().into_iter().take(CONTINUE_MAX).collect() } else { Vec::new() };
     let mut files: HashMap<u64, String> = shelf.iter().map(|b| (b.key, b.path.clone())).collect();
     files.extend(recent.iter().map(|b| (b.key, b.path.clone())));
-    let source = Covers { files, cache: app.library.covers_dir() };
+    let own = files.iter().filter_map(|(key, path)| Some((*key, app.library.own.picture(path)?))).collect();
+    let source = Covers { files, own, cache: app.library.covers_dir() };
     let thumbs = covers::thumbnails(ui.ctx());
     let pictures = Pictures { thumbs: &thumbs, source: &source };
 
@@ -198,7 +257,7 @@ pub(crate) fn shelf(app: &mut MyAppApp, ui: &mut egui::Ui) {
                 .quiet_header()
                 .header_gap(Gap::Section)
                 .show(ui, |ui, _| {
-                    open = open.take().or(book_grid(app, ui, tl!("Continue reading"), &recent, GridZoom::Fixed(CONTINUE_ZOOM), pictures));
+                    ask = ask.take().or(book_grid(app, ui, tl!("Continue reading"), &recent, None, pictures));
                 });
             ui.add_space(12.0);
         }
@@ -211,12 +270,21 @@ pub(crate) fn shelf(app: &mut MyAppApp, ui: &mut egui::Ui) {
             let _ = Notice::new(tone, why.to_string()).show(ui);
         } else {
             let mut zoom = app.library.zoom;
-            open = open.take().or(book_grid(app, ui, tl!("Books"), &shelf, GridZoom::Bound(Bind::bound(&mut zoom), TileZoom::Ladder), pictures));
+            ask = ask.take().or(book_grid(app, ui, tl!("Books"), &shelf, Some(&mut zoom), pictures));
             app.library.zoom = zoom;
         }
     });
-    if let Some(path) = open {
-        app.open_recent(&path);
+    match ask {
+        Some(Ask::Open(path)) => app.open_recent(&path),
+        Some(Ask::Rename(path)) => app.start_book_rename(ui.ctx(), &path),
+        Some(Ask::Cover(path)) => app.choose_cover(&path),
+        Some(Ask::OwnPage(path)) => {
+            if let Err(problem) = app.set_cover(&path, None) {
+                app.notify(problem);
+            }
+        }
+        Some(Ask::Reveal(path)) => crate::menus::tab_context::reveal_on_jobs(app, std::path::PathBuf::from(path)),
+        None => {}
     }
 }
 

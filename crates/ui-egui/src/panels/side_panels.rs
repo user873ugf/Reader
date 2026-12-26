@@ -1,8 +1,9 @@
-//! The two fixed columns beside the page: the left one finds things in the document (outline, thumbnails, search,
-//! comments and the other panels of [`LEFT`]), the right one works on it (the Tools panel or Notes).
+//! The two columns beside the page: unless the person arranges them otherwise, the left one finds things in the document
+//! (outline, thumbnails, search, comments and the other panels of [`LEFT`]) and the right one works on it (the Tools
+//! panel or Notes).
 //!
-//! [`Columns`] is the one record of what is open and how wide it is. A column shows one panel; it opens, closes and
-//! takes a width, and never moves. The framework's dock draws the frames from a workspace made from that record.
+//! [`Columns`] is the one record of what is open and how wide it is, with the [`Arrangement`] that says on which side
+//! each panel opens and where the buttons stand. A column shows one panel; it opens, closes and takes a width. The framework's dock draws the frames from a workspace made from that record.
 
 use std::sync::Arc;
 
@@ -19,6 +20,7 @@ use egui::Ui;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
+use crate::chrome::functions::Arrangement;
 use crate::{LeftPanel, Mode, MyAppApp, RightPanel};
 
 /// A part of the window that opens and closes.
@@ -102,6 +104,11 @@ impl PanelId {
         [Self::Tools, Self::Toolbar, Self::Navigation].into_iter().chain(LEFT).chain([Self::Notes]).find(|panel| panel.name() == name)
     }
 
+    /// Whether the panel shows in a column.
+    pub(crate) fn is_column(self) -> bool {
+        self == Self::Tools || self.side().is_some()
+    }
+
     /// The side panel this is, `None` for Tools, the rail, the page bar and the page.
     pub fn side(self) -> Option<RightPanel> {
         Some(match self {
@@ -150,25 +157,17 @@ impl From<LeftPanel> for PanelId {
 }
 
 /// A column's width before the person drags its edge: room for the longest rows at every window width.
-pub(crate) const COLUMN_WIDTH: f32 = 272.0;
+pub(crate) const COLUMN_WIDTH: f32 = 256.0;
+/// The width of a column showing Notes before the person sets one.
+const NOTES_WIDTH: f32 = 380.0;
 /// The widths a column's edge can be dragged to.
-const WIDTHS: std::ops::RangeInclusive<f32> = 220.0..=560.0;
+pub(crate) const WIDTHS: std::ops::RangeInclusive<f32> = 200.0..=720.0;
 /// The least room both columns leave the page. A window without it shows only the column opened last.
 const PAGE_ROOM: f32 = 360.0;
 
-/// What the right column shows.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "lowercase")]
-pub enum Work {
-    /// The Tools panel.
-    Tools,
-    /// The notes of the document.
-    Notes,
-}
-
 /// A column beside the page.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-enum Side {
+pub(crate) enum Side {
     #[default]
     Left,
     Right,
@@ -178,10 +177,12 @@ enum Side {
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Columns {
-    /// The panel in the left column, never Notes.
-    left: Option<RightPanel>,
+    /// The panel in the left column.
+    #[serde(deserialize_with = "panel_named")]
+    left: Option<PanelId>,
     /// The panel in the right column.
-    right: Option<Work>,
+    #[serde(deserialize_with = "panel_named")]
+    right: Option<PanelId>,
     /// The left column's width, once the person has set one.
     left_width: Option<f32>,
     /// The right column's width, once the person has set one.
@@ -190,6 +191,8 @@ pub struct Columns {
     rail: bool,
     /// Whether the page bar shows.
     page_bar: bool,
+    /// Where the panels open and the buttons stand.
+    pub(crate) arrangement: Arrangement,
     /// The column opened last: the one a narrow window shows.
     #[serde(skip)]
     front: Side,
@@ -197,34 +200,68 @@ pub struct Columns {
 
 impl Default for Columns {
     fn default() -> Self {
-        Columns { left: None, right: None, left_width: None, right_width: None, rail: true, page_bar: true, front: Side::Left }
+        Columns {
+            left: None,
+            right: None,
+            left_width: None,
+            right_width: None,
+            rail: true,
+            page_bar: true,
+            arrangement: Arrangement::default(),
+            front: Side::Left,
+        }
     }
 }
 
+/// A saved panel by its name, in either case; anything else is none.
+fn panel_named<'de, D: serde::Deserializer<'de>>(from: D) -> Result<Option<PanelId>, D::Error> {
+    let name = Option::<Value>::deserialize(from)?;
+    Ok(name.as_ref().and_then(Value::as_str).and_then(|name| PanelId::parse(&name.to_lowercase())))
+}
+
 impl Columns {
-    /// These columns as settings may state them: Notes is no left panel, and a width stays within its limits.
+    /// These columns as settings may state them: a panel is in the column it opens in, and a width within its limits.
     pub(crate) fn checked(mut self) -> Self {
         let width = |width: f32| width.is_finite().then(|| width.clamp(*WIDTHS.start(), *WIDTHS.end()));
-        self.left = self.left.filter(|panel| *panel != RightPanel::Notes);
+        self.arrangement = self.arrangement.checked();
         self.left_width = self.left_width.and_then(width);
         self.right_width = self.right_width.and_then(width);
+        self.settle();
         self
     }
 
-    /// The side panel open: the left column's, else Notes.
+    /// Moves the open panels to the columns the arrangement gives them; a column keeps its own panel over one that comes
+    /// to it.
+    fn settle(&mut self) {
+        let open = [self.left.take(), self.right.take()].into_iter().flatten().filter(|panel| panel.is_column());
+        for panel in open {
+            let slot = match self.arrangement.side_of(panel) {
+                Side::Left => &mut self.left,
+                Side::Right => &mut self.right,
+            };
+            slot.get_or_insert(panel);
+        }
+    }
+
+    /// Takes `arrangement` for the panels and the buttons.
+    pub(crate) fn arrange(&mut self, arrangement: Arrangement) {
+        self.arrangement = arrangement.checked();
+        self.settle();
+    }
+
+    /// The side panel open, Notes only when no other is.
     pub(crate) fn side(&self) -> Option<RightPanel> {
-        self.left.or((self.right == Some(Work::Notes)).then_some(RightPanel::Notes))
+        let open = [self.left, self.right].map(|panel| panel.and_then(PanelId::side));
+        open.into_iter().flatten().min_by_key(|panel| *panel == RightPanel::Notes)
     }
 
     /// Whether `panel` is open.
     pub(crate) fn is_open(&self, panel: PanelId) -> bool {
         match panel {
-            PanelId::Tools => self.right == Some(Work::Tools),
-            PanelId::Notes => self.right == Some(Work::Notes),
             PanelId::Toolbar => self.rail,
             PanelId::Navigation => self.page_bar,
             PanelId::Document => true,
-            left => left.side().is_some() && self.left == left.side(),
+            panel => self.left == Some(panel) || self.right == Some(panel),
         }
     }
 
@@ -234,35 +271,24 @@ impl Columns {
             PanelId::Toolbar => self.rail = open,
             PanelId::Navigation => self.page_bar = open,
             PanelId::Document => {}
-            PanelId::Tools | PanelId::Notes => {
-                let work = if panel == PanelId::Tools { Work::Tools } else { Work::Notes };
+            panel => {
+                let side = self.arrangement.side_of(panel);
+                let slot = if side == Side::Left { &mut self.left } else { &mut self.right };
                 if open {
-                    self.right = Some(work);
-                    self.front = Side::Right;
-                } else if self.right == Some(work) {
-                    self.right = None;
-                }
-            }
-            left => {
-                if open {
-                    self.left = left.side();
-                    self.front = Side::Left;
-                } else if self.left == left.side() {
-                    self.left = None;
+                    *slot = Some(panel);
+                    self.front = side;
+                } else if *slot == Some(panel) {
+                    *slot = None;
                 }
             }
         }
     }
 
     /// The panels to draw in the left and right columns of a window with `room` for them and the page. Read mode and
-    /// the pages' other views keep `left` or `right` away.
-    fn shown(&self, room: f32, left: bool, tools: bool, notes: bool) -> (Option<PanelId>, Option<PanelId>) {
-        let left = self.left.filter(|_| left).map(PanelId::from);
-        let right = match self.right {
-            Some(Work::Tools) if tools => Some(PanelId::Tools),
-            Some(Work::Notes) if notes => Some(PanelId::Notes),
-            _ => None,
-        };
+    /// the pages' other views keep the Tools panel (`tools`) or the side panels (`sides`) away.
+    fn shown(&self, room: f32, sides: bool, tools: bool) -> (Option<PanelId>, Option<PanelId>) {
+        let shows = |panel: &PanelId| if *panel == PanelId::Tools { tools } else { sides };
+        let (left, right) = (self.left.filter(shows), self.right.filter(shows));
         if left.is_some() && right.is_some() && room < self.width(Side::Left) + self.width(Side::Right) + PAGE_ROOM {
             return if self.front == Side::Left { (left, None) } else { (None, right) };
         }
@@ -274,7 +300,18 @@ impl Columns {
         set.unwrap_or(COLUMN_WIDTH)
     }
 
-    fn set_width(&mut self, side: Side, width: f32) {
+    /// The width `side` is set to, `None` while it follows its content.
+    pub(crate) fn set_widths(&self) -> [Option<f32>; 2] {
+        [self.left_width, self.right_width]
+    }
+
+    /// Lets `side` follow its content (`free`), or holds it at the width it has.
+    pub(crate) fn free_width(&mut self, side: Side, free: bool) {
+        let width = (!free).then(|| self.width(side));
+        *(if side == Side::Left { &mut self.left_width } else { &mut self.right_width }) = width;
+    }
+
+    pub(crate) fn set_width(&mut self, side: Side, width: f32) {
         if !width.is_finite() {
             return;
         }
@@ -387,8 +424,8 @@ pub(crate) fn side_icon(panel: RightPanel) -> &'static str {
 /// [`Tracked`]: craft::ui::contract::Tracked
 #[derive(Clone, Debug, Default, PartialEq, PlainData)]
 pub(crate) struct DockSpecs {
-    /// The left column's title.
-    left_title: String,
+    /// The side panels' titles, one a line: they change with the open panels and the language.
+    side_titles: String,
     /// The Comments panel's comment count, with a document open.
     comments: Option<usize>,
     /// The Comments panel's reply count caption, when the document has replies.
@@ -397,8 +434,6 @@ pub(crate) struct DockSpecs {
     tools_title: String,
     /// Whether the Tools panel shows its footer bar.
     tools_footer: bool,
-    /// The Notes panel's title.
-    notes_title: String,
     /// The page area's title.
     document_title: String,
 }
@@ -419,12 +454,13 @@ impl DockSpecs {
             }
         };
         DockSpecs {
-            left_title: app.columns.left.map(side_label).unwrap_or_default(),
+            side_titles: [app.columns.left, app.columns.right]
+                .map(|panel| panel.and_then(PanelId::side).map(side_label).unwrap_or_default())
+                .join("\n"),
             comments: info.map(crate::comments_panel::count),
             replies: replies.map(|replies| crate::i18n::trn(crate::i18n::current(), replies as u64, "{n} reply", "{n} replies")),
             tools_title: tools_title.to_owned(),
             tools_footer: !calc_order && super::tools::has_footer(app),
-            notes_title: side_label(RightPanel::Notes),
             document_title: crate::i18n::t("Document").to_owned(),
         }
     }
@@ -439,9 +475,8 @@ impl PanelSpecs<PanelId> for DockSpecs {
                 let spec = PanelSpec::new(self.tools_title.clone()).command(command);
                 if self.tools_footer { spec.footer() } else { spec }
             }
-            PanelId::Notes => PanelSpec::new(self.notes_title.clone()).command(command),
             side => {
-                let mut spec = PanelSpec::new(self.left_title.clone()).command(command);
+                let mut spec = PanelSpec::new(side.side().map(side_label).unwrap_or_default()).command(command);
                 if *side == PanelId::Comments {
                     if let Some(count) = self.comments {
                         spec = spec.count(count);
@@ -583,17 +618,20 @@ pub fn dock(app: &mut MyAppApp, ui: &mut Ui) {
     let bare = app.full_screen_document() || app.hidden_interface().window_ui || expanded;
     let tools = !bare && app.mode != Mode::Read;
     let room = ui.available_width();
-    let (left, right) = app.columns.shown(room, active && !bare, tools, active && !bare);
+    let (left, right) = app.columns.shown(room, active && !bare, tools);
     let specs = DockSpecs::of(app);
     if *app.dock_specs != specs {
         *app.dock_specs = specs;
     }
     // The Tools column fits its longest translated row until the person sets its width.
-    let right_width = match (app.columns.right_width, right) {
+    let width = |side, set: Option<f32>, panel| match (set, panel) {
         (None, Some(PanelId::Tools)) => super::tools::all_tools_width(ui).clamp(COLUMN_WIDTH, *WIDTHS.end()),
-        _ => app.columns.width(Side::Right),
+        // The notes are written in: they start with room for a line of text.
+        (None, Some(PanelId::Notes)) => NOTES_WIDTH,
+        _ => app.columns.width(side),
     };
-    let left_width = app.columns.width(Side::Left);
+    let left_width = width(Side::Left, app.columns.left_width, left);
+    let right_width = width(Side::Right, app.columns.right_width, right);
     let workspace = app.frames.of([left.map(|panel| (panel, left_width)), right.map(|panel| (panel, right_width))]);
     let inset = app.notice_inset;
     // The specs leave the app while its panels borrow it, and come back with their revision.
@@ -626,7 +664,7 @@ pub fn dock(app: &mut MyAppApp, ui: &mut Ui) {
             _ => {}
         }
     }
-    if let Some(panel) = app.columns.left {
+    if let Some(panel) = app.left_panel() {
         app.last_right = panel;
     }
 }
@@ -648,11 +686,11 @@ fn bring_back_buttons(app: &MyAppApp, ui: &mut Ui, rect: egui::Rect) {
     }
 }
 
-/// What `ui.panel` and `ui.state` report. The places are fixed; they stay in the reply for scripts that read them.
+/// What `ui.panel` and `ui.state` report.
 pub fn state(app: &MyAppApp) -> Value {
     let columns = &app.columns;
     json!({
-        "tools_side": "right",
+        "tools_side": if columns.arrangement.side_of(PanelId::Tools) == Side::Left { "left" } else { "right" },
         "tools_open": columns.is_open(PanelId::Tools),
         "notes_open": columns.is_open(PanelId::Notes),
         "rail_side": "left",
@@ -660,6 +698,7 @@ pub fn state(app: &MyAppApp) -> Value {
         "page_bar_open": columns.page_bar,
         "side_open": columns.side().is_some(),
         "side_panel": columns.side().map(|r| format!("{r:?}")),
+        "arrangement": columns.arrangement,
         "left_width": columns.width(Side::Left),
         "right_width": columns.width(Side::Right),
     })
@@ -692,12 +731,12 @@ pub(crate) fn panel_visible(app: &MyAppApp, panel: LeftPanel) -> bool {
 
 /// Whether the left column is open, on any of its panels.
 pub(crate) fn left_sidebar_open(app: &MyAppApp) -> bool {
-    app.columns.left.is_some()
+    app.left_panel().is_some()
 }
 
 /// Closes the left column when it is open, else opens it on the page thumbnails.
 pub(crate) fn toggle_left_sidebar(app: &mut MyAppApp) {
-    match app.columns.left.filter(|_| left_sidebar_open(app)) {
+    match app.left_panel() {
         Some(panel) => close_side_panel(app, panel),
         None => app.choose_right_panel(Some(RightPanel::Pages)),
     }
@@ -736,17 +775,17 @@ mod tests {
     #[test]
     fn each_column_shows_one_panel() {
         let mut columns = Columns::default();
-        assert_eq!(columns.shown(2000.0, true, true, true), (None, None), "both columns start closed");
+        assert_eq!(columns.shown(2000.0, true, true), (None, None), "both columns start closed");
         columns.set_open(PanelId::Pages, true);
         columns.set_open(PanelId::Comments, true);
         columns.set_open(PanelId::Tools, true);
         columns.set_open(PanelId::Notes, true);
-        assert_eq!(columns.shown(2000.0, true, true, true), (Some(PanelId::Comments), Some(PanelId::Notes)));
+        assert_eq!(columns.shown(2000.0, true, true), (Some(PanelId::Comments), Some(PanelId::Notes)));
         assert!(!columns.is_open(PanelId::Pages) && !columns.is_open(PanelId::Tools));
         // Closing a panel that is not the open one closes nothing.
         columns.set_open(PanelId::Pages, false);
         columns.set_open(PanelId::Tools, false);
-        assert_eq!(columns.shown(2000.0, true, true, true), (Some(PanelId::Comments), Some(PanelId::Notes)));
+        assert_eq!(columns.shown(2000.0, true, true), (Some(PanelId::Comments), Some(PanelId::Notes)));
     }
 
     #[test]
@@ -754,18 +793,21 @@ mod tests {
         let mut columns = Columns::default();
         columns.set_open(PanelId::Tools, true);
         columns.set_open(PanelId::Pages, true);
-        assert_eq!(columns.shown(600.0, true, true, true), (Some(PanelId::Pages), None));
+        assert_eq!(columns.shown(600.0, true, true), (Some(PanelId::Pages), None));
         columns.set_open(PanelId::Notes, true);
-        assert_eq!(columns.shown(600.0, true, true, true), (None, Some(PanelId::Notes)));
+        assert_eq!(columns.shown(600.0, true, true), (None, Some(PanelId::Notes)));
         // Both come back with the room.
-        assert_eq!(columns.shown(2000.0, true, true, true), (Some(PanelId::Pages), Some(PanelId::Notes)));
+        assert_eq!(columns.shown(2000.0, true, true), (Some(PanelId::Pages), Some(PanelId::Notes)));
     }
 
     #[test]
     fn hostile_saved_columns_are_read_within_limits() {
-        let saved = json!({ "left": "Notes", "right": "tools", "left_width": 1e30, "right_width": -5.0 });
+        let saved = json!({
+            "left": "Notes", "right": "tools", "left_width": 1e30, "right_width": -5.0,
+            "arrangement": { "left": ["pages", "pages", "nonsense", 5], "top": "none", "right_panels": ["document"] },
+        });
         let columns = serde_json::from_value::<Columns>(saved).unwrap().checked();
-        assert_eq!(columns.left, None);
+        assert!(columns.left.is_none_or(|panel| columns.arrangement.side_of(panel) == Side::Left));
         assert!(WIDTHS.contains(&columns.width(Side::Left)) && WIDTHS.contains(&columns.width(Side::Right)));
         for columns in [[None, None], [Some((PanelId::Pages, 300.0)), None], [Some((PanelId::Pages, 300.0)), Some((PanelId::Tools, 300.0))]] {
             assert!(frames(columns).layout().validate().is_ok());

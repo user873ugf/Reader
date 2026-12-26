@@ -32,6 +32,11 @@ pub const EARLIER_DEFAULTS: (&str, &str) = ("gelo", "meia-noite");
 /// The accent choice that leaves each theme its own accent.
 pub const OWN_ACCENT: &str = "theme";
 
+/// The accent without a colour: light gray on the dark themes, dark gray on the light ones.
+const NEUTRAL_ACCENT: &str = "neutral";
+/// [`NEUTRAL_ACCENT`] on a light theme.
+const NEUTRAL_ON_LIGHT: [u8; 3] = [0x3c, 0x3f, 0x45];
+
 /// The id prefix of a theme the person made.
 pub const CUSTOM_PREFIX: &str = "custom:";
 /// The most themes the person can keep.
@@ -99,7 +104,7 @@ const BASES: [Base; 4] = [
     Base {
         id: "white",
         dark: false,
-        accent: "oxblood",
+        accent: NEUTRAL_ACCENT,
         window: [0xf4, 0xf6, 0xf9],
         canvas: [0xf4, 0xf6, 0xf9],
         panel: [0xff, 0xff, 0xff],
@@ -113,29 +118,29 @@ const BASES: [Base; 4] = [
     Base {
         id: "gray",
         dark: true,
-        accent: "oxblood",
+        accent: NEUTRAL_ACCENT,
         window: [0x18, 0x18, 0x18],
-        canvas: [0x18, 0x18, 0x18],
+        canvas: [0x12, 0x12, 0x12],
         panel: [0x1e, 0x1e, 0x1e],
-        raised: [0x24, 0x24, 0x24],
-        hover: [0x2a, 0x2a, 0x2a],
-        pressed: [0x32, 0x32, 0x32],
-        text: [0xe8, 0xe8, 0xe8],
-        muted: [0xa6, 0xa6, 0xa6],
+        raised: [0x23, 0x23, 0x23],
+        hover: [0x27, 0x27, 0x27],
+        pressed: [0x2d, 0x2d, 0x2d],
+        text: [0xd2, 0xd2, 0xd2],
+        muted: [0x9a, 0x9a, 0x9a],
         faint: [0x71, 0x71, 0x71],
     },
     Base {
         id: "graphite",
         dark: true,
-        accent: "oxblood",
-        window: [0x10, 0x10, 0x10],
-        canvas: [0x13, 0x13, 0x13],
+        accent: NEUTRAL_ACCENT,
+        window: [0x11, 0x11, 0x11],
+        canvas: [0x0b, 0x0b, 0x0b],
         panel: [0x17, 0x17, 0x17],
         raised: [0x1d, 0x1d, 0x1d],
         hover: [0x24, 0x24, 0x24],
         pressed: [0x2c, 0x2c, 0x2c],
-        text: [0xec, 0xec, 0xec],
-        muted: [0xa3, 0xa3, 0xa3],
+        text: [0xd2, 0xd2, 0xd2],
+        muted: [0x98, 0x98, 0x98],
         faint: [0x6b, 0x6b, 0x6b],
     },
     Base {
@@ -155,7 +160,8 @@ const BASES: [Base; 4] = [
 ];
 
 /// The accents the neutral themes wear: the id the settings keep and the colour.
-const ACCENTS: [(&str, [u8; 3]); 11] = [
+const ACCENTS: [(&str, [u8; 3]); 12] = [
+    (NEUTRAL_ACCENT, [0xc6, 0xc6, 0xc6]),
     ("oxblood", [0x98, 0x34, 0x34]),
     ("amber", [0xe7, 0x82, 0x0d]),
     ("rust", [0xc2, 0x41, 0x0c]),
@@ -437,7 +443,7 @@ fn name_of(id: &str) -> Option<&'static str> {
         "papel-frio" => tl!("Cool paper"),
         "meia-noite" => tl!("Midnight"),
         "ardosia" => tl!("Slate"),
-        "grafite" => tl!("Graphite"),
+        "grafite" => tl!("Cool graphite"),
         "oceano" => tl!("Ocean"),
         "indigo" => tl!("Indigo"),
         _ => return None,
@@ -448,6 +454,7 @@ fn name_of(id: &str) -> Option<&'static str> {
 fn accent_name(id: &str) -> Option<&'static str> {
     Some(match id {
         OWN_ACCENT => tl!("The theme's own"),
+        NEUTRAL_ACCENT => tl!("No colour"),
         "oxblood" => tl!("Oxblood"),
         "amber" => tl!("Amber"),
         "rust" => tl!("Rust red"),
@@ -626,8 +633,19 @@ fn readable_on(colour: [u8; 3], end: [u8; 3], surfaces: &[[u8; 3]], least: f32) 
 fn base_json(b: &Base, accent: [u8; 3]) -> serde_json::Value {
     const LINE_CONTRAST: f32 = 3.0;
     let end = if b.dark { [0xff; 3] } else { [0; 3] };
-    let selected = mix(b.panel, accent, if b.dark { 0.3 } else { 0.12 });
-    let soft = mix(b.panel, accent, if b.dark { 0.38 } else { 0.16 });
+    // The lines stay close to the surfaces they part: the surfaces' own shades do most of it.
+    let quiet = |t: f32| hex(mix(b.panel, if b.dark { end } else { b.text }, t));
+    // An accent without a colour is as light as the text: far less of it marks a choice.
+    let colourless = accent.iter().max() == accent.iter().min() || accent == NEUTRAL_ON_LIGHT;
+    let (selected, soft, edge) = match (b.dark, colourless) {
+        (true, true) => (0.11, 0.14, 0.2),
+        (true, false) => (0.24, 0.3, 0.42),
+        (false, true) => (0.08, 0.1, 0.18),
+        (false, false) => (0.12, 0.16, 0.3),
+    };
+    let edge = hex(mix(b.panel, accent, edge));
+    let selected = mix(b.panel, accent, selected);
+    let soft = mix(b.panel, accent, soft);
     let surfaces = [b.window, b.canvas, b.panel, b.raised, b.hover, b.pressed, selected, soft];
     let text = |colour| hex(readable_on(colour, end, &surfaces, MIN_CONTRAST + 0.1));
     let (white, black) = ([0xff; 3], [0x12; 3]);
@@ -641,8 +659,11 @@ fn base_json(b: &Base, accent: [u8; 3]) -> serde_json::Value {
         "surface.panel": hex(b.panel),
         "surface.raised": hex(b.raised),
         "surface.sunken": hex(if b.dark { b.window } else { b.panel }),
-        "line.border": hex(mix(b.panel, if b.dark { end } else { b.text }, 0.17)),
-        "line.divider": hex(mix(b.panel, if b.dark { end } else { b.text }, 0.09)),
+        "line.border": quiet(0.08),
+        "line.divider": quiet(0.045),
+        "line.control_edge": quiet(0.1),
+        "line.frame": quiet(0.045),
+        "accent.border": edge,
         "line.focus": hex(readable_on(accent, end, &surfaces, LINE_CONTRAST + 0.1)),
         "state.hover": hex(b.hover),
         "state.pressed": hex(b.pressed),
@@ -660,7 +681,11 @@ fn base_json(b: &Base, accent: [u8; 3]) -> serde_json::Value {
 /// The accent the neutral theme `b` wears with `accent` chosen.
 fn accent_of(b: &Base, accent: &str) -> [u8; 3] {
     let find = |id: &str| ACCENTS.iter().find(|(known, _)| *known == id).map(|(_, colour)| *colour);
-    find(accent).or_else(|| find(b.accent)).unwrap_or(ACCENTS[0].1)
+    let chosen = if find(accent).is_some() { accent } else { b.accent };
+    if chosen == NEUTRAL_ACCENT && !b.dark {
+        return NEUTRAL_ON_LIGHT;
+    }
+    find(chosen).unwrap_or(ACCENTS[0].1)
 }
 
 /// The colours of one mode as the theme format writes them.
@@ -718,22 +743,84 @@ fn colours_of(id: &str, accent: &str, custom: &[CustomTheme]) -> Option<([u8; 3]
     custom.iter().find(|t| t.id() == id).map(|t| (t.accent, custom_json(t)))
 }
 
+/// The colours a small picture of a theme is drawn in.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct Swatch {
+    pub window: [u8; 3],
+    pub panel: [u8; 3],
+    pub raised: [u8; 3],
+    pub line: [u8; 3],
+    pub text: [u8; 3],
+    pub muted: [u8; 3],
+    pub accent: [u8; 3],
+}
+
+/// The colours of the theme `id` with `accent` chosen; `None` for an id no theme has.
+pub(crate) fn swatch(id: &str, accent: &str, custom: &[CustomTheme]) -> Option<Swatch> {
+    let (accent, colours) = colours_of(id, accent, custom)?;
+    let window = rgb(colours.get("surface.background")?.as_str()?);
+    let colour = |token: &str, usually| colours.get(token).and_then(serde_json::Value::as_str).filter(|c| c.len() == 7).map_or(usually, rgb);
+    let panel = colour("surface.panel", window);
+    let text = colour("text.normal", if is_dark(window) { [0xff; 3] } else { [0; 3] });
+    Some(Swatch {
+        window,
+        panel,
+        raised: colour("surface.raised", panel),
+        line: mix(panel, text, 0.12),
+        text,
+        muted: colour("text.muted", mix(text, window, 0.4)),
+        accent: colour("accent.solid", accent),
+    })
+}
+
+fn is_dark(colour: [u8; 3]) -> bool {
+    colour.iter().map(|c| u32::from(*c)).sum::<u32>() < 384
+}
+
+/// The colour of accent `id`, `None` for the theme's own.
+pub(crate) fn accent_colour(id: &str) -> Option<[u8; 3]> {
+    ACCENTS.iter().find(|(known, _)| *known == id).map(|(_, colour)| *colour)
+}
+
 /// The theme the window wears with `light` and `dark` chosen, either of them MyApp's or one of `custom`, and the accent
 /// `accent` on the neutral ones: unknown ids stand for the defaults. `None` only if the pairing could not be built.
 pub fn theme(light: &str, dark: &str, accent: &str, custom: &[CustomTheme]) -> Option<Arc<ThemeDef>> {
-    // The window asks every frame: a pairing is built once and kept while it is chosen.
-    type Chosen = (String, String, String, Vec<CustomTheme>);
-    static LAST: Mutex<Option<(Chosen, Arc<ThemeDef>)>> = Mutex::new(None);
-    let mut last = LAST.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+    static LAST: Kept = Mutex::new(None);
+    kept(&LAST, light, dark, accent, custom, false)
+}
+
+/// [`theme`] for the library's shelf: the books lie on the page itself, with no card behind them.
+pub(crate) fn shelf_theme(light: &str, dark: &str, accent: &str, custom: &[CustomTheme]) -> Option<Arc<ThemeDef>> {
+    static LAST: Kept = Mutex::new(None);
+    kept(&LAST, light, dark, accent, custom, true)
+}
+
+/// A pairing's choices: light, dark, accent and the person's own themes.
+type Chosen = (String, String, String, Vec<CustomTheme>);
+/// The pairing built last. The window asks every frame: a pairing is built once and kept while it is chosen.
+type Kept = Mutex<Option<(Chosen, Arc<ThemeDef>)>>;
+
+fn kept(last: &Kept, light: &str, dark: &str, accent: &str, custom: &[CustomTheme], shelf: bool) -> Option<Arc<ThemeDef>> {
+    let mut last = last.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
     if let Some(((l, d, a, own), def)) = last.as_ref()
         && (l.as_str(), d.as_str(), a.as_str(), own.as_slice()) == (light, dark, accent, custom)
     {
         return Some(Arc::clone(def));
     }
     let (light_id, dark_id) = (known(light, false, custom), known(dark, true, custom));
-    let (light_mode, dark_mode) = (colours_of(&light_id, accent, custom)?, colours_of(&dark_id, accent, custom)?);
+    let (mut light_mode, mut dark_mode) = (colours_of(&light_id, accent, custom)?, colours_of(&dark_id, accent, custom)?);
+    if shelf {
+        for (_, mode) in [&mut light_mode, &mut dark_mode] {
+            if let Some(page) = mode.get("surface.background").cloned() {
+                for token in ["surface.raised", "surface.sunken", "line.border", "line.frame"] {
+                    mode[token] = page.clone();
+                }
+            }
+        }
+    }
     let own = [&light_id, &dark_id].into_iter().any(|id| id.starts_with(CUSTOM_PREFIX));
     let key = if own { "custom".to_owned() } else { format!("{light_id}.{dark_id}.{}", known_accent(accent)) };
+    let key = if shelf { format!("shelf.{key}") } else { key };
     let def = Arc::new(build_from(&key, light_mode, dark_mode.1)?);
     *last = Some(((light.to_owned(), dark.to_owned(), accent.to_owned(), custom.to_vec()), Arc::clone(&def)));
     Some(def)

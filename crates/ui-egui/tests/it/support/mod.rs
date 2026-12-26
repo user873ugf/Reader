@@ -289,7 +289,9 @@ pub fn menu_row<'h>(h: &'h Harness<'static, MyAppApp>, label: &str) -> egui_kitt
 pub fn outside_menus<'h>(h: &'h Harness<'static, MyAppApp>, label: &str) -> egui_kittest::Node<'h> {
     use egui_kittest::kittest::Queryable;
     let label = label.to_owned();
-    h.get_by(move |n| n.role() != egui::accesskit::Role::MenuItem && n.label().as_deref() == Some(label.as_str()))
+    h.get_by(move |n| {
+        !matches!(n.role(), egui::accesskit::Role::MenuItem | egui::accesskit::Role::Tooltip) && n.label().as_deref() == Some(label.as_str())
+    })
 }
 
 /// Whether the test `name` must skip because the interface fonts lack a glyph for a character it

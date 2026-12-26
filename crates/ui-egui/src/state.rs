@@ -97,6 +97,8 @@ pub enum QuickTool {
     /// Edit ▸ Column Select: drag a rectangle to select only the text inside it (#740). The
     /// Select tool does the same while Alt/Option is held at the start of a drag.
     ColumnSelect,
+    /// Edit ▸ Quote passages: the words a drag selects go into the book's note as a citation.
+    Cite,
 }
 
 /// Delete pages: the document and pages (0-based) the confirmation would delete, and the
@@ -164,7 +166,12 @@ impl DocumentCopyJob {
                 None => CopyPage::ToRead,
             })
             .collect();
-        DocumentCopyJob { pages, span: None, bytes: doc.bytes.clone(), password: doc.password.as_deref().map(std::sync::Arc::from) }
+        DocumentCopyJob {
+            pages,
+            span: None,
+            bytes: doc.paper().map_or_else(|| doc.bytes.clone(), |_| doc.shown().clone()),
+            password: doc.password.as_deref().map(std::sync::Arc::from),
+        }
     }
 
     /// A copy of the reading-order text `span` covers: its pages as [`Self::of`] takes them, every

@@ -23,6 +23,8 @@ pub fn thumbnails(ctx: &egui::Context) -> Thumbnails<u64> {
 /// Where the covers of the books shown come from: each book's key with its file.
 pub struct Covers {
     pub files: HashMap<u64, String>,
+    /// The covers the person chose: the picture, and a number that changes with it.
+    pub own: HashMap<u64, (PathBuf, u64)>,
     /// The folder covers are kept in; `None` keeps them in memory only.
     pub cache: Option<PathBuf>,
 }
@@ -35,14 +37,19 @@ impl Covers {
 
 impl ThumbSource<u64> for Covers {
     fn revision(&self, key: &u64, _: &ThumbRequest) -> Revision {
-        // The key already changes with the file.
-        Revision::of(key)
+        // The key already changes with the file; a cover of the person's own changes by itself.
+        Revision::of(&(*key, self.own.get(key).map(|(_, stamp)| *stamp)))
     }
 
     fn render(&self, key: &u64, _: &ThumbRequest) -> ThumbRender {
         let Some(path) = self.files.get(key).cloned() else { return ThumbRender::Blank };
         let cached = self.cached(*key);
+        let own = self.own.get(key).map(|(file, _)| file.clone());
         ThumbRender::Later(Box::new(move |cancel| {
+            // A cover whose picture is gone falls back to the book's first page.
+            if let Some(image) = own.as_ref().and_then(|file| load(file)) {
+                return Ok(LoadedPicture::Image(image));
+            }
             if let Some(image) = cached.as_ref().and_then(|file| load(file)) {
                 return Ok(LoadedPicture::Image(image));
             }
@@ -71,7 +78,7 @@ fn load(file: &std::path::Path) -> Option<egui::ColorImage> {
 }
 
 /// Keeps `image` in `file`; a cover that can't be kept is drawn again next time.
-fn store(file: &std::path::Path, image: &egui::ColorImage) {
+pub(super) fn store(file: &std::path::Path, image: &egui::ColorImage) {
     let Some(dir) = file.parent() else { return };
     if std::fs::create_dir_all(dir).is_err() {
         return;

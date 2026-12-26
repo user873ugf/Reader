@@ -1,0 +1,20 @@
+[package]
+name = "myapp-paper"
+description = "Sets a book's pages anew for reading: its own type, spacing and margins, each page keeping its text"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+myapp-cos = { workspace = true }
+myapp-edit = { workspace = true }
+myapp-fonts = { workspace = true }
+myapp-model = { workspace = true }
+serde = { workspace = true }
+skrifa = "0.44"
+
+[dev-dependencies]
+myapp-render = { workspace = true }

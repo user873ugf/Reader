@@ -82,6 +82,7 @@ pub struct Document {
     pub edit_notices: Vec<EditNotice>,
     /// Which parts of pictures with transparency show, for picking them ([`Document::image_shows_at`]).
     pub(crate) alpha: crate::image_alpha::AlphaCache,
+    pub(crate) paper: crate::paper::PaperView,
 }
 
 /// Something the last successful edit did that the user should hear about, never left silent

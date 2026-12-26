@@ -51,6 +51,14 @@ pub fn parse(value: &str) -> Result<Option<f32>, String> {
     valid(percent / 100.0).map(Some).ok_or_else(|| format!("ui-scale must be between {}% and {}%", (MIN * 100.0).round(), (MAX * 100.0).round()))
 }
 
+/// The next of the [`PRESETS`] above or below `now`; `None` past the last one.
+pub fn step(now: f32, larger: bool) -> Option<f32> {
+    let now = percent(now);
+    let mut sizes = PRESETS.iter().map(|p| u32::from(*p));
+    let next = if larger { sizes.find(|p| *p > now) } else { sizes.rev().find(|p| *p < now) };
+    next.map(|p| p as f32 / 100.0)
+}
+
 /// The percentage a factor shows as.
 pub fn percent(factor: f32) -> u32 {
     // In MIN..=MAX (every factor here went through `valid`, or is 1.0), so the cast can't overflow.

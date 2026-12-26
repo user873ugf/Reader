@@ -53,6 +53,12 @@ fn own_face(platform: FontPolicyPlatform, name: &str, bytes: &'static [u8]) -> F
 /// (none without `CRAFT_FONTS_DIR`) and installed system fonts on demand, unless
 /// `MYAPP_SYSTEM_FONTS=0`. Install it with [`UiFonts::install`] when the language changes.
 pub fn ui_fonts(lang: Lang) -> UiFonts<'static> {
+    ui_fonts_led_by(lang, None)
+}
+
+/// [`ui_fonts`] with the person's own typeface ahead of Inter: its regular, medium and semibold faces. Inter still draws what
+/// it lacks.
+pub(crate) fn ui_fonts_led_by(lang: Lang, chosen: Option<[FontData; 3]>) -> UiFonts<'static> {
     let platform = current_platform();
     let proportional = FontRef::proportional();
     let monospace = FontRef::monospace();
@@ -62,7 +68,14 @@ pub fn ui_fonts(lang: Lang) -> UiFonts<'static> {
     let system_fonts_off = std::env::var_os("MYAPP_SYSTEM_FONTS").is_some_and(|v| v == "0");
     let mut emoji = Emoji::default();
     emoji.monochrome = noto_emoji();
-    let fonts = UiFonts::new(&SCRIPTS)
+    let mut fonts = UiFonts::new(&SCRIPTS);
+    if let Some([regular, middle, strong]) = chosen {
+        fonts = fonts
+            .app_face("Chosen", regular, std::slice::from_ref(&proportional))
+            .app_face("Chosen-Medium", middle, std::slice::from_ref(&medium))
+            .app_face("Chosen-SemiBold", strong, std::slice::from_ref(&semibold));
+    }
+    let fonts = fonts
         .app_face("JetBrainsMono", own_face(platform, "JetBrainsMono", JETBRAINS_MONO), std::slice::from_ref(&monospace))
         .app_face("Inter", own_face(platform, "Inter", myapp_fonts::INTER_REGULAR), &[proportional.clone(), monospace.clone()])
         .app_face("Inter-Medium", own_face(platform, "Inter-Medium", INTER_MEDIUM), std::slice::from_ref(&medium))

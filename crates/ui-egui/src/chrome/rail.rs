@@ -1,98 +1,68 @@
-//! The icon rail at the window's left edge: the panels of the left column on top, the page's tools below them.
+//! The icon rails at the window's edges: the buttons of the functions the person keeps on each side
+//! ([`Arrangement`](super::functions::Arrangement)), with the page's tools between them.
 
-use std::num::NonZeroU8;
-
-use craft::behavior::IconId;
-use craft::keymap::CommandRef;
-use craft::ui::bars::{Bar, BarKind};
-use craft::ui::buttons::IconButton;
-use craft::ui::contract::{PopupKind, Props as _, Show as _, ShowContainer as _, Trigger};
+use craft::ui::contract::ShowContainer as _;
 use craft::ui::layout_components::Stack;
-use craft::ui::menu::{Menu, MenuItem};
 use craft::ui::runtime::env::Env;
-use egui::Ui;
+use egui::{Rect, Ui};
 
-use crate::side_panels::{LEFT, PanelId, panel_shows, side_icon, side_label};
-use crate::{Mode, MyAppApp, RightPanel};
+use super::functions::{self, Bar, Face, Function};
+use crate::side_panels::PanelId;
+use crate::{Mode, MyAppApp};
 
-/// The panels with a button of their own; the rest of [`LEFT`] are in the More menu.
-const BUTTONS: usize = 4;
-/// Their rows: one each, and the More menu's.
-const ROWS: NonZeroU8 = NonZeroU8::MIN.saturating_add(BUTTONS as u8);
+/// Whether the rail of `bar` has anything to show: buttons, or the page's tools.
+pub(super) fn visible(app: &MyAppApp, bar: Bar) -> bool {
+    // A document that hides the window's controls keeps the tools on its pages.
+    app.active.is_some()
+        && !(app.mode == Mode::AllTools && app.all_tools_full)
+        && app.columns.is_open(PanelId::Toolbar)
+        && app.columns.arrangement.list(bar).iter().any(|function| shows(app, *function))
+}
 
-/// Whether the rail has anything to show: a document's panels, or its tools.
-pub(super) fn visible(app: &MyAppApp) -> bool {
-    app.active.is_some() && !(app.mode == Mode::AllTools && app.all_tools_full) && (tools(app) || panels(app)) && {
-        // A document that hides the window's controls keeps the tools on its pages.
-        app.columns.is_open(PanelId::Toolbar)
+fn shows(app: &MyAppApp, function: Function) -> bool {
+    if function == Function::QuickTools {
+        let organizing = app.active.and_then(|index| app.views.get(index)).is_some_and(|view| view.organize);
+        !app.hotbar_hidden() && !organizing
+    } else {
+        !app.hidden_interface().window_ui
     }
 }
 
-fn panels(app: &MyAppApp) -> bool {
-    !app.hidden_interface().window_ui
-}
-
-fn tools(app: &MyAppApp) -> bool {
-    let organizing = app.active.and_then(|index| app.views.get(index)).is_some_and(|view| view.organize);
-    !app.hotbar_hidden() && !organizing
-}
-
-fn command(panel: RightPanel) -> CommandRef {
-    CommandRef::with_params(crate::menus::PANEL, serde_json::json!({ "panel": PanelId::from(panel).name() }))
-}
-
-/// Shows the rail in the room of `ui`.
-pub(super) fn show(app: &mut MyAppApp, ui: &mut Ui) {
+/// Shows the rail of `bar` in the room of `ui`: the buttons before the page's tools from the top, those after them at the
+/// foot, and the tools in the middle of the room between.
+pub(super) fn show(app: &mut MyAppApp, ui: &mut Ui, bar: Bar) {
+    let (button, gap, pad) = {
+        let tokens = &Env::of(ui).tokens;
+        (tokens.size.rail.button, tokens.space.gap.tight, tokens.space.pad.control)
+    };
     let rect = ui.max_rect();
-    let mut ui = ui.new_child(egui::UiBuilder::new().max_rect(rect).layout(egui::Layout::top_down(egui::Align::Center)));
-    let ui = &mut ui;
-    if panels(app) {
-        // An options bar on its side: its buttons take a toolbar's icon size and the arrow keys move along them.
-        Bar::new(tl!("Panels"), BarKind::Options).rows(ROWS).show(ui, |ui, _| {
-            for panel in LEFT.into_iter().take(BUTTONS).filter_map(PanelId::side) {
-                let button = IconButton::command(IconId::new(side_icon(panel)), command(panel));
-                button.label(side_label(panel)).selected(panel_shows(app, panel)).show(ui);
-            }
-            more(app, ui);
-        });
-        let [r, g, b, a] = Env::of(ui).tokens.color.line.divider.0;
-        let line = egui::Stroke::new(1.0, egui::Color32::from_rgba_unmultiplied(r, g, b, a));
-        ui.painter().hline(rect.x_range(), ui.cursor().top(), line);
-    }
-    if tools(app) {
-        // The tools take the rest of the window's height: they scroll in it and the rail's foot stays in view.
-        let rest = rect.with_min_y(ui.cursor().top().min(rect.bottom()));
-        Stack::new().show_at(ui, rest, |ui, _| crate::hotbar::show_rail(app, ui));
+    let list: Vec<Function> = app.columns.arrangement.list(bar).iter().copied().filter(|function| shows(app, *function)).collect();
+    let tools = list.iter().position(|function| *function == Function::QuickTools);
+    let (above, below) = match tools {
+        Some(at) => (&list[..at], &list[at + 1..]),
+        None => (list.as_slice(), &[][..]),
+    };
+    let height = |count: usize| if count == 0 { 0.0 } else { count as f32 * (button + gap) - gap + 2.0 * pad };
+    let top = Rect::from_min_size(rect.min, egui::vec2(rect.width(), height(above.len())));
+    let foot = rect.with_min_y((rect.bottom() - height(below.len())).max(top.bottom()));
+    buttons(app, ui, top, above, (button, gap, pad));
+    buttons(app, ui, foot, below, (button, gap, pad));
+    if tools.is_some() {
+        let room = Rect::from_min_max(top.left_bottom(), foot.right_top()).shrink2(egui::vec2(0.0, gap));
+        Stack::new().show_at(ui, room, |ui, _| crate::hotbar::show_rail(app, ui));
     }
 }
 
-/// The panels without a button of their own, with a mark on the ones the document has something for.
-fn more(app: &MyAppApp, ui: &mut Ui) {
-    // The Accessibility Checker is listed once the document has a report, and Compare while it shows; their commands
-    // open them.
-    let checked = app.active_ids().is_some_and(|(_, id)| app.a11y.report.as_ref().is_some_and(|(doc, _)| *doc == id));
-    let listed: Vec<RightPanel> = LEFT
-        .into_iter()
-        .skip(BUTTONS)
-        .filter_map(PanelId::side)
-        .filter(|panel| match panel {
-            RightPanel::Accessibility => checked || panel_shows(app, *panel),
-            RightPanel::Compare => panel_shows(app, *panel),
-            _ => true,
-        })
-        .collect();
-    let open = listed.iter().any(|panel| panel_shows(app, *panel));
-    let marked = listed.iter().any(|panel| crate::commands::catalog::has_content(app, *panel));
-    let label = if marked { tl!("More panels, with content") } else { tl!("More panels") };
-    let button = IconButton::new(IconId::new("more")).label(label).selected(open).popup(PopupKind::Menu).show(ui);
-    if marked {
-        let radius = ui.spacing().item_spacing.x.min(6.0) / 2.0;
-        let at = button.response.rect.right_top() + egui::vec2(-2.0 * radius, 2.0 * radius);
-        ui.painter().circle_filled(at, radius, ui.visuals().hyperlink_color);
+/// The buttons of `functions` down the middle of `rect`.
+fn buttons(app: &mut MyAppApp, ui: &mut Ui, rect: Rect, functions: &[Function], (button, gap, pad): (f32, f32, f32)) {
+    if functions.is_empty() {
+        return;
     }
-    Menu::new(tl!("More panels")).opened_by(&button.response, Trigger::Press).show(ui, |ui, _| {
-        for panel in &listed {
-            MenuItem::command(command(*panel)).label(side_label(*panel)).show(ui);
-        }
-    });
+    let room = Rect::from_center_size(rect.center(), egui::vec2(button, rect.height() - 2.0 * pad));
+    let layout = egui::Layout::top_down(egui::Align::Center);
+    let mut ui = ui.new_child(egui::UiBuilder::new().id_salt(("rail", functions.len(), rect.top() as i32)).max_rect(room).layout(layout));
+    ui.spacing_mut().item_spacing.y = gap;
+    for function in functions {
+        functions::button(app, &mut ui, *function, Face::Icon);
+    }
 }

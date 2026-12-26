@@ -37,6 +37,7 @@ pub(crate) fn open_over<D: StackDialog>(app: &mut MyAppApp, dialog: D) -> Dialog
 /// The windows the app keeps beside the host: movable, so the page under them stays in view.
 fn windows(app: &mut MyAppApp, ui: &mut egui::Ui) {
     app.show_preferences(ui);
+    app.show_paper_editor(ui);
     app.show_shortcuts(ui);
     app.password_pass(ui);
     crate::workflows::js_dialogs::show(app, ui);
@@ -53,6 +54,8 @@ fn windows(app: &mut MyAppApp, ui: &mut egui::Ui) {
 fn results(app: &mut MyAppApp, ctx: &egui::Context) {
     // Dialogs.
     app.rename_pass(ctx);
+    #[cfg(not(target_arch = "wasm32"))]
+    app.book_rename_pass(ctx);
     app.properties_pass(ctx);
     app.page_dialogs_pass(ctx);
 

@@ -28,6 +28,8 @@ use craft::ui::text::TextField;
 use craft::window::policy::TitleBarPref;
 use egui::Ui;
 
+mod look;
+
 use crate::MyAppApp;
 use crate::canvas::{Fit, PageDisplay, ViewDefaults};
 use crate::colour_picker::PickerHost;
@@ -260,6 +262,8 @@ struct PrefsDraft {
     /// The theme being made; not a setting.
     new_theme: crate::themes::CustomTheme,
     reading_colors: myapp_render::ReadingColors,
+    /// How the default profile sets the text, when it does.
+    reading_text: Option<myapp_engine::paper_text::PaperText>,
     // The picker stays editable even when the custom palette currently equals a preset.
     custom_reading_colors: bool,
     reading_profiles: Vec<crate::reading::ReadingProfile>,
@@ -309,7 +313,8 @@ impl PrefsDraft {
             custom_themes: app.custom_themes.clone(),
             new_theme: crate::themes::CustomTheme::starter(false),
             reading_colors: app.reading_colors,
-            custom_reading_colors: crate::reading::id_of(&app.reading_profiles, app.reading_colors).is_none(),
+            reading_text: app.reading_text.clone(),
+            custom_reading_colors: crate::reading::id_of(&app.reading_profiles, app.reading_colors, app.reading_text.as_ref()).is_none(),
             reading_profiles: app.reading_profiles.clone(),
             new_profile_name: String::new(),
             reflow: app.reflow_style,
@@ -361,6 +366,7 @@ impl PrefsDraft {
             custom_themes: Vec::new(),
             new_theme: crate::themes::CustomTheme::starter(false),
             reading_colors: Default::default(),
+            reading_text: None,
             custom_reading_colors: false,
             reading_profiles: Vec::new(),
             new_profile_name: String::new(),
@@ -473,7 +479,7 @@ impl MyAppApp {
 }
 
 /// The size the settings window opens at until the user resizes it: room for the row of tabs and one column of cards.
-const WINDOW_SIZE: egui::Vec2 = egui::vec2(760.0, 720.0);
+const WINDOW_SIZE: egui::Vec2 = egui::vec2(820.0, 720.0);
 /// The least size the settings window may be resized to.
 const WINDOW_MIN_SIZE: egui::Vec2 = egui::vec2(480.0, 360.0);
 
@@ -510,8 +516,8 @@ impl SettingsTab {
     /// The tab that shows page `page` (the id its `PageSpec` has); General for a page no tab names.
     pub(crate) fn holding(page: &str) -> Self {
         match page {
-            "appearance" | THEME_MAKER_PAGE | CUSTOM_THEMES_PAGE => Self::Appearance,
-            READING_PAGE | PROFILES_PAGE | REFLOW_PAGE => Self::Reading,
+            "appearance" | TEXT_PAGE | COLUMNS_PAGE | THEME_MAKER_PAGE | CUSTOM_THEMES_PAGE => Self::Appearance,
+            READING_PAGE | PROFILES_PAGE | PAPER_PAGE | REFLOW_PAGE => Self::Reading,
             "documents" => Self::Documents,
             // Notes are kept beside the library's books, so their look is set on the Library tab too.
             LIBRARY_PAGE | NOTES_PAGE => Self::Library,
@@ -531,6 +537,9 @@ pub(crate) const LIBRARY_PAGE: &str = "library";
 pub(crate) const NOTES_PAGE: &str = "notes";
 /// The id of the About tab's page.
 const ABOUT_PAGE: &str = "about";
+/// The Appearance tab's pages for the interface's size and text, and for its columns.
+const TEXT_PAGE: &str = "interface_text";
+const COLUMNS_PAGE: &str = "columns";
 /// The Appearance tab's pages for the person's own themes: making one, and the saved ones.
 const THEME_MAKER_PAGE: &str = "theme_maker";
 const CUSTOM_THEMES_PAGE: &str = "custom_themes";
@@ -538,12 +547,17 @@ const CUSTOM_THEMES_PAGE: &str = "custom_themes";
 const READING_PAGE: &str = "reading";
 const PROFILES_PAGE: &str = "reading_profiles";
 const REFLOW_PAGE: &str = "reflow";
+/// How pages are set again: opens the template editor.
+const PAPER_PAGE: &str = "paper";
 
 /// What one pass of the settings window did.
 struct WindowOutput {
     closed: bool,
     pick_color: Option<craft::ui::runtime::requests::ColorRequest>,
 }
+
+/// The colour quotes start from once they don't follow the theme.
+const QUOTE: [u8; 3] = [0x6f, 0x9f, 0xc8];
 
 /// The settings window for one pass: the row of tabs, then the search and the cards of the tab's pages (of every
 /// page while the search has text), with OK under them. Each change applies as it is made; Escape and OK close the
@@ -758,15 +772,7 @@ fn theme_mode_table<'a>() -> Table<'a, ModeChoice> {
 }
 
 /// The themes of one kind, for a choice row.
-fn theme_entries(themes: &[(String, String)]) -> Vec<Entry<&str>> {
-    themes.iter().map(|(id, name)| Entry::new(id.as_str(), name.clone())).collect()
-}
-
 /// The accents the neutral themes wear, for their choice row.
-fn accent_entries() -> Vec<Entry<&'static str>> {
-    crate::themes::accents().map(|(id, name)| Entry::new(id, name)).collect()
-}
-
 fn mode_table<'a>() -> Table<'a, Mode> {
     vec![
         (Mode::AllTools, "all", tl!("All tools")),
@@ -829,7 +835,10 @@ fn date_language_picker_name(ctx: &egui::Context, l: &myapp_engine::dates::DateL
 
 impl PreferencesModel for Prefs<'_> {
     fn pages(&self) -> Vec<PageSpec<'_>> {
-        let mut pages = vec![self.general_page(), self.appearance_page(), self.theme_maker_page()];
+        let mut pages = vec![self.general_page(), self.appearance_page()];
+        pages.push(PageSpec::custom(TEXT_PAGE, tl!("Size and text")).keywords("interface size scale zoom typeface font text spacing larger smaller"));
+        pages.push(PageSpec::custom(COLUMNS_PAGE, tl!("Columns")).keywords("columns bars rail buttons left right top order hide width side panels"));
+        pages.push(self.theme_maker_page());
         pages.push(PageSpec::custom(CUSTOM_THEMES_PAGE, tl!("Your themes")).keywords("custom themes colours colors delete"));
         pages.push(self.reading_page());
         pages.push(PageSpec::custom(PROFILES_PAGE, tl!("Saved reading profiles")).keywords("reading profiles colours colors save delete"));
@@ -868,9 +877,6 @@ impl PreferencesModel for Prefs<'_> {
             ("general.recent", PrefValue::Int(v)) => d.recent_limit = usize::try_from(v).unwrap_or(0).min(crate::RECENT_FILES_MAX),
             ("general.title_bar", PrefValue::Bool(v)) => d.system_title_bar = v,
             ("appearance.mode", PrefValue::Choice(id)) => d.theme_mode = lookup(&theme_mode_table(), &id).unwrap_or(d.theme_mode),
-            ("appearance.light_theme", PrefValue::Choice(id)) => d.light_theme = crate::themes::known(&id, false, &d.custom_themes),
-            ("appearance.accent", PrefValue::Choice(id)) => d.accent = crate::themes::known_accent(&id).to_string(),
-            ("appearance.dark_theme", PrefValue::Choice(id)) => d.dark_theme = crate::themes::known(&id, true, &d.custom_themes),
             ("theme.kind", PrefValue::Choice(id)) => {
                 let dark = id == "dark";
                 if dark != d.new_theme.dark {
@@ -887,12 +893,14 @@ impl PreferencesModel for Prefs<'_> {
             ("appearance.reading.mode", PrefValue::Choice(id)) => {
                 if id == "custom" {
                     d.custom_reading_colors = true;
+                    d.reading_text = None;
                     if d.reading_colors.params.is_none() {
                         d.reading_colors = myapp_render::ReadingColors::BLACK_ON_WHITE;
                     }
-                } else if let Some(colors) = crate::reading::colors_of(&d.reading_profiles, &id) {
+                } else if let Some((colors, text)) = crate::reading::look_of(&d.reading_profiles, &id) {
                     d.custom_reading_colors = false;
                     d.reading_colors = colors;
+                    d.reading_text = text;
                 }
             }
             ("appearance.reading.text", PrefValue::Color(c)) => {
@@ -923,6 +931,8 @@ impl PreferencesModel for Prefs<'_> {
             ("notes.spacing", PrefValue::Float(v)) => d.notes.spacing = v as f32,
             ("notes.width", PrefValue::Int(v)) => d.notes.width = v as f32,
             ("notes.mono", PrefValue::Bool(on)) => d.notes.mono = on,
+            ("notes.quote_own", PrefValue::Bool(own)) => d.notes.quote = (!own).then_some(QUOTE),
+            ("notes.quote", PrefValue::Color(c)) => d.notes.quote = Some([c.0[0], c.0[1], c.0[2]]),
             ("view.mode", PrefValue::Choice(id)) => d.default_mode = lookup(&mode_table(), &id).unwrap_or(d.default_mode),
             ("view.layout", PrefValue::Choice(id)) => d.view_defaults.display = lookup(&layout_table(), &id).unwrap_or(d.view_defaults.display),
             ("view.continuous", PrefValue::Bool(v)) => d.view_defaults.continuous = v,
@@ -956,8 +966,13 @@ impl PreferencesModel for Prefs<'_> {
     }
 
     fn custom_row(&mut self, ui: &mut Ui, key: &str) -> bool {
-        if key == "theme.save" {
-            return self.theme_save_row(ui);
+        match key {
+            "theme.save" => return self.theme_save_row(ui),
+            "appearance.gallery" => return self.gallery(ui),
+            "appearance.accent" => return self.accents(ui),
+            "notes.look" => return self.note_look(ui),
+            "notes.folder" => return self.note_folder(ui),
+            _ => {}
         }
         if key != "fill.date_pattern" {
             return false;
@@ -984,6 +999,20 @@ impl PreferencesModel for Prefs<'_> {
     fn custom_page(&mut self, ui: &mut Ui, page: &str) -> bool {
         if page == ABOUT_PAGE {
             self.about_page(ui);
+            return false;
+        }
+        if page == PAPER_PAGE {
+            Text::new(tl!("A template sets a book's pages again in your typeface, sizes, spacing, margins and colours. The preview shows a real page of the open book, and nothing changes until you press Apply.")).show(ui);
+            if Button::new(tl!("Open the Paper templates")).show(ui).clicks > 0 {
+                self.asked = Some(crate::menus::TEMPLATES);
+            }
+            return false;
+        }
+        if page == TEXT_PAGE {
+            return self.text_page(ui);
+        }
+        if page == COLUMNS_PAGE {
+            self.columns_page(ui);
             return false;
         }
         if page == PROFILES_PAGE {
@@ -1051,12 +1080,26 @@ impl PreferencesModel for Prefs<'_> {
                 d.show_page_edge_shadows = fresh.show_page_edge_shadows;
                 d.highlight_fields = fresh.highlight_fields;
             }
+            TEXT_PAGE => {
+                d.ui_scale = fresh.ui_scale;
+                self.app.interface_text = crate::typeface::InterfaceText::default();
+            }
+            COLUMNS_PAGE => {
+                self.app.columns.arrange(Default::default());
+                for side in [crate::side_panels::Side::Left, crate::side_panels::Side::Right] {
+                    self.app.columns.free_width(side, true);
+                }
+            }
             READING_PAGE => {
                 d.reading_colors = fresh.reading_colors;
+                d.reading_text = fresh.reading_text;
                 d.custom_reading_colors = fresh.custom_reading_colors;
             }
             REFLOW_PAGE => d.reflow = fresh.reflow,
-            NOTES_PAGE => d.notes = fresh.notes,
+            NOTES_PAGE => {
+                d.notes = fresh.notes;
+                self.app.notes.folder = None;
+            }
             THEME_MAKER_PAGE => d.new_theme = fresh.new_theme,
             "documents" => {
                 d.default_mode = fresh.default_mode;
@@ -1168,7 +1211,7 @@ impl PreferencesDraft for Prefs<'_> {
         self.app.reading_profiles = d.reading_profiles;
         self.app.reflow_style = d.reflow.clamped();
         self.app.notes.style = d.notes.clamped();
-        self.app.set_reading_colors(d.reading_colors);
+        self.app.set_default_look((d.reading_colors, d.reading_text));
         self.app.default_mode = d.default_mode;
         self.app.view_defaults = d.view_defaults;
         self.app.full_screen_fill = d.full_screen_fill;
@@ -1286,7 +1329,7 @@ impl Prefs<'_> {
     /// Settings ▸ Reading: the reading profile every document opens with, and its colours when they are custom.
     fn reading_page(&self) -> PageSpec<'_> {
         let d = &*self.draft;
-        let mode = if d.custom_reading_colors { None } else { crate::reading::id_of(&d.reading_profiles, d.reading_colors) };
+        let mode = if d.custom_reading_colors { None } else { crate::reading::id_of(&d.reading_profiles, d.reading_colors, d.reading_text.as_ref()) };
         let ids: &[(String, String)] = &self.texts.profile_ids;
         let mut modes: Vec<_> = ids.iter().map(|(id, label)| Entry::new(id.as_str(), label.clone())).collect();
         modes.push(Entry::new("custom", tl!("Custom")));
@@ -1348,9 +1391,13 @@ impl Prefs<'_> {
             ),
             RowSpec::new("notes.width", tl!("Widest line (pt)"), RowKind::int(n.width.round() as i64, *widths.start() as i64..=*widths.end() as i64)),
             RowSpec::new("notes.mono", tl!("Typewriter font"), RowKind::Bool(n.mono)),
+            RowSpec::new("notes.quote_own", tl!("Quotes in a colour that suits the theme"), RowKind::Bool(n.quote.is_none())),
+            RowSpec::new("notes.quote", tl!("Colour of quotes"), RowKind::Color(rgb(n.quote.unwrap_or(QUOTE)))).enabled(n.quote.is_some()),
+            RowSpec::new("notes.look", tl!("Typeface of notes"), RowKind::CustomRows).keywords("font typeface preview sample"),
+            RowSpec::new("notes.folder", tl!("Notes folder"), RowKind::CustomRows).keywords("obsidian vault folder where"),
         ];
         PageSpec::new(NOTES_PAGE, tl!("Notes"), rows).footnote(tl!(
-            "View › Notes opens a page of notes for the book you are reading, beside the page. Each note is a Markdown file, in a _Notes folder inside the library for a book in the library, else in MyApp's notes folder. The PDF is never changed."
+            "View › Notes opens a page of notes for the book you are reading, beside the page. Each note is a Markdown file that Obsidian reads too. The PDF is never changed."
         ))
     }
 
@@ -1377,6 +1424,9 @@ impl Prefs<'_> {
                     egui::Color32::from_rgb(text[0], text[1], text[2]),
                 );
                 Text::new(profile.name.clone()).show(ui);
+                if profile.typography.is_some() {
+                    Text::new(tl!("Sets the text")).shade(craft::ui::display::Shade::Muted).show(ui);
+                }
                 let name = i18n::fmt(tl!("Delete the profile {name}"), &[("name", &profile.name)]);
                 if Button::new(name).painted(tl!("Delete")).show(ui).clicks > 0 {
                     delete = Some(i);
@@ -1386,7 +1436,7 @@ impl Prefs<'_> {
         if let Some(i) = delete {
             let removed = d.reading_profiles.remove(i);
             // Documents in the deleted profile keep their colours; new ones open in Custom with the same colours.
-            if d.reading_colors == removed.colors {
+            if d.reading_colors == removed.colors && d.reading_text == removed.typography {
                 d.custom_reading_colors = true;
             }
             changed = true;
@@ -1407,8 +1457,11 @@ impl Prefs<'_> {
                 save = save.description(reason.to_owned());
             }
             if save.show(ui).clicks > 0 {
-                d.reading_profiles
-                    .push(crate::reading::ReadingProfile { name: crate::reading::clean_name(&d.new_profile_name), colors: d.reading_colors });
+                d.reading_profiles.push(crate::reading::ReadingProfile {
+                    name: crate::reading::clean_name(&d.new_profile_name),
+                    colors: d.reading_colors,
+                    typography: None,
+                });
                 d.new_profile_name.clear();
                 d.custom_reading_colors = false;
                 changed = true;
@@ -1421,13 +1474,8 @@ impl Prefs<'_> {
         let d = &*self.draft;
         let theme = vec![
             choice_row("appearance.mode", tl!("Appearance mode"), d.theme_mode, &theme_mode_table()),
-            RowSpec::new(
-                "appearance.light_theme",
-                tl!("Light theme"),
-                RowKind::choice(d.light_theme.as_str(), theme_entries(&self.texts.light_themes)),
-            ),
-            RowSpec::new("appearance.dark_theme", tl!("Dark theme"), RowKind::choice(d.dark_theme.as_str(), theme_entries(&self.texts.dark_themes))),
-            RowSpec::new("appearance.accent", tl!("Accent colour"), RowKind::choice(d.accent.as_str(), accent_entries()))
+            RowSpec::new("appearance.gallery", tl!("Themes"), RowKind::CustomRows).keywords("light theme dark theme colours colors"),
+            RowSpec::new("appearance.accent", tl!("Accent colour"), RowKind::CustomRows)
                 .help(tl!("Worn by the White, Gray, Graphite and Nk themes.")),
         ];
         let display = vec![
@@ -1504,7 +1552,7 @@ impl Prefs<'_> {
     /// Settings › Library: the library folder, chosen or given up at once (not with the page's other changes, since
     /// choosing one opens a picker).
     fn library_page(&mut self, ui: &mut Ui) {
-        Text::new(tl!("Home shows the PDFs in this folder as a library: its subfolders are the sections, each book shows its cover, title, author and how far you read. MyApp only reads the folder; it never changes your files. Reset puts the shelf's order and cover size back and keeps the folder.")).show(ui);
+        Text::new(tl!("Home shows the PDFs in this folder as a library: its subfolders are the sections, each book shows its cover, title, author and how far you read. MyApp changes a file here only when you rename a book. Reset puts the shelf's order and cover size back and keeps the folder.")).show(ui);
         ui.add_space(6.0);
         let root = self.app.library.root.clone();
         match &root {

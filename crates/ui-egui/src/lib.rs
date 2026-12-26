@@ -109,6 +109,7 @@ pub(crate) mod icons;
 pub mod library;
 pub mod notes;
 pub(crate) mod notices;
+mod paper_view;
 mod persist;
 mod platform;
 pub mod reading;
@@ -118,6 +119,7 @@ mod script_dialog;
 mod state;
 pub mod themes;
 mod tools;
+pub mod typeface;
 mod workflows;
 
 pub(crate) use app::same_file;
@@ -243,7 +245,7 @@ pub struct MyAppApp {
     /// The app's services: jobs, files, settings sections, commands. Every queue is built from it.
     pub(crate) host: std::sync::Arc<craft::host::Host>,
     host_date_language: Option<String>,
-    ui_font_language: Option<&'static str>,
+    ui_font_language: Option<(&'static str, typeface::Typeface)>,
     /// Asks for a frame from any thread; every queue calls it when a job finishes.
     pub(crate) wake: craft::host::Wake,
     /// Files the operating system, another launch, a drop or the embedding page asked to open.
@@ -259,6 +261,8 @@ pub struct MyAppApp {
     pub(crate) prompts: dialogs::prompts::OpenPrompts,
     /// Preferences, while its window is open.
     pub(crate) preferences: Option<dialogs::preferences::PreferencesSession>,
+    /// The Paper template editor, while it is open.
+    pub(crate) paper_editor: Option<dialogs::paper_editor::PaperEditor>,
     /// Keyboard Shortcuts, while its window is open.
     pub(crate) shortcuts: Option<dialogs::shortcuts::ShortcutsSession>,
     /// Split view (`panes`); which pane shows each tab is its view's.
@@ -364,6 +368,8 @@ pub struct MyAppApp {
     pub accent: String,
     /// Settings ▸ Appearance ▸ Your themes: the interface themes the person made.
     pub custom_themes: Vec<themes::CustomTheme>,
+    /// The interface's typeface, text size and spacing.
+    pub interface_text: typeface::InterfaceText,
     /// The reading-colours preference (Preferences ▸ Reading colours): applied to every open
     /// document, and documents open with it (Acrobat's Replace Document Colors).
     pub reading_colors: myapp_render::ReadingColors,
@@ -372,6 +378,9 @@ pub struct MyAppApp {
     /// The profile picked for a file (View ▸ Reading profile), which it opens with again.
     pub(crate) remembered_profiles: reading::RememberedProfiles,
     /// How the reflow view sets text (Settings ▸ Reading ▸ Reflow view).
+    /// How the default profile sets the text, when it does.
+    pub reading_text: Option<myapp_engine::paper_text::PaperText>,
+    pub(crate) paper: paper_view::PaperJobs,
     pub reflow_style: reflow::ReflowStyle,
     /// App-wide page decoration only; never part of a PDF edit or render request.
     pub show_page_edge_shadows: bool,

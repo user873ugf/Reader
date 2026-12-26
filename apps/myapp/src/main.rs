@@ -48,6 +48,8 @@ mod compositor_gpu;
 mod desktop_monitors;
 mod launch_profile;
 mod nightly_session;
+#[cfg(any(target_os = "windows", target_os = "macos"))]
+mod note_player;
 mod process_identity;
 mod profile_root;
 mod reopen;
@@ -738,6 +740,10 @@ fn app_creator<'a>(
             }
             set_taskbar_icon(window);
         }
+        #[cfg(any(target_os = "windows", target_os = "macos"))]
+        if let Some(dir) = settings_dir() {
+            app.notes.embeds.host = Some(Box::new(note_player::NotePlayer::new(dir.join("web-view"))));
+        }
         app.set_startup_update_check(!is_nightly());
         app.printer_source = Some(myapp_ui_egui::system_printers());
         app.two_sided_source = Some(myapp_ui_egui::system_two_sided());
@@ -768,6 +774,7 @@ fn app_creator<'a>(
         // The OCR Verify screen stores its per-language dictionary in the data folder.
         app.ocr_verify.dictionary_dir = myapp_ui_egui::settings::dictionary_dir();
         app.library.cache_dir = myapp_ui_egui::library::default_cache_dir();
+        app.library.own.dir = myapp_ui_egui::library::own_covers::default_dir();
         app.notes.dir = myapp_ui_egui::notes::default_dir();
         app.build_commit = option_env!("MYAPP_BUILD_SHA").map(str::to_owned);
         app.build_date = option_env!("MYAPP_BUILD_DATE").map(str::to_owned);

@@ -71,6 +71,7 @@ mod page_view;
 mod pageboxes;
 mod pages_panel_drop;
 mod panel_snapshots;
+mod paper;
 mod paragraph_spacing;
 mod paste_ownership;
 mod pdf_links;
