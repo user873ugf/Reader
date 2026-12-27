@@ -54,7 +54,7 @@ pub(crate) fn strip(app: &mut MyAppApp, ui: &mut egui::Ui, place: Place) {
     } else {
         app.pane_front(place).and_then(|i| app.views.get(i)).map(|v| StripTab::View(v.pane.key))
     };
-    let strip_label = if place == Place::Main { tl!("Documents") } else { tl!("Split view documents") }.to_string();
+    let strip_label = if place == Place::Main { tl!("Documents") } else { tl!("Splitscreen documents") }.to_string();
     let source = keyed(&entries, |entry: &StripEntry| entry.key.clone()).with_text(|entry: &StripEntry| Cow::Borrowed(entry.label.as_str()));
     let item_count = entries.len();
     let entries_ref = &entries;

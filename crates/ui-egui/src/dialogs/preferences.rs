@@ -1,27 +1,23 @@
-//! Preferences: the draft the window edits and the model that applies each change to the app, in a window with a
-//! row of tabs at the top (General, Appearance, Documents, Advanced, About, Shortcuts). A search lists the matching settings of
-//! every tab.
+//! Preferences: the draft the window edits and the model that applies each change to the app, in a window with the list of
+//! sections at its side (General, Appearance, Paper, Notes…). A search lists the matching settings of every section.
 
 use std::cell::RefCell;
 use std::sync::{Arc, Mutex};
 
-use craft::behavior::IconId;
 use craft::theme::ModeChoice;
 use craft::theme::TypeRole;
 use craft::theme::color::{Rgba, Srgba};
 use craft::theme::selection::MotionChoice;
 use craft::theme::variant::Tone;
 use craft::ui::buttons::Button;
-use craft::ui::contract::{Bind, Entry, Props as _, SaveKey, Show as _, ShowContainer as _};
+use craft::ui::contract::{Bind, Entry, Props as _, Show as _, ShowContainer as _};
 use craft::ui::dialog::{Dialog, DialogHost, DialogOutput};
-use craft::ui::display::{Icon, Text};
+use craft::ui::display::Text;
 use craft::ui::layout_components::Row;
 use craft::ui::notices::{Notice, NoticeLayout};
 use craft::ui::patterns::preferences::{
-    GroupSpec, PageSpec, PrefValue, PreferencesDraft, PreferencesLayout, PreferencesModel, PreferencesPage, PreferencesState, PreferencesWords,
-    RowKind, RowSpec,
+    GroupSpec, PageSpec, PrefValue, PreferencesDraft, PreferencesModel, PreferencesState, PreferencesWords, RowKind, RowSpec,
 };
-use craft::ui::primitives::IconSpec;
 use craft::ui::runtime::env::{Env, Label};
 use craft::ui::runtime::requests::ColorRequest;
 use craft::ui::runtime::words::CommonWords;
@@ -32,7 +28,9 @@ use egui::Ui;
 
 pub(crate) mod look;
 mod marks;
+mod page;
 
+use super::studio;
 use crate::MyAppApp;
 use crate::canvas::{Fit, PageDisplay, ViewDefaults};
 use crate::colour_picker::PickerHost;
@@ -483,10 +481,8 @@ impl MyAppApp {
     }
 }
 
-/// The size the settings window opens at until the user resizes it: room for the list of sections and one column of cards.
-const WINDOW_SIZE: egui::Vec2 = egui::vec2(1000.0, 740.0);
-/// The least size the settings window may be resized to.
-const WINDOW_MIN_SIZE: egui::Vec2 = egui::vec2(480.0, 360.0);
+/// The size the settings window opens at: room for the list of sections and one column of settings.
+const WINDOW_SIZE: egui::Vec2 = egui::vec2(1080.0, 860.0);
 
 /// The sections of the settings window, top to bottom. Each bears the name of what it sets, as the rest of the app calls it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -538,8 +534,8 @@ impl SettingsTab {
         }
     }
 
-    fn icon(self) -> IconId {
-        IconId::new(match self {
+    fn icon(self) -> &'static str {
+        match self {
             Self::General => "settings-2",
             Self::Appearance => "layout-template",
             Self::Layout => "columns-3",
@@ -552,7 +548,29 @@ impl SettingsTab {
             Self::Shortcuts => "square-terminal",
             Self::Advanced => "wrench",
             Self::About => "circle-help",
-        })
+        }
+    }
+
+    /// What is set in it, said under its title.
+    fn about(self) -> &'static str {
+        match self {
+            Self::General => tl!("The language, how the app starts, and what it tells you."),
+            Self::Appearance => tl!("The colours of the app, and the size and type of its text."),
+            Self::Layout => tl!("Which buttons stand in each column, and which tools are on the toolbar."),
+            Self::Paper => tl!("How the pages of a book show. The file itself never changes."),
+            Self::Notes => tl!("How notes look beside the book, and where their files are kept."),
+            Self::Marks => tl!("The highlight colours, and how new marks and shapes look."),
+            Self::Documents => tl!("How a document opens and scrolls."),
+            Self::Library => tl!("The folder of your books and how the shelf shows them."),
+            Self::FillSign => tl!("The date, and the signatures you keep."),
+            Self::Shortcuts => tl!("The keys of every command."),
+            Self::Advanced => tl!("Scripts in documents, and the agents that may use the app."),
+            Self::About => tl!("The version of the app and who made it."),
+        }
+    }
+
+    fn section(self) -> studio::Section<Self> {
+        studio::Section { id: self, label: self.label(), icon: self.icon(), about: self.about() }
     }
 
     /// The section that shows page `page` (the id its `PageSpec` has); General for a page no section names.
@@ -629,15 +647,13 @@ fn settings_window(ui: &mut Ui, state: &mut PreferencesState, tab: &mut Settings
     let error = state.error.clone();
     let mut open = true;
     let mut pick_color = None;
+    let ctx = ui.ctx().clone();
     let body = RefCell::new((state, tab, prefs));
     let shown = Dialog::new(words.title.clone())
-        .collection_body()
         .resizable(true)
-        .overlay(|overlay| overlay.size(WINDOW_SIZE).min_size(WINDOW_MIN_SIZE))
+        .overlay(|overlay| studio::sized(overlay, &ctx, WINDOW_SIZE).body_scroll(false))
         .close_on_enter(can_ok)
         .escape_keeps_typing(true)
-        .viewport()
-        .remember(SaveKey::new("myapp.preferences"))
         .footer(|ui, _| {
             if let Some(message) = error.clone() {
                 Notice::new(Tone::Bad, Label::from(message)).layout(NoticeLayout::Inline).show(ui);
@@ -653,8 +669,13 @@ fn settings_window(ui: &mut Ui, state: &mut PreferencesState, tab: &mut Settings
             ui.add_enabled_ui(!nested, |ui| {
                 ui.horizontal_top(|ui| {
                     let before = **tab;
-                    sections(ui, tab);
+                    let sections = SettingsTab::ALL.map(SettingsTab::section);
+                    let room = ui.available_size();
+                    ui.set_min_height(room.y);
+                    ui.spacing_mut().item_spacing.x = 24.0;
+                    studio::rail(ui, tl!("Settings sections"), &sections, tab, (studio::widths(room.x + 200.0).0, room.y));
                     ui.vertical(|ui| {
+                        ui.spacing_mut().item_spacing.x = studio::INLINE;
                         if **tab != before {
                             // A tab picked while searching shows its own pages.
                             state.search.clear();
@@ -663,8 +684,8 @@ fn settings_window(ui: &mut Ui, state: &mut PreferencesState, tab: &mut Settings
                         }
                         prefs.tab = **tab;
                         prefs.searching = !state.search.trim().is_empty();
-                        let shown = PreferencesPage::new(Bind::bound(&mut **state)).layout(PreferencesLayout::Cards).show(ui, &mut **prefs);
-                        pick_color = prefs.pick.take().or(shown.pick_color);
+                        let asked = page::show(ui, prefs, state, &tab.section());
+                        pick_color = prefs.pick.take().or(asked);
                     });
                 });
             });
@@ -689,84 +710,6 @@ fn settings_window(ui: &mut Ui, state: &mut PreferencesState, tab: &mut Settings
         });
     let DialogOutput { closed, .. } = shown.output;
     WindowOutput { closed: closed.is_some() && !nested, pick_color }
-}
-
-/// The width of the list of sections, and its width in a narrow window, where only the icons show.
-const SECTIONS: f32 = 196.0;
-const SECTIONS_NARROW: f32 = 40.0;
-
-/// The list of the sections down the window's side, the one shown marked. The arrows step through it.
-fn sections(ui: &mut Ui, tab: &mut SettingsTab) {
-    let narrow = ui.available_width() < 700.0;
-    let width = if narrow { SECTIONS_NARROW } else { SECTIONS };
-    let height = ui.available_height();
-    let tokens = &Env::of(ui).tokens;
-    let accent = {
-        let [r, g, b, a] = tokens.color.accent.solid.0;
-        egui::Color32::from_rgba_unmultiplied(r, g, b, a)
-    };
-    ui.allocate_ui_with_layout(egui::vec2(width, height), egui::Layout::top_down(egui::Align::Min), |ui| {
-        ui.ctx().accesskit_node_builder(ui.unique_id(), |node| {
-            node.set_role(egui::accesskit::Role::RadioGroup);
-            node.set_label(tl!("Settings sections"));
-        });
-        ui.set_width(width);
-        ui.spacing_mut().item_spacing.y = 2.0;
-        egui::ScrollArea::vertical().id_salt("settings-sections").show(ui, |ui| {
-            let mut step = None;
-            for (at, section) in SettingsTab::ALL.into_iter().enumerate() {
-                let (rect, response) = ui.allocate_exact_size(egui::vec2(width - 8.0, 32.0), egui::Sense::click());
-                let chosen = *tab == section;
-                let label = section.label();
-                response.widget_info(|| egui::WidgetInfo::selected(egui::Role::RadioButton, ui.is_enabled(), chosen, label));
-                let visuals = ui.visuals();
-                if chosen || response.hovered() {
-                    let ground = if chosen { visuals.widgets.active.weak_bg_fill } else { visuals.widgets.hovered.weak_bg_fill };
-                    ui.painter().rect_filled(rect, 6.0, ground);
-                }
-                if chosen {
-                    let mark = egui::Rect::from_min_size(rect.left_top() + egui::vec2(0.0, 8.0), egui::vec2(3.0, rect.height() - 16.0));
-                    ui.painter().rect_filled(mark, 1.5, accent);
-                }
-                if response.has_focus() {
-                    ui.painter().rect_stroke(rect, 6.0, egui::Stroke::new(1.5, accent), egui::StrokeKind::Inside);
-                    let (up, down) = ui.input_mut(|i| {
-                        let none = egui::Modifiers::NONE;
-                        (i.consume_key(none, egui::Key::ArrowUp), i.consume_key(none, egui::Key::ArrowDown))
-                    });
-                    if up || down {
-                        step = Some(if up { at.saturating_sub(1) } else { at + 1 });
-                    }
-                }
-                let icon = egui::Rect::from_center_size(egui::pos2(rect.left() + 18.0, rect.center().y), egui::Vec2::splat(18.0));
-                let mut spot = ui.new_child(
-                    egui::UiBuilder::new().id_salt(at).max_rect(icon).layout(egui::Layout::centered_and_justified(egui::Direction::TopDown)),
-                );
-                Icon::new(IconSpec::svg(section.icon())).show(&mut spot);
-                if narrow {
-                    _ = response.clone().on_hover_text(label);
-                } else {
-                    let ink = if chosen { ui.visuals().strong_text_color() } else { ui.visuals().text_color() };
-                    let font = egui::TextStyle::Body.resolve(ui.style());
-                    let galley = ui.painter().layout(label.to_owned(), font, ink, rect.width() - 44.0);
-                    ui.painter().galley(egui::pos2(rect.left() + 36.0, rect.center().y - galley.size().y / 2.0), galley, ink);
-                }
-                if response.clicked() {
-                    *tab = section;
-                    response.request_focus();
-                }
-                if step.is_some_and(|to| to == at) {
-                    *tab = section;
-                    response.request_focus();
-                    step = None;
-                }
-            }
-            // A step up lands on a row already drawn this pass.
-            if let Some(section) = step.and_then(|to| SettingsTab::ALL.get(to)) {
-                *tab = *section;
-            }
-        });
-    });
 }
 
 /// Strings the pages borrow, built once per pass from the app and the draft.
@@ -1316,6 +1259,8 @@ impl PreferencesModel for Prefs<'_> {
 
     fn nested(&mut self, ui: &mut Ui) {
         self.host.run(ui);
+        // Shown inside the window it opened over, so Escape is its own.
+        self.app.show_shortcuts(ui);
         let answered = self.answers.lock().map(|mut queue| std::mem::take(&mut *queue)).unwrap_or_default();
         for (key, colour) in answered {
             self.set_color(&key, colour);

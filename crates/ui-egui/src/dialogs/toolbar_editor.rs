@@ -3,9 +3,9 @@
 //! shows on the toolbar at once.
 
 use craft::behavior::IconId;
-use craft::theme::{TypeRole, Variant};
+use craft::theme::{ControlSize, TypeRole, Variant};
 use craft::ui::buttons::{Button, IconButton};
-use craft::ui::contract::{Bind, Props as _, SaveKey, Show as _, ShowContainer as _};
+use craft::ui::contract::{Bind, Props as _, Show as _, ShowContainer as _};
 use craft::ui::dialog::Dialog;
 use craft::ui::display::{Elide, Icon, Shade, Text};
 use craft::ui::primitives::IconSpec;
@@ -14,13 +14,11 @@ use craft::ui::text::TextField;
 use egui::{Rect, Sense, Ui, vec2};
 use myapp_engine::commands::{COMMANDS, command};
 
+use super::studio::{self, Section};
 use crate::MyAppApp;
 use crate::hotbar::{self, ToolButton};
 use crate::i18n;
 
-/// The size the window opens at, and the least it takes.
-const WINDOW_SIZE: egui::Vec2 = vec2(940.0, 700.0);
-const WINDOW_MIN_SIZE: egui::Vec2 = vec2(560.0, 380.0);
 /// The width from which the two lists stand side by side.
 const SIDE_BY_SIDE: f32 = 620.0;
 const ROW: f32 = 28.0;
@@ -157,10 +155,30 @@ impl Family {
 }
 
 /// What the page keeps between passes.
-#[derive(Clone, Default)]
+#[derive(Clone)]
 struct Kept {
     search: String,
-    family: usize,
+    family: Family,
+}
+
+impl Kept {
+    fn id() -> egui::Id {
+        egui::Id::unique("myapp.toolbar-editor")
+    }
+
+    fn load(ui: &Ui) -> Self {
+        ui.data(|data| data.get_temp(Self::id())).unwrap_or(Kept { search: String::new(), family: Family::Marks })
+    }
+
+    fn save(self, ui: &Ui) {
+        ui.data_mut(|data| data.insert_temp(Self::id(), self));
+    }
+}
+
+/// The app and what the window keeps, lent to its columns in turn.
+struct Window<'a> {
+    app: &'a mut MyAppApp,
+    kept: Kept,
 }
 
 /// The name of the command `id` in the interface's language.
@@ -199,18 +217,50 @@ impl MyAppApp {
             return;
         }
         let mut open = true;
+        let ctx = ui.ctx().clone();
         let shown = Dialog::new(tl!("Edit toolbar"))
             .resizable(true)
-            .overlay(|overlay| overlay.size(WINDOW_SIZE).min_size(WINDOW_MIN_SIZE))
-            .viewport()
-            .remember(SaveKey::new("myapp.toolbar-editor"))
+            .overlay(|overlay| studio::sized(overlay, &ctx, studio::WINDOW).body_scroll(false))
             .opened(Bind::bound(&mut open))
             .buttons(vec![FooterButton::new(tl!("Done"), DialogRole::Accept)])
-            .show(ui, |ui, _| self.toolbar_page(ui));
+            .show(ui, |ui, _| self.toolbar_window(ui));
         if shown.output.closed.is_some() || !open {
             self.toolbar_editor = false;
             self.save_settings();
         }
+    }
+
+    /// The window's three columns: what tools are for, the tools of the kind chosen, and the toolbar as it is.
+    fn toolbar_window(&mut self, ui: &mut Ui) {
+        let about = tl!("Add the tools you want at hand. The list beside this one is your toolbar, in its order.");
+        let sections = Family::ALL.map(|id| Section { id, label: id.label(), icon: id.icon(), about });
+        let mut window = Window { kept: Kept::load(ui), app: self };
+        let before = window.kept.family;
+        let options = |ui: &mut Ui, w: &mut Window<'_>| {
+            if w.kept.family != before {
+                w.kept.search.clear();
+            }
+            w.app.tools_of(ui, &mut w.kept);
+        };
+        let preview = |ui: &mut Ui, w: &mut Window<'_>| {
+            ui.horizontal(|ui| {
+                Text::new(tl!("On the toolbar")).role(TypeRole::Title).show(ui);
+                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    let reset = Button::new(tl!("Put the usual toolbar back")).size(ControlSize::Sm).variant(Variant::GHOST);
+                    if reset.enabled(!w.app.hotbar.is_usual()).show(ui).clicks > 0 {
+                        w.app.hotbar.reset();
+                    }
+                });
+            });
+            Text::new(tl!("Drag a button by its handle, or use the arrows. Changes show on the toolbar at once.")).shade(Shade::Muted).show(ui);
+            ui.add_space(4.0);
+            egui::ScrollArea::vertical().id_salt("on-the-toolbar").auto_shrink([false, false]).show(ui, |ui| {
+                ui.set_max_width(ui.available_width() - 12.0);
+                w.app.toolbar_rows(ui);
+            });
+        };
+        studio::columns(ui, ("toolbar", tl!("What tools are for")), &sections, &mut window, |w| &mut w.kept.family, (options, preview));
+        window.kept.save(ui);
     }
 
     /// The page that arranges the toolbar.
@@ -250,6 +300,10 @@ impl MyAppApp {
     /// The toolbar's buttons in order, each with what moves it, draws a line after it and takes its tools off.
     fn on_the_toolbar(&mut self, ui: &mut Ui) {
         Text::new(tl!("On the toolbar")).role(TypeRole::Heading).show(ui);
+        self.toolbar_rows(ui);
+    }
+
+    fn toolbar_rows(&mut self, ui: &mut Ui) {
         let listed = hotbar::buttons(&self.hotbar);
         if listed.is_empty() {
             Text::new(tl!("The toolbar is empty. Add tools from the list.")).show(ui);
@@ -353,27 +407,21 @@ impl MyAppApp {
 
     /// Every tool, one family at a time, or the ones the search names.
     fn all_tools_list(&mut self, ui: &mut Ui) {
-        let id = egui::Id::unique("myapp.toolbar-editor");
-        let mut kept = ui.data(|data| data.get_temp::<Kept>(id)).unwrap_or(Kept { search: String::new(), family: 1 });
+        let mut kept = Kept::load(ui);
         Text::new(tl!("All tools")).role(TypeRole::Heading).show(ui);
+        if kept.search.trim().is_empty() {
+            studio::chips(ui, tl!("What tools are for"), &mut kept.family, &Family::ALL.map(|family| (family, family.label())));
+        }
+        self.tools_of(ui, &mut kept);
+        kept.save(ui);
+    }
+
+    /// The search, and the tools of the family chosen or the ones the search names in any.
+    fn tools_of(&mut self, ui: &mut Ui, kept: &mut Kept) {
         TextField::search(tl!("Search the tools"), Bind::bound(&mut kept.search)).placeholder(tl!("Search the tools")).show(ui);
         let wanted = kept.search.trim().to_lowercase();
-        if wanted.is_empty() {
-            ui.horizontal_wrapped(|ui| {
-                ui.spacing_mut().item_spacing = vec2(4.0, 4.0);
-                for (at, family) in Family::ALL.into_iter().enumerate() {
-                    let button = Button::new(family.label())
-                        .icon(IconId::new(family.icon()))
-                        .variant(if at == kept.family { Variant::SECONDARY } else { Variant::GHOST })
-                        .selected(at == kept.family);
-                    if button.id_salt(("family", at)).show(ui).clicks > 0 {
-                        kept.family = at;
-                    }
-                }
-            });
-        }
         ui.add_space(4.0);
-        let family = Family::ALL.get(kept.family).copied().unwrap_or(Family::Marks);
+        let family = kept.family;
         let mut any = false;
         for shown in Family::ALL.into_iter().filter(|f| !wanted.is_empty() || *f == family) {
             let tools: Vec<(&str, String)> = COMMANDS
@@ -391,7 +439,9 @@ impl MyAppApp {
             }
             any = true;
             ui.add_space(4.0);
-            Text::new(shown.label()).role(TypeRole::BodyStrong).show(ui);
+            if !wanted.is_empty() {
+                Text::new(shown.label()).role(TypeRole::BodyStrong).show(ui);
+            }
             for (id, name) in tools {
                 ui.push_id(("tool", id), |ui| self.tool_row(ui, id, &name));
             }
@@ -399,7 +449,6 @@ impl MyAppApp {
         if !any {
             Text::new(tl!("No tool has that name.")).show(ui);
         }
-        ui.data_mut(|data| data.insert_temp(id, kept));
     }
 
     /// One tool of the list, with its keys and the button that puts it on the toolbar or takes it off.
@@ -408,7 +457,8 @@ impl MyAppApp {
         ui.horizontal(|ui| {
             picture(ui, id);
             let keys = crate::commands::chord_label(ui.ctx(), id).unwrap_or_default();
-            let room = vec2((ui.available_width() - 176.0).max(80.0), ROW);
+            // The keys' room, the button's and the gaps between them.
+            let room = vec2((ui.available_width() - 88.0 - 84.0 - 12.0).max(80.0), ROW);
             ui.allocate_ui_with_layout(room, egui::Layout::left_to_right(egui::Align::Center), |ui| {
                 ui.set_width(ui.available_width());
                 Text::new(name.to_owned()).elide(Elide::End).show(ui);
@@ -420,7 +470,15 @@ impl MyAppApp {
             let (label, face) =
                 if has { (tl!("Take {name} off the toolbar"), tl!("Remove")) } else { (tl!("Add {name} to the toolbar"), tl!("Add")) };
             let label = i18n::fmt(label, &[("name", name)]);
-            if Button::new(label).painted(face).variant(if has { Variant::GHOST } else { Variant::SECONDARY }).id_salt("switch").show(ui).clicks > 0 {
+            if Button::new(label)
+                .painted(face)
+                .size(ControlSize::Sm)
+                .variant(if has { Variant::GHOST } else { Variant::SECONDARY })
+                .id_salt("switch")
+                .show(ui)
+                .clicks
+                > 0
+            {
                 if has {
                     self.hotbar.remove_everywhere(id);
                 } else {

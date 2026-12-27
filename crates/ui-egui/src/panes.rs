@@ -1,11 +1,12 @@
-//! Split view (`view.split-window`): the main window's page area in two panes, and which pane
+//! Splitscreen (`view.split-window`): the main window's page area in two panes, and which pane
 //! shows each tab.
 //!
 //! Every tab is a [`DocView`](crate::DocView) in `MyAppApp::views`, and its [`Place`] says where
 //! it shows. The window's tab strip holds the [`Place::Main`] tabs; split view adds a second pane,
 //! to the right or below, with a small strip of its own ([`Place::Second`]). Each pane shows the
 //! tab of it that was active last, and `MyAppApp::active` is the tab of the pane last clicked:
-//! menus, keyboard shortcuts and the side panels act on it.
+//! menus, keyboard shortcuts and the side panels act on it. The command opens the second pane empty: it asks what to open
+//! there (`blank`).
 //!
 //! One document can show in both panes at once (page 2 beside page 40): two views with one
 //! `DocId`. The document, its edits and its undo history are the session's, so an edit made in one
@@ -14,6 +15,8 @@
 //!
 //! Nothing here is kept across restarts: the second pane's tabs are ordinary tabs, so the last
 //! session reopens them in the one strip, unsplit.
+
+mod blank;
 
 use std::collections::{HashMap, HashSet};
 
@@ -64,11 +67,13 @@ pub struct Split {
     pub down: bool,
     /// The first pane's share of the page area.
     pub fraction: f32,
+    /// The second pane is new and shows what may be opened in it: the next document opened goes there.
+    pub empty: bool,
 }
 
 impl Split {
     fn new(down: bool) -> Self {
-        Self { down, fraction: 0.5 }
+        Self { down, fraction: 0.5, empty: false }
     }
 }
 
@@ -158,7 +163,12 @@ impl MyAppApp {
     /// becomes its pane's latest.
     pub(crate) fn settle_panes(&mut self, ctx: &egui::Context) {
         let split = self.panes.split.is_some();
-        let focus = if split { self.panes.focus } else { Place::Main };
+        let empty = self.panes.split.is_some_and(|s| s.empty);
+        let focus = match (split, empty) {
+            (true, true) => Place::Second,
+            (true, false) => self.panes.focus,
+            (false, _) => Place::Main,
+        };
         for v in &mut self.views {
             if !v.pane.placed {
                 v.pane.place = focus;
@@ -170,8 +180,11 @@ impl MyAppApp {
         }
         if split {
             let has = |p: Place| self.views.iter().any(|v| v.pane.place == p);
-            if !has(Place::Main) || !has(Place::Second) {
+            let filled = has(Place::Second);
+            if !has(Place::Main) || !(filled || empty) {
                 self.unsplit();
+            } else if let Some(s) = self.panes.split.as_mut() {
+                s.empty = !filled;
             }
         }
         self.sync_views(ctx);
@@ -319,13 +332,33 @@ impl MyAppApp {
         self.active = Some(self.views.len() - 1);
     }
 
-    /// View ▸ Split (⌘\): split the current document into two panes, or end split view.
+    /// Fills the empty pane with the tab that was asked for: the one the main pane shows gets a second view there, another
+    /// moves there.
+    pub(crate) fn fill_empty_pane(&mut self, index: usize) {
+        if !self.panes.split.is_some_and(|s| s.empty) || self.place_of(index) != Some(Place::Main) {
+            return;
+        }
+        if self.latest_in(Place::Main) == Some(index) {
+            self.show_twin(index, Place::Second);
+        } else {
+            self.move_tab_to(index, Place::Second);
+        }
+    }
+
+    /// Shows the main pane's document on the empty side too.
+    fn show_again_beside(&mut self) {
+        if let Some(index) = self.pane_front(Place::Main) {
+            self.show_twin(index, Place::Second);
+        }
+    }
+
+    /// View ▸ Splitscreen (⌘\): opens an empty second pane beside the document, or ends split view.
     pub fn toggle_split(&mut self, ctx: &egui::Context) {
         self.settle_panes(ctx);
         if self.panes.split.is_some() {
             self.unsplit();
-        } else if let Some(i) = self.active {
-            self.split_tab(ctx, i, false);
+        } else if self.active.is_some() {
+            self.panes.split = Some(Split { empty: true, ..Split::new(false) });
         }
     }
 
@@ -449,10 +482,11 @@ pub(crate) fn frame(app: &mut MyAppApp, ctx: &egui::Context) {
 pub(crate) fn page_area(app: &mut MyAppApp, ui: &mut egui::Ui) {
     app.panes.drawing = Place::Main;
     let main = app.pane_front(Place::Main);
-    let split = app.panes.split.and_then(|s| Some((s, app.pane_front(Place::Second)?)));
+    // While a book is being chosen for the empty pane, the Library has the window.
+    let split = app.panes.split.filter(|s| if s.empty { main.is_some() } else { app.pane_front(Place::Second).is_some() });
     let (layout, mut at) = match split {
-        Some((s, _)) if s.down => (SplitLayout::TwoUpHorizontal, SplitAt::lines(Vec::new(), vec![s.fraction])),
-        Some((s, _)) => (SplitLayout::TwoUpVertical, SplitAt::lines(vec![s.fraction], Vec::new())),
+        Some(s) if s.down => (SplitLayout::TwoUpHorizontal, SplitAt::lines(Vec::new(), vec![s.fraction])),
+        Some(s) => (SplitLayout::TwoUpVertical, SplitAt::lines(vec![s.fraction], Vec::new())),
         None => (SplitLayout::Tile, SplitAt::default()),
     };
     let active = usize::from(app.active.and_then(|i| app.views.get(i)).is_some_and(|v| v.pane.place == Place::Second));
@@ -467,7 +501,8 @@ pub(crate) fn page_area(app: &mut MyAppApp, ui: &mut egui::Ui) {
         })
         .show_panes(ui, |ui, _, pane| {
             let place = if pane.index == 0 { Place::Main } else { Place::Second };
-            if place == Place::Second {
+            let blank = place == Place::Second && app.panes.split.is_some_and(|s| s.empty);
+            if place == Place::Second && !blank {
                 strip(app, ui, place);
             }
             let room = ui.available_rect_before_wrap();
@@ -480,6 +515,7 @@ pub(crate) fn page_area(app: &mut MyAppApp, ui: &mut egui::Ui) {
             match (place, front) {
                 (Place::Main, _) => main_pane(app, front, &mut body_ui),
                 (Place::Second, Some(index)) => crate::canvas::document_area(app, index, &mut body_ui),
+                (Place::Second, None) if blank => blank::show(app, &mut body_ui),
                 (Place::Second, None) => {}
             }
             app.panes.drawing = Place::Main;

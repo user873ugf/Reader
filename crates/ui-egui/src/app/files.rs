@@ -995,6 +995,8 @@ impl MyAppApp {
         if let Some(i) = self.tab_showing(path) {
             self.startup_superseded = true;
             self.active = Some(i);
+            self.fill_empty_pane(i);
+            let i = self.active.unwrap_or(i);
             if let Some((layout, continuous)) = display_override
                 && let Some(view) = self.views.get_mut(i)
             {

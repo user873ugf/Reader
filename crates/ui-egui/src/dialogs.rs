@@ -31,6 +31,7 @@ pub(crate) mod rename_ui;
 pub(crate) mod shortcuts;
 pub(crate) mod signature;
 pub(super) mod standards_ui;
+pub(crate) mod studio;
 pub(crate) mod toolbar_editor;
 pub(super) mod word_count_ui;
 

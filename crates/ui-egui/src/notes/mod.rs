@@ -34,15 +34,14 @@ pub mod panel;
 mod pick;
 #[cfg(not(target_arch = "wasm32"))]
 pub(crate) mod print;
+#[cfg(not(target_arch = "wasm32"))]
+mod sheets;
 pub mod style;
 
 pub use style::NotesStyle;
 
 /// Seconds after the last change a note is written.
 const SAVE_AFTER_SECS: f64 = 1.0;
-/// Seconds after the last change its exported pages are worked out again.
-#[cfg(not(target_arch = "wasm32"))]
-const PAGES_AFTER_SECS: f64 = 0.35;
 /// The largest note read or kept; a bigger file is not opened (so a stray huge file can't stall the panel).
 pub const MAX_NOTE_BYTES: usize = 8 << 20;
 /// The bytes of a book read from its start and from its end for its fingerprint.
@@ -133,8 +132,6 @@ pub struct Notes {
     pub(crate) title: Option<String>,
     /// A new name for the note, waiting for the note to be written.
     pub(crate) rename_to: Option<String>,
-    /// The editor shows the Markdown itself, with every mark, in place of the blocks.
-    pub source: bool,
     /// A citation waiting for its book's note to be read.
     pub(crate) pending_quote: Option<Waiting>,
     /// The citation being gone to.
@@ -156,9 +153,6 @@ pub struct Notes {
     pub templates: Vec<style::NoteTemplate>,
     /// The fonts the window draws with, which the exported pages are laid out with too.
     pub(crate) fonts: Option<egui::epaint::text::FontDefinitions>,
-    /// What the marks of the exported pages were last worked out for, and what they wait for since when.
-    pages: (Option<u64>, Option<(u64, f64)>),
-    pub(crate) page_jobs: JobQueue<(), (u64, Vec<usize>)>,
     pub(crate) find_jobs: JobQueue<(), Found>,
     pub(crate) save_jobs: JobQueue<(), Written>,
 }
@@ -167,13 +161,12 @@ impl Notes {
     /// The zooms a note shows at.
     pub const ZOOMS: std::ops::RangeInclusive<f32> = 0.5..=3.0;
 
-    pub(crate) fn new(find_jobs: JobQueue<(), Found>, save_jobs: JobQueue<(), Written>, page_jobs: JobQueue<(), (u64, Vec<usize>)>) -> Self {
+    pub(crate) fn new(find_jobs: JobQueue<(), Found>, save_jobs: JobQueue<(), Written>) -> Self {
         Self {
             dir: None,
             folder: None,
             style: NotesStyle::default(),
             reading: false,
-            source: false,
             title: None,
             rename_to: None,
             open: None,
@@ -189,8 +182,6 @@ impl Notes {
             selection: None,
             templates: Vec::new(),
             fonts: None,
-            pages: (None, None),
-            page_jobs,
             find_jobs,
             save_jobs,
         }
@@ -758,47 +749,13 @@ impl MyAppApp {
         });
     }
 
-    /// Where each exported page starts in the note (chars), once worked out.
+    /// Where each sheet starts in the note (chars), for one divided into sheets.
     fn note_pages(&self) -> Vec<usize> {
         #[cfg(not(target_arch = "wasm32"))]
         if let Some(open) = self.notes.open.as_ref() {
             return self.notes.editor.breaks.iter().map(|at| markdown::char_of(&open.text, open.text.floor_char_boundary(*at))).collect();
         }
         Vec::new()
-    }
-
-    /// Works out again, a moment after the note last changed, where each of its exported pages starts.
-    #[cfg(not(target_arch = "wasm32"))]
-    pub(crate) fn mark_note_pages(&mut self, now: f64, ctx: &egui::Context) {
-        while let Some(done) = self.notes.page_jobs.try_recv() {
-            let (key, starts) = done.result;
-            self.notes.pages.0 = Some(key);
-            self.notes.editor.breaks = starts;
-        }
-        if !self.notes.style.breaks || self.notes.reading || self.notes.source {
-            return;
-        }
-        let Some(open) = self.notes.open.as_ref().filter(|o| o.ready()) else { return };
-        use std::hash::{Hash as _, Hasher as _};
-        let mut hasher = std::hash::DefaultHasher::new();
-        let fonts = self.notes.fonts.as_ref().map(|fonts| fonts.font_data.len());
-        (&open.text, &open.file, self.notes.style.key(), fonts, self.notes.export_citations).hash(&mut hasher);
-        let key = hasher.finish();
-        if self.notes.pages.0 == Some(key) || self.notes.page_jobs.contains(&()) {
-            return;
-        }
-        match self.notes.pages.1.filter(|(waiting, _)| *waiting == key) {
-            Some((_, since)) if now - since >= PAGES_AFTER_SECS || now < since => {
-                let title = open.file.as_deref().and_then(Path::file_stem).map_or_else(String::new, |s| s.to_string_lossy().into_owned());
-                let Some(asked) = self.note_to_print(&open.text, &title) else { return };
-                self.notes.page_jobs.submit((), Priority::VISIBLE, move |_| (key, print::starts(&asked)));
-            }
-            Some(_) => ctx.request_repaint_after(std::time::Duration::from_millis(100)),
-            None => {
-                self.notes.pages.1 = Some((key, now));
-                ctx.request_repaint_after(std::time::Duration::from_millis(100));
-            }
-        }
     }
 
     /// `ui.state`'s `notes`.
@@ -812,7 +769,6 @@ impl MyAppApp {
             "problem": open.and_then(|o| o.problem.clone()),
             "folder": self.notes.folder,
             "reading": self.notes.reading,
-            "source": self.notes.source,
             "blocks": open.filter(|o| o.ready()).map(|o| blocks::parts(&o.text).len()),
             "going_to_citation": self.notes.jump.is_some(),
             "can_go_back": self.notes.left.is_some(),
@@ -827,7 +783,7 @@ impl MyAppApp {
     }
 
     /// `ui.set`'s notes keys: `note_text` (the whole note), `note_block` (a "/" block put at the end), `note_reading`
-    /// and `note_source` (true or false), `note_follow` (goes to the words of the note's nth citation), `note_size`, `note_spacing`, `note_width`, `note_margin` (the share of the panel free at each side), `note_cite_look` and `note_cite_colours` (how
+    /// (true or false), `note_follow` (goes to the words of the note's nth citation), `note_size`, `note_spacing`, `note_width`, `note_margin` (the share of the panel free at each side), `note_cite_look` and `note_cite_colours` (how
     /// citations look), `note_title` (the note's name, and its file's), `note_folder` (where new notes go), `note_font` (a family installed on this computer), `note_mono`, `note_quote` (the selected text, quoted),
     /// `note_zoom`, `note_selection` (the colour of what is chosen), `note_style` (any part of the look, as JSON), `note_template`
     /// (takes one by its name), `note_save_template` and `note_delete_template`,
@@ -850,7 +806,7 @@ impl MyAppApp {
                     open.caret = None;
                 } else {
                     let block = markdown::Block::parse(value).ok_or(
-                        "note_block must be one of text, heading1, heading2, heading3, bullets, numbers, tasks, quote, callout, toggle, code, table, divider, page_break, formula, picture, video, youtube, html",
+                        "note_block must be one of text, heading1, heading2, heading3, bullets, numbers, tasks, quote, callout, toggle, code, table, divider, page_break, formula, picture, picture_link, video, youtube, embed, html",
                     )?;
                     let end = open.text.chars().count();
                     open.text = markdown::insert_block(&open.text, end, None, block).text;
@@ -860,7 +816,6 @@ impl MyAppApp {
             // The folder new notes go to; empty for the usual one.
             "note_folder" => self.set_notes_folder((!value.is_empty()).then(|| PathBuf::from(value)))?,
             "note_reading" => self.notes.reading = flag(value)?,
-            "note_source" => self.notes.source = flag(value)?,
             "note_quote" => self.cite_selection()?,
             "note_follow" => {
                 let nth = value.parse::<usize>().ok().and_then(|n| n.checked_sub(1)).ok_or("note_follow must be a citation's number, from 1")?;
@@ -903,7 +858,8 @@ impl MyAppApp {
             }
             "note_template" => {
                 let found = style::templates(&self.notes.templates).find(|t| t.name == value);
-                self.notes.style = found.ok_or("note_template: there is no template of that name")?.style;
+                // The size of the words is the toolbar's.
+                self.notes.style = found.ok_or("note_template: there is no template of that name")?.style.with_size(self.notes.style.size);
             }
             #[cfg(not(target_arch = "wasm32"))]
             "note_save_template" => self.notes.keep_template(value, self.notes.style)?,

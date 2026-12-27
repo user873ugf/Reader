@@ -560,7 +560,7 @@ fn the_open_palette_holds_the_window() {
     }
     assert_eq!(rotation(&h), 90, "Ctrl+Z in the palette's field undid nothing in the document");
     assert!(!h.state().full_screen(), "Ctrl+L left the window as it was");
-    assert_eq!(h.state().views.len(), 1, "Ctrl+\\ split no view");
+    assert!(h.state().panes.split.is_none(), "Ctrl+\\ split no view");
     assert!(palette_open(&h), "the palette is still open");
 }
 

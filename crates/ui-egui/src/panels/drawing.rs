@@ -4,7 +4,6 @@
 pub(crate) mod model;
 
 use craft::behavior::{ColumnKey, ColumnWidth, DisplayOrder, GesturePhase, IconId, ItemSource, Selection};
-use craft::keymap::CommandRef;
 use craft::ui::buttons::IconButton;
 use craft::ui::choice::Swatch;
 use craft::ui::contract::{
@@ -14,7 +13,7 @@ use craft::ui::contract::{
 use craft::ui::display::Divider;
 use craft::ui::form::SliderField;
 use craft::ui::list::{HueTarget, List, ListRow, RowInk, ToggleCell};
-use craft::ui::menu::{Menu, MenuItem, PanelRow};
+use craft::ui::menu::{Menu, MenuItem};
 use craft::ui::primitives::IconSpec;
 use craft::ui::runtime::env::Label;
 use craft::ui::runtime::requests::ColorRequest;
@@ -42,9 +41,7 @@ pub(crate) fn count(info: &DocInfo) -> usize {
 }
 
 /// The rows of the panel's own menu.
-pub(super) fn menu_rows() -> Vec<PanelRow> {
-    ["comment.hide_all", "comment.flatten"].into_iter().map(|id| PanelRow::Command(CommandRef::new(id))).collect()
-}
+pub(super) const MENU: &[&str] = &["comment.hide_all", "comment.flatten"];
 
 /// A drawing's name: the one it was given, the words of a text box, or what it is.
 fn name(a: &Annotation) -> String {

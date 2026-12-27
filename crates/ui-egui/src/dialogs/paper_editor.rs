@@ -11,7 +11,7 @@ use craft::host::queue::{JobQueue, Priority};
 use craft::theme::color::Srgba;
 use craft::ui::buttons::Button;
 use craft::ui::choice::Checkbox;
-use craft::ui::contract::{Bind, Entry, Props as _, SaveKey, Show as _, ShowContainer as _};
+use craft::ui::contract::{Bind, Entry, Props as _, Show as _, ShowContainer as _};
 use craft::ui::dialog::{Dialog, DialogHost, DialogOutput};
 use craft::ui::display::{Shade, Text};
 use craft::ui::pickers::Select;
@@ -24,18 +24,17 @@ use myapp_engine::paper::{Naming, Paper, PaperPage, PaperSource};
 use myapp_engine::paper_text::{Align, BOOK, Content, Fix, PaperText, Reason, Role, Sheet};
 use myapp_render::{PageRenderer, ReadingColors, ReadingParams, RenderConfig, RenderRequest};
 
+use super::studio;
 use crate::MyAppApp;
 use crate::reading::{self, LookOf};
 
-/// The size the window opens at, and the least it takes.
-const WINDOW_SIZE: egui::Vec2 = vec2(1080.0, 780.0);
-const WINDOW_MIN_SIZE: egui::Vec2 = vec2(700.0, 440.0);
-/// The width of the controls.
-const CONTROLS: f32 = 372.0;
 /// Pixels to a point in the preview's picture.
 const SHARPNESS: f32 = 2.0;
 
 type Rgb8 = [u8; 3];
+
+/// A template as the lists show it: its id, its name and its look.
+type Listed = (String, String, LookOf);
 
 /// What the preview shows, and what is asked of it.
 #[derive(Clone, PartialEq)]
@@ -76,7 +75,9 @@ pub(crate) struct PaperEditor {
     paper: Rgb8,
     text: PaperText,
     fixes: Vec<Fix>,
-    /// The part whose look the lower controls set.
+    /// The category of options shown.
+    section: controls::PaperSection,
+    /// The part whose look its category sets.
     part: Role,
     doc: Option<DocId>,
     page: usize,
@@ -270,6 +271,7 @@ impl PaperEditor {
             }
             if response.clicked() {
                 self.picked = Some(*at);
+                self.section = controls::PaperSection::Parts;
                 self.part = if Role::STYLED.contains(&block.role) { block.role } else { Role::Body };
                 self.alone = self.fixes.iter().any(|f| f.key == block.own && f.look.is_some()).then(|| block.own.clone());
             }
@@ -297,12 +299,14 @@ impl PaperEditor {
             self.fixes.retain(|f| f.key != key && f.key != own);
             self.fixes.push(Fix { key, role, look: None });
             (self.part, self.alone) = (role, None);
+            self.section = controls::PaperSection::Parts;
         } else if alone && self.alone.is_none() {
             // It starts from the look it has.
             let look = self.text.look(role).clone();
             self.fixes.retain(|f| f.key != own);
             self.fixes.push(Fix { key: own.clone(), role, look: Some(look) });
             self.alone = Some(own);
+            self.section = controls::PaperSection::Parts;
         } else if !alone && self.alone.take().is_some() {
             self.fixes.retain(|f| f.key != own);
         }
@@ -387,6 +391,7 @@ impl MyAppApp {
             paper: [255; 3],
             text: PaperText::default(),
             fixes: path.and_then(|p| self.remembered_profiles.fixes.get(&p).cloned()).unwrap_or_default(),
+            section: controls::PaperSection::Template,
             part: Role::Heading,
             doc: doc.map(|d| d.id),
             page: active.and_then(|(index, _)| self.views.get(index)).map_or(0, |v| v.current()),
@@ -418,8 +423,7 @@ impl MyAppApp {
             self.show_paper_preview(ui, editor);
             return;
         }
-        let listed: Vec<(String, String)> =
-            reading::looks(&self.reading_profiles).into_iter().filter(|(id, ..)| id != "off").map(|(id, label, _)| (id, label)).collect();
+        let listed: Vec<Listed> = reading::looks(&self.reading_profiles).into_iter().filter(|(id, ..)| id != "off").collect();
         let mut asks = Asks::default();
         let mut open = true;
         let picking = !editor.host.is_empty();
@@ -427,29 +431,20 @@ impl MyAppApp {
             FooterButton::new(tl!("Cancel"), DialogRole::Cancel),
             FooterButton::new(tl!("Apply to this book"), DialogRole::Accept).enabled(editor.doc.is_some() && !picking),
         ];
+        let ctx = ui.ctx().clone();
         let shown = Dialog::new(tl!("Paper templates"))
+            .overlay(|overlay| studio::sized(overlay, &ctx, studio::WINDOW).body_scroll(false))
             .resizable(true)
-            .overlay(|overlay| overlay.size(WINDOW_SIZE).min_size(WINDOW_MIN_SIZE).body_scroll(false))
             .escape_keeps_typing(true)
-            .viewport()
-            .remember(SaveKey::new("myapp.paper-templates"))
             .opened(Bind::bound(&mut open))
             .buttons(buttons)
             .show(ui, |ui, _| {
-                let room = ui.available_size();
                 // The controls hold still while the picker is open over them.
                 ui.add_enabled_ui(!picking, |ui| {
-                    ui.horizontal_top(|ui| {
-                        ui.set_min_height(room.y);
-                        ui.allocate_ui_with_layout(vec2(CONTROLS.min(room.x * 0.5), room.y), egui::Layout::top_down(egui::Align::Min), |ui| {
-                            egui::ScrollArea::vertical().id_salt("paper-controls").auto_shrink([false, false]).show(ui, |ui| {
-                                ui.set_max_width(ui.available_width() - 14.0);
-                                editor.controls(ui, &listed, &mut asks);
-                            });
-                        });
-                        ui.add_space(12.0);
-                        ui.vertical(|ui| editor.page(ui));
-                    });
+                    let sections = controls::sections();
+                    let options = |ui: &mut Ui, editor: &mut PaperEditor| editor.controls(ui, &listed, &mut asks);
+                    let preview = |ui: &mut Ui, editor: &mut PaperEditor| editor.page(ui);
+                    studio::columns(ui, ("paper", tl!("Paper options")), &sections, &mut editor, |e| &mut e.section, (options, preview));
                 });
                 editor.host.run(ui);
             });
@@ -507,18 +502,17 @@ impl MyAppApp {
             FooterButton::new(tl!("Close"), DialogRole::Cancel),
             FooterButton::new(tl!("Use this theme"), DialogRole::Accept).enabled(editor.doc.is_some()),
         ];
+        let ctx = ui.ctx().clone();
         let shown = Dialog::new(tl!("Preview the Paper themes"))
+            .overlay(|overlay| studio::sized(overlay, &ctx, studio::WINDOW).body_scroll(false))
             .resizable(true)
-            .overlay(|overlay| overlay.size(WINDOW_SIZE).min_size(WINDOW_MIN_SIZE).body_scroll(false))
-            .viewport()
-            .remember(SaveKey::new("myapp.paper-preview"))
             .opened(Bind::bound(&mut open))
             .buttons(buttons)
             .show(ui, |ui, _| {
                 let room = ui.available_size();
                 ui.horizontal_top(|ui| {
                     ui.set_min_height(room.y);
-                    ui.allocate_ui_with_layout(vec2(CONTROLS.min(room.x * 0.5), room.y), egui::Layout::top_down(egui::Align::Min), |ui| {
+                    ui.allocate_ui_with_layout(vec2(studio::widths(room.x).1, room.y), egui::Layout::top_down(egui::Align::Min), |ui| {
                         egui::ScrollArea::vertical().id_salt("paper-themes").auto_shrink([false, false]).show(ui, |ui| {
                             ui.set_max_width(ui.available_width() - 14.0);
                             choose = super::paper_preview::cards(ui, &looks, &editor.chosen);

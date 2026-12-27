@@ -114,7 +114,7 @@ impl Function {
             Self::QuickTools => tl!("Page tools").to_owned(),
             Self::Find => tl!("Search").to_owned(),
             Self::Layout => tl!("Layout").to_owned(),
-            Self::Split => tl!("Split").to_owned(),
+            Self::Split => tl!("Splitscreen").to_owned(),
             Self::Edit => tl!("Edit").to_owned(),
             Self::Paper => tl!("Paper").to_owned(),
             Self::Save => tl!("Save").to_owned(),

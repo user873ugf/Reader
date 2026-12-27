@@ -26,7 +26,7 @@ fn harness() -> Harness<'static, MyAppApp> {
 fn each_panes_find_input_has_its_own_id() {
     let mut h = harness();
     // ⌘\ splits the document: a second view of it in the second pane.
-    h.key_press_modifiers(Modifiers::COMMAND, Key::Backslash);
+    crate::split_view::split_with_the_same(&mut h);
     h.run_steps(4);
     assert_eq!(h.state().views.len(), 2);
     // Find open in both panes, the second one asking for the focus last.
@@ -52,7 +52,7 @@ fn each_panes_find_input_has_its_own_id() {
 #[test]
 fn find_and_close_act_on_the_second_pane() {
     let mut h = harness();
-    h.key_press_modifiers(Modifiers::COMMAND, Key::Backslash);
+    crate::split_view::split_with_the_same(&mut h);
     h.run_steps(4);
     assert_eq!(h.state().active, Some(1), "the new pane is the one in use");
 

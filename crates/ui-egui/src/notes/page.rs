@@ -58,6 +58,10 @@ pub(super) struct Page {
     pub galley: Arc<Galley>,
     pub lines: Vec<LineAt>,
     pub parts: Vec<PartAt>,
+    /// Where each sheet starts in the text (bytes), for a note divided into sheets.
+    pub starts: Vec<usize>,
+    /// The room over each row of a table (by its block) that the sheets it lies on put there.
+    pub apart: HashMap<usize, Vec<f32>>,
 }
 
 /// How the page is drawn.
@@ -138,7 +142,7 @@ pub(super) fn font_in(style: &NotesStyle, look: &Look, part: NotePart) -> FontId
         };
         face.family(bold, (look.italic || own.italic) && face.has_italic())
     };
-    FontId::new(style.size * part.size() * own.scale / 100.0, family)
+    FontId::new(style.size * part.size() * own.scale / 100.0 * f32::from(look.size.unwrap_or(100)) / 100.0, family)
 }
 
 /// The colour behind a stretch of text, light enough to read over.
@@ -169,7 +173,7 @@ pub(super) fn format_in(style: &NotesStyle, inks: Inks, look: &Look, part: NoteP
     let line = Stroke::new(1.0, color);
     let font_id = font_in(style, look, part);
     let face = if own.face == crate::typeface::Typeface::OWN { style.face } else { own.face };
-    let height = style.size * style.spacing * own.scale / 100.0 * own.leading / 100.0;
+    let height = style.size * style.spacing * own.scale / 100.0 * own.leading / 100.0 * f32::from(look.size.unwrap_or(100).max(100)) / 100.0;
     TextFormat {
         line_height: Some(height * if part.is_heading() { 1.3 } else { 1.0 }),
         extra_letter_spacing: (style.letter + own.letter) / 100.0 * font_id.size,
@@ -282,20 +286,29 @@ fn line_galley(ui: &Ui, drawing: &Drawing<'_>, line: &str, at: usize, spans: &[S
         // An empty line still has a caret, as high as the text's.
         push(0..0, words(&Look::default()));
     }
+    // A line of marks alone is as high as one with words: its caret has a place, and what follows stands clear of it.
+    let tagged = |span: &Span| span.look.tag && !dress.bare;
+    let alone = !line.is_empty() && (lead >= line.len() || spans.iter().all(|s| s.range.end <= at + lead || tagged(s)));
+    let unseen = TextFormat { line_height: if alone { words(&Look::default()).line_height } else { Some(HIDDEN) }, ..hidden() };
     if lead > 0 {
-        // A line of marks alone is as high as one with words: its caret has a place, and what follows stands clear of it.
-        let alone = lead >= line.len();
-        let height = if alone { words(&Look::default()).line_height } else { Some(HIDDEN) };
-        push(0..lead, TextFormat { line_height: height, ..hidden() });
+        push(0..lead, unseen.clone());
     }
     for span in spans {
         let range = span.range.start.max(at + lead) - at..span.range.end.max(at + lead) - at;
         if dress.bare && !span.look.mark {
             push(range, words(&Look { bullet: false, ..span.look }));
-        } else if span.look.mark && !live && !dress.bare {
-            push(range, hidden());
+        } else if tagged(span) || (span.look.mark && !live && !dress.bare) {
+            push(range, unseen.clone());
         } else {
             push(range, words(&span.look));
+        }
+    }
+    // The spaces of what doesn't show take no part in filling a justified line.
+    if job.justify {
+        for section in sections.iter().filter(|s| s.format.font_id.size <= HIDDEN) {
+            let range = section.byte_range.start.0..section.byte_range.end.0;
+            let filled = job.text[range.clone()].replace(' ', "_");
+            job.text.replace_range(range, &filled);
         }
     }
     job.sections = sections;
@@ -393,14 +406,14 @@ struct Place {
 }
 
 /// How a line of a block of `kind` is dressed; `lead` is what starts it as the kind of line it is.
-fn dress_of(drawing: &Drawing<'_>, kind: &Kind, look: &PartLook, at: Place, lead: usize) -> Dress {
+fn dress_of(drawing: &Drawing<'_>, kind: &Kind, look: &PartLook, at: Place, (lead, align): (usize, NoteAlign)) -> Dress {
     let (style, inks) = (drawing.style, drawing.inks);
     let Place { nth, own, cites, caret_here } = at;
     let bare = own || matches!(kind, Kind::Code { .. } | Kind::Html | Kind::Properties);
     Dress {
         part: if cites { NotePart::Text } else { cast(kind, cites) },
-        align: look.align,
-        indent: if *kind == Kind::Text && look.align != NoteAlign::Center { style.indent / 100.0 * style.size } else { 0.0 },
+        align,
+        indent: if *kind == Kind::Text && align != NoteAlign::Center { style.indent / 100.0 * style.size } else { 0.0 },
         italic: matches!(kind, Kind::Quote),
         color: match (cites, nth) {
             (true, 0) => Some(inks.cite.title),
@@ -460,7 +473,10 @@ pub(super) fn compose(ui: &Ui, text: &str, drawing: &Drawing<'_>) -> Page {
             let depth = blocks::indent(line) as f32;
             let left = style.size * left_of(&kind, own, boxed || cites, cites && style.cite == CiteLook::Marks, depth) + inset + side;
             let at = Place { nth, own, cites, caret_here };
-            let dress = dress_of(drawing, &part.kind, &look, at, lead_of(line, &kind));
+            // A line may have an alignment of its own.
+            let own_align = if own || cites || matches!(part.kind, Kind::Code { .. } | Kind::Html) { None } else { markdown::aligned(line) };
+            let align = own_align.map_or(look.align, |a| a.align);
+            let dress = dress_of(drawing, &part.kind, &look, at, (own_align.map_or_else(|| lead_of(line, &kind), |a| a.start), align));
             let lead = dress.lead;
             let top = y;
             let mut shift = 0.0;
@@ -471,7 +487,7 @@ pub(super) fn compose(ui: &Ui, text: &str, drawing: &Drawing<'_>) -> Page {
             } else {
                 let right = if boxed { style.size * 0.9 } else { side };
                 let room = (drawing.width - left - right).max(40.0);
-                shift = match look.align {
+                shift = match align {
                     NoteAlign::Center => room * 0.5,
                     NoteAlign::Right => room,
                     NoteAlign::Left | NoteAlign::Justify => 0.0,
@@ -499,7 +515,7 @@ pub(super) fn compose(ui: &Ui, text: &str, drawing: &Drawing<'_>) -> Page {
         // Blocks breathe a little, and boxes more.
         y += room.after;
     }
-    Page { galley: Arc::new(together(ui, text, drawing, &galleys, &lines, y)), lines, parts }
+    Page { galley: Arc::new(together(ui, text, drawing, &galleys, &lines, y)), lines, parts, starts: Vec::new(), apart: HashMap::new() }
 }
 
 /// The lines' galleys as one of the whole text, each line's rows where the page has the line.

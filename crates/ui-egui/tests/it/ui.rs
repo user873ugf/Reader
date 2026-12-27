@@ -262,7 +262,8 @@ fn tools_scrollbar(h: &Harness<'static, MyAppApp>, column: egui::Rect) -> Option
                 if shape.corner_radius.ne > 0
                     && shape.rect.height() > shape.rect.width() * 5.0
                     && shape.rect.width() > 1.0
-                    && shape.rect.left() >= header.right()
+                    && shape.rect.width() < 8.0
+                    && shape.rect.left() > column.center().x
                     && shape.rect.top() >= header.bottom()
                     && column.contains_rect(shape.rect) =>
             {

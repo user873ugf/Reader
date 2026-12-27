@@ -9,10 +9,11 @@ use std::sync::Arc;
 use craft::behavior::dock::{Action, Layout, Node, Permissions, SplitSize, Workspace};
 use craft::behavior::{Axis, IconId};
 use craft::keymap::CommandRef;
+use craft::theme::ControlSize;
 use craft::ui::buttons::IconButton;
-use craft::ui::contract::{Bind, BodyCx, PlainData, Props as _, Show as _};
+use craft::ui::contract::{Bind, BodyCx, PlainData, PopupKind, Props as _, Show as _, ShowContainer as _, Trigger};
 use craft::ui::docking::{DockConfig, DockPanels, GroupAt, PanelSpec, PanelSpecs};
-use craft::ui::menu::PanelRow;
+use craft::ui::menu::{Menu, MenuItem};
 use craft::ui::patterns::dock::DockArea;
 use craft::ui::primitives::IconSpec;
 use egui::Ui;
@@ -200,6 +201,10 @@ pub struct Columns {
     page_bar: bool,
     /// The share of the room for the page and the notes that the notes take.
     notes_share: f32,
+    /// The room and the width a running drag gave the notes. The dock ends a drag whose width comes back changed, so it
+    /// is handed back as it was until the pointer is let go.
+    #[serde(skip)]
+    notes_dragged: Option<(f32, f32)>,
     /// The version of the rails the arrangement was saved with: absent before the right rail had the panels.
     #[serde(default)]
     rails: u8,
@@ -220,6 +225,7 @@ impl Default for Columns {
             rail: true,
             page_bar: true,
             notes_share: NOTES_SHARE,
+            notes_dragged: None,
             rails: RAILS,
             arrangement: Arrangement::default(),
             front: Side::Left,
@@ -368,6 +374,9 @@ impl Columns {
 
     /// The width of the notes with `room` for them and the page.
     fn notes_width(&self, room: f32) -> f32 {
+        if let Some((_, width)) = self.notes_dragged.filter(|(dragged_in, _)| *dragged_in == room) {
+            return width;
+        }
         (room * self.notes_share).min(room - BESIDE_NOTES).max(NOTES_LEAST).floor()
     }
 
@@ -580,6 +589,8 @@ impl PanelSpecs<PanelId> for DockSpecs {
 /// The panels over the app in one pass.
 struct Panels<'a> {
     app: &'a mut MyAppApp,
+    /// The panel its close button closed in this pass.
+    closed: Option<PanelId>,
 }
 
 impl DockPanels<PanelId> for Panels<'_> {
@@ -612,8 +623,30 @@ impl DockPanels<PanelId> for Panels<'_> {
         }
     }
 
+    /// The panel's own buttons at the header's end, and its close button in the corner. The dock keeps room there for a
+    /// handle these fixed columns don't have, so the buttons take that room too.
     fn group_header(&mut self, panels: &[PanelId], active: usize, ui: &mut Ui, _cx: &mut BodyCx<'_>) {
         let Some(panel) = panels.get(active) else { return };
+        let (line, column) = (ui.max_rect(), ui.clip_rect());
+        // As close to the column's edge as a button may stand: half the room its name has at the other end.
+        let end = column.right() - (line.left() - column.left()) * 0.5;
+        let room = egui::Rect::from_min_max(egui::pos2(ui.cursor().left(), line.top()), egui::pos2(end.max(line.right()), line.bottom()));
+        let mut end =
+            ui.new_child(egui::UiBuilder::new().max_rect(room).layout(egui::Layout::right_to_left(egui::Align::Center)).id_salt("panel-header-end"));
+        let ui = &mut end;
+        let name = crate::i18n::fmt(tl!("Close {panel}"), &[("panel", DockSpecs::of(self.app).spec(panel).label.as_str())]);
+        if IconButton::new(IconId::new("close")).size(ControlSize::Sm).label(name).show(ui).clicked() {
+            self.closed = Some(*panel);
+        }
+        let rows = self.menu_rows(panel);
+        if !rows.is_empty() {
+            let more = IconButton::new(IconId::new("more")).size(ControlSize::Sm).label(tl!("Panel Menu")).popup(PopupKind::Menu).show(ui);
+            Menu::new(tl!("Panel Menu")).opened_by(&more.response, Trigger::Press).show(ui, |ui, _| {
+                for row in rows.iter().cloned() {
+                    MenuItem::command(row).show(ui);
+                }
+            });
+        }
         match panel {
             // PLAN: assumed `calc_order_ui::header(ui)` (pdf-forms-w12).
             PanelId::Tools => {
@@ -638,15 +671,19 @@ impl DockPanels<PanelId> for Panels<'_> {
             _ => {}
         }
     }
+}
 
-    fn panel_rows(&mut self, panel: &PanelId) -> Vec<PanelRow> {
-        match panel {
-            PanelId::Pages => super::pages::tools_menu(&*self.app),
-            PanelId::Layers => super::layers::menu_rows(&*self.app),
-            PanelId::Bookmarks => super::bookmarks::options_menu(&*self.app),
-            PanelId::Comments => super::drawing::menu_rows(),
-            _ => Vec::new(),
-        }
+impl Panels<'_> {
+    /// The commands of `panel`'s menu.
+    fn menu_rows(&self, panel: &PanelId) -> Vec<CommandRef> {
+        let ids = match panel {
+            PanelId::Pages => super::pages::MENU,
+            PanelId::Layers => super::layers::menu_rows(self.app),
+            PanelId::Bookmarks => super::bookmarks::MENU,
+            PanelId::Comments => super::drawing::MENU,
+            _ => &[],
+        };
+        ids.iter().map(|id| CommandRef::new(*id)).collect()
     }
 }
 
@@ -700,6 +737,9 @@ pub fn dock(app: &mut MyAppApp, ui: &mut Ui) {
         [true, _] => room - right.map_or(0.0, |_| widths[1]),
         _ => room - left.map_or(0.0, |_| widths[0]),
     };
+    if !ui.input(|i| i.pointer.any_down() || i.pointer.any_released()) {
+        app.columns.notes_dragged = None;
+    }
     for (width, _) in widths.iter_mut().zip(notes).filter(|(_, notes)| *notes) {
         *width = app.columns.notes_width(beside);
     }
@@ -708,15 +748,17 @@ pub fn dock(app: &mut MyAppApp, ui: &mut Ui) {
     let inset = app.notice_inset;
     // The specs leave the app while its panels borrow it, and come back with their revision.
     let specs = std::mem::take(&mut app.dock_specs);
-    let mut panels = Panels { app: &mut *app };
+    let mut panels = Panels { app: &mut *app, closed: None };
     let config = DockConfig::default()
         .native_windows(false)
         .titled_headers(true)
-        .tab_close_buttons(true)
+        .tab_close_buttons(false)
+        .close_menu_items(false)
         .maximize_item(false)
         .close_others_item(false)
         .float_on_empty_drop(false);
     let output = DockArea::new("Panels", Bind::given(Arc::clone(&workspace)), &specs, &mut panels, config).top_inset(inset).show(ui);
+    let closed = panels.closed;
     app.dock_specs = specs;
     if let Some(edited) = output.edit.value() {
         let before = dragged_widths(workspace.layout().root.as_ref());
@@ -724,7 +766,8 @@ pub fn dock(app: &mut MyAppApp, ui: &mut Ui) {
         for (side, notes, before, after) in [(Side::Left, notes[0], before[0], after[0]), (Side::Right, notes[1], before[1], after[1])] {
             let Some(width) = after.filter(|_| after != before) else { continue };
             if notes {
-                app.columns.notes_share = (width / beside.max(1.0)).clamp(*NOTES_SHARES.start(), *NOTES_SHARES.end());
+                app.columns.share_notes(width / beside.max(1.0));
+                app.columns.notes_dragged = Some((beside, width));
             } else {
                 app.columns.set_width(side, width);
             }
@@ -738,6 +781,11 @@ pub fn dock(app: &mut MyAppApp, ui: &mut Ui) {
             },
             _ => {}
         }
+    }
+    match closed.map(|panel| (panel, panel.side())) {
+        Some((_, Some(side))) => close_side_panel(app, side),
+        Some((panel, None)) => set_panel_visible(app, panel, false),
+        None => {}
     }
     if let Some(panel) = app.left_panel() {
         app.last_right = panel;

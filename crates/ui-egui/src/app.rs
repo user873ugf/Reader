@@ -261,7 +261,7 @@ impl MyAppApp {
             pending_destinations: Vec::new(),
             pinned_jobs: queue(&host, &wake, "myapp-pinned-folders"),
             library: crate::library::Library::new(&host, &wake),
-            notes: crate::notes::Notes::new(queue(&host, &wake, "myapp-notes-find"), queue(&host, &wake, "myapp-notes-save"), queue(&host, &wake, "myapp-notes-pages")),
+            notes: crate::notes::Notes::new(queue(&host, &wake, "myapp-notes-find"), queue(&host, &wake, "myapp-notes-save")),
             recent_check: persist::recent_check::RecentCheck::new(queue(&host, &wake, "myapp-recent-check")),
             text_copies: queue(&host, &wake, "myapp-copy-text"),
             reveal_jobs: queue(&host, &wake, "myapp-reveal"),
@@ -638,11 +638,14 @@ impl MyAppApp {
                 ("typography.label.size", 13.0),
                 ("typography.caption.size", 11.0),
                 ("space.gap.item", 6.0),
+                // The scroll bars' width under the pointer, and with it the small grips and marks.
+                ("size.handle.sm", crate::quiet::BAR),
             ] {
                 sizes.comfortable.insert(path.into(), craft::theme::SizeValue::Number(value));
             }
             Arc::new(sizes)
         });
+        crate::quiet::install(ctx);
         let sizes = &sized(sizes, self.interface_text);
         let lang = i18n::Lang::from_pref(&self.language);
         let direction = if lang.rtl() { craft_i18n::Direction::Rtl } else { craft_i18n::Direction::Ltr };
@@ -769,7 +772,7 @@ impl MyAppApp {
 
     fn notes_look_pending(&self) -> bool {
         #[cfg(not(target_arch = "wasm32"))]
-        return self.notes.page_jobs.contains(&()) || self.notes_look.as_ref().is_some_and(|e| e.pending());
+        return self.notes_look.as_ref().is_some_and(|e| e.pending());
         #[cfg(target_arch = "wasm32")]
         false
     }

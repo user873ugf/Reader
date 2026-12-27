@@ -6,6 +6,7 @@ use std::path::Path;
 use super::MAX_PICTURE_BYTES;
 use super::cite;
 use super::markdown::{self, Line, Look};
+use super::style::NoteAlign;
 
 /// A note's export formats, by file extension.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -123,11 +124,12 @@ pub fn plain(text: &str) -> String {
     out
 }
 
-/// The note as Word's Markdown reader takes it: marks it does not read (underline, highlight, colour, page breaks) taken off.
+/// The note as Word's Markdown reader takes it: marks it does not read (underline, highlight, colour, size, alignment, page
+/// breaks) taken off.
 pub fn for_word(text: &str) -> String {
     let kept: Vec<&str> = text.split('\n').filter(|line| !super::blocks::is_page_break(line)).collect();
-    let mut out = kept.join("\n").replace("<u>", "").replace("</u>", "").replace("</span>", "").replace("==", "");
-    while let Some(open) = out.find("<span style=") {
+    let mut out = kept.join("\n").replace("<u>", "").replace("</u>", "").replace("</span>", "").replace("</mark>", "").replace("==", "");
+    while let Some(open) = out.find("<span style=").or_else(|| out.find("<mark style=")) {
         let Some(close) = out[open..].find('>') else { break };
         out.replace_range(open..open + close + 1, "");
     }
@@ -300,7 +302,7 @@ fn inline(line: &str) -> String {
             }
             continue;
         }
-        let Look { bold, italic, underline, strike, code, highlight, color, .. } = span.look;
+        let Look { bold, italic, underline, strike, code, highlight, color, back, size, .. } = span.look;
         let mut html = escape(piece);
         if code {
             html = format!("<code>{html}</code>");
@@ -323,6 +325,12 @@ fn inline(line: &str) -> String {
         if let Some([r, g, b]) = color {
             html = format!("<span style=\"color:#{r:02x}{g:02x}{b:02x}\">{html}</span>");
         }
+        if let Some([r, g, b]) = back {
+            html = format!("<mark style=\"background:#{r:02x}{g:02x}{b:02x}\">{html}</mark>");
+        }
+        if let Some(size) = size {
+            html = format!("<span style=\"font-size:{}em\">{html}</span>", f32::from(size) / 100.0);
+        }
         if span.look.link
             && let Some(url) = links.get(link)
         {
@@ -330,7 +338,12 @@ fn inline(line: &str) -> String {
         }
         out.push_str(&html);
     }
-    out
+    match markdown::aligned(line).map(|a| a.align) {
+        Some(NoteAlign::Center) => format!("<span style=\"display:block;text-align:center\">{out}</span>"),
+        Some(NoteAlign::Right) => format!("<span style=\"display:block;text-align:right\">{out}</span>"),
+        Some(NoteAlign::Justify) => format!("<span style=\"display:block;text-align:justify\">{out}</span>"),
+        Some(NoteAlign::Left) | None => out,
+    }
 }
 
 /// The targets of the `[text](target)` links of `line`, in order.

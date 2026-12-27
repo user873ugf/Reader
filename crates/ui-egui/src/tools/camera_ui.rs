@@ -241,8 +241,7 @@ impl CanvasTool for CameraTool<'_> {
         ToolPath::Command("the Enhance page command")
     }
 
-    fn cursor(&self, cx: &ToolContext<'_>) -> Cursor {
-        let over_page = cx.pointer.is_some_and(|p| self.pages.iter().any(|page| page.rect.contains(p.pos)));
-        if over_page && !self.allowed { CursorIcon::NotAllowed.into() } else { CursorIcon::Default.into() }
+    fn cursor(&self, _: &ToolContext<'_>) -> Cursor {
+        CursorIcon::Default.into()
     }
 }

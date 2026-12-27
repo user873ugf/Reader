@@ -2,7 +2,7 @@
 //! columns and the look of notes. What they change is applied at once, as every setting is.
 
 use craft::behavior::IconId;
-use craft::theme::Variant;
+use craft::theme::{ControlSize, Variant};
 use craft::ui::buttons::IconButton;
 use craft::ui::choice::Checkbox;
 use craft::ui::display::Icon;
@@ -75,9 +75,9 @@ pub(crate) fn typeface_select(ui: &mut Ui, key: &str, label: &str, own: &str, no
         entries.push(Entry::new(now.name().to_owned(), now.name().to_owned()));
     }
     let mut value = now.name().to_owned();
-    ui.horizontal(|ui| {
-        Text::new(label.to_owned()).show(ui);
-        Select::new(label.to_owned(), Bind::bound(&mut value), &entries).id_salt(key).searchable().list_width(280.0).show(ui);
+    studio::row(ui, label, |ui| {
+        let select = Select::new(label.to_owned(), Bind::bound(&mut value), &entries).id_salt(key).size(ControlSize::Sm);
+        select.searchable().list_width(280.0).show(ui);
     });
     if listed.is_none() {
         Text::new(tl!("Reading the fonts installed on this computer…")).show(ui);

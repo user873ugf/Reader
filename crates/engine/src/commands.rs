@@ -268,7 +268,7 @@ pub const COMMANDS: &[CommandSpec] = &[
     c("view.read_mode", "Read mode", VIEW, Some(Shortcut { command: true, shift: false, mac_ctrl: true, key: "H" }), Document, "book-open"),
     // Split view (Acrobat's Window ▸ Split): the current document in two panes, or back to one;
     // a tab's right-click menu also splits right or down with any tab.
-    c("view.split", "Split", VIEW, Some(Shortcut::cmd("\\")), Document, "columns-2"),
+    c("view.split", "Splitscreen", VIEW, Some(Shortcut::cmd("\\")), Document, "columns-2"),
     // A document can hide the toolbars, menu and panels (ISO 32000-2 Table 147); this brings them
     // back for its tab, and with nothing hidden hides them.
     c("view.toggle_interface", "Show or hide toolbars and panels", VIEW, Some(Shortcut::cmd_shift("B")), Document, "panel-left"),

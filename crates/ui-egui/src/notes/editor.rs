@@ -25,6 +25,8 @@ use super::embeds::{self, Embeds, WebPage};
 use super::markdown::{self, Block, Edited, Wrap};
 use super::page::{self, Drawing, Page, PartAt};
 use super::panel::{Inks, editor_id, select, selection, title_id};
+use super::pick;
+use super::sheets::{self, Paper};
 use super::style::NoteBorder;
 
 /// The room beside the page for the blocks' handles.
@@ -83,6 +85,14 @@ struct Cell {
     fresh: bool,
 }
 
+/// A link being asked for: what it is put in the note as.
+pub(crate) struct LinkCard {
+    block: Block,
+    typed: String,
+    /// It takes the keys in the next pass.
+    fresh: bool,
+}
+
 /// What the editor keeps between passes.
 #[derive(Default)]
 pub(crate) struct State {
@@ -96,6 +106,10 @@ pub(crate) struct State {
     /// The block whose menu is open.
     menu: Option<usize>,
     drag: Option<usize>,
+    /// The keys were used after the mouse last moved: the handles go with the caret, not with a mouse at rest.
+    typing: bool,
+    /// Where the mouse was when it last moved.
+    mouse: Option<egui::Pos2>,
     /// The chosen row of the "/" menu, and what was typed when it was chosen.
     slash: (usize, String),
     /// The "/" (char) whose menu Escape shut.
@@ -107,6 +121,7 @@ pub(crate) struct State {
     /// Where the bar of formats was drawn.
     bar: Option<Rect>,
     tints: bool,
+    link: Option<LinkCard>,
     cell: Option<Cell>,
     page: Option<(u64, Arc<Page>)>,
     /// The blocks chosen in the margin, and the text they are blocks of.
@@ -114,7 +129,7 @@ pub(crate) struct State {
     pub(super) picked_in: u64,
     /// Where a drag over the margin began, from the page's corner, and what was chosen before it.
     pub(super) marquee: Option<(egui::Vec2, BTreeSet<usize>)>,
-    /// The rows of each table, down from the top of the page.
+    /// The rows of each table, down from its own top.
     pub(super) rows: HashMap<usize, Vec<f32>>,
     /// Where each exported page starts in the text (bytes), as last worked out.
     pub(super) breaks: Vec<usize>,
@@ -124,6 +139,11 @@ impl State {
     /// How high what each block shows was drawn.
     pub(super) fn heights(&self) -> HashMap<u64, f32> {
         self.heights.clone()
+    }
+
+    /// Asks for the address of `block`: a picture, a video or a page on the web.
+    pub(super) fn ask_link(&mut self, block: Block) {
+        self.link = Some(LinkCard { block, typed: String::new(), fresh: true });
     }
 
     /// The note's file is `file` now: its undo history stays.
@@ -151,6 +171,63 @@ pub(super) enum Ask {
         at: usize,
         block: Block,
     },
+    /// Keep this picture beside the note and put it at the caret.
+    Paste(Arc<egui::ColorImage>),
+}
+
+/// Whether `block` is made of an address, which a small card asks for.
+pub(super) fn takes_link(block: Block) -> bool {
+    matches!(block, Block::PictureLink | Block::YouTube | Block::Embed)
+}
+
+/// What `address` is written as in the note, asked for as `block`; `None` for what is no address.
+pub(super) fn embedded(address: &str, block: Block) -> Option<String> {
+    let address = address.trim();
+    let address = if embeds::is_address(address) { address.to_owned() } else { format!("https://{address}") };
+    let host = address.split("://").nth(1)?.split(['/', '?', '#']).next()?;
+    if !host.contains('.') || address.contains(|c: char| c.is_whitespace() || c.is_control()) {
+        return None;
+    }
+    let address = address.replace('"', "%22").replace('<', "%3C").replace('>', "%3E").replace('(', "%28").replace(')', "%29");
+    let shown = format!("![]({address})");
+    let known =
+        blocks::youtube_id(&address).is_some() || matches!(blocks::embed(&format!("![[{address}]]")), Some(Embed::Picture(_) | Embed::Video(_)));
+    Some(match block {
+        Block::YouTube if blocks::youtube_id(&address).is_none() => return None,
+        Block::Embed if !known => format!("<iframe src=\"{}\"></iframe>", address.replace('&', "&amp;")),
+        _ => shown,
+    })
+}
+
+/// The colours of [`TINTS`] for the words and for what is behind them, and one that takes both off.
+pub(super) fn tint_rows(ui: &mut Ui, inks: Inks) -> Option<Option<Wrap>> {
+    let mut picked = None;
+    for behind in [false, true] {
+        ui.horizontal(|ui| {
+            ui.spacing_mut().item_spacing.x = 4.0;
+            for (rgb, name) in TINTS {
+                let colour = Color32::from_rgb(rgb[0], rgb[1], rgb[2]);
+                let (rect, response) = ui.allocate_exact_size(vec2(22.0, 22.0), Sense::click());
+                let template = if behind { tl!("{colour} background") } else { tl!("{colour} text") };
+                let label = crate::i18n::fmt(template, &[("colour", tl!(name))]);
+                response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, &label));
+                let fill = if behind { colour.gamma_multiply(0.45) } else { inks.code_bg };
+                ui.painter().rect_filled(rect, CornerRadius::same(5), fill);
+                let ink = if behind { inks.text } else { colour };
+                ui.painter().text(rect.center(), Align2::CENTER_CENTER, "A", egui::FontId::proportional(14.0), ink);
+                if response.hovered() || response.has_focus() {
+                    ui.painter().rect_stroke(rect, CornerRadius::same(5), Stroke::new(1.0, inks.text), egui::StrokeKind::Inside);
+                }
+                if response.on_hover_text(label).clicked() {
+                    picked = Some(Some(if behind { Wrap::Back(rgb) } else { Wrap::Color(rgb) }));
+                }
+            }
+        });
+    }
+    if Button::new(tl!("No colour").to_string()).id_salt("no-colour").show(ui).clicks > 0 {
+        picked = Some(None);
+    }
+    picked
 }
 
 /// The note, drawn for editing, or for reading alone.
@@ -165,6 +242,8 @@ pub(super) struct Editor<'a> {
     pub embeds: &'a mut Embeds,
     /// The colour of blocks chosen in the margin and of words selected; the theme's when none.
     pub chosen: Option<Color32>,
+    /// The sheets it is divided into; none for one that runs on.
+    pub paper: Option<Paper>,
     /// The note is laid out for paper, in these colours: its pictures are only given their place.
     pub printing: Option<(Inks, &'a mut Vec<(Rect, PathBuf)>)>,
 }
@@ -174,6 +253,8 @@ pub(super) struct Editor<'a> {
 pub(super) struct Out {
     pub changed: bool,
     pub ask: Option<Ask>,
+    /// How many sheets it takes, when it is divided into sheets.
+    pub sheets: usize,
 }
 
 /// A small button painted on the page: a plain egui one, as it lies among the text.
@@ -213,7 +294,7 @@ fn held_keys() -> egui::Id {
 pub(crate) fn hold_caret_keys(ctx: &egui::Context, raw: &mut egui::RawInput) {
     let Some(focused) = ctx.memory(|m| m.focused()) else { return };
     let cell = ctx.data(|d| d.get_temp::<egui::Id>(cell_field()));
-    if focused != editor_id() && focused != super::pick::picked_id() && focused != title_id() && Some(focused) != cell {
+    if focused != editor_id() && focused != super::pick::picked_id() && focused != title_id() && focused != link_field() && Some(focused) != cell {
         return;
     }
     let mut held = Vec::new();
@@ -225,6 +306,8 @@ pub(crate) fn hold_caret_keys(ctx: &egui::Context, raw: &mut egui::RawInput) {
                 picked || CARET_KEYS.contains(key) || (modifiers.command && ZOOM_KEYS.contains(key))
             }
             egui::Event::Copy | egui::Event::Cut => picked,
+            // A picture pasted while writing goes into the note, not onto the book's page.
+            egui::Event::PasteImage(_) => focused == editor_id(),
             _ => false,
         };
         if caret {
@@ -247,6 +330,11 @@ pub(super) fn caret_keys(ctx: &egui::Context) {
 /// Where the id of the table cell being typed in is kept, for [`hold_caret_keys`].
 fn cell_field() -> egui::Id {
     egui::Id::unique("myapp.notes.cell-field")
+}
+
+/// The field a link to put in the note is typed in.
+fn link_field() -> egui::Id {
+    egui::Id::unique("myapp.notes.link-field")
 }
 
 /// What a control over the words senses: a drag too, which would else reach the words under it and move the caret there.
@@ -306,6 +394,33 @@ fn fold_mark(ui: &Ui, at: egui::Pos2, open: bool, ink: Color32) {
     ui.painter().add(Shape::convex_polygon(points, ink, Stroke::NONE));
 }
 
+/// The picture pasted into the note this pass.
+fn pasted_picture(ctx: &egui::Context) -> Option<Arc<egui::ColorImage>> {
+    if !ctx.memory(|m| m.has_focus(editor_id())) {
+        return None;
+    }
+    let mut picture = None;
+    ctx.input_mut(|i| {
+        i.events.retain(|event| match event {
+            egui::Event::PasteImage(image) => {
+                picture = Some(image.clone());
+                false
+            }
+            _ => true,
+        });
+    });
+    picture
+}
+
+/// `text` laid out as `drawing` says, on the sheets of `paper` when it is divided into some.
+fn laid_out(ui: &Ui, text: &str, drawing: &Drawing<'_>, rows: &HashMap<usize, Vec<f32>>, paper: Option<Paper>) -> Page {
+    let page = page::compose(ui, text, drawing);
+    match paper {
+        Some(paper) => sheets::divide(page, text, rows, &paper),
+        None => page,
+    }
+}
+
 impl Editor<'_> {
     pub fn show(mut self, ui: &mut Ui) -> Out {
         let at = column(ui.available_width(), self.style);
@@ -335,10 +450,14 @@ impl Editor<'_> {
         if writing {
             self.state.left = ctx.input(|i| i.key_pressed(egui::Key::ArrowLeft));
             self.state.stepped = false;
+            self.follow(&ctx);
         }
         let full = ui.available_rect_before_wrap();
         if writing && let Some(edit) = self.block_keys(ui) {
             out.ask = Some(edit);
+        }
+        if writing && let Some(picture) = pasted_picture(&ctx) {
+            out.ask = Some(Ask::Paste(picture));
         }
         if writing && let Some(edit) = self.keys(&ctx) {
             self.text.clone_from(&edit.text);
@@ -367,10 +486,10 @@ impl Editor<'_> {
             child.visuals_mut().selection.bg_fill = chosen;
             let laid = page.galley.clone();
             let before = self.text.clone();
-            let (style, state) = (self.style, &*self.state);
+            let (style, state, paper) = (self.style, &*self.state, self.paper);
             let fresh = |ui: &Ui, text: &str| {
                 let caret = state.lit.map(|c| markdown::byte_of(text, markdown::char_of(&before, c.min(before.len()))));
-                page::compose(ui, text, &Drawing { style, inks, width, caret, heights: &state.heights, printing: false }).galley
+                laid_out(ui, text, &Drawing { style, inks, width, caret, heights: &state.heights, printing: false }, &state.rows, paper).galley
             };
             let mut layouter = |ui: &Ui, buf: &dyn egui::TextBuffer, _: f32| {
                 if buf.as_str() == before { laid.clone() } else { fresh(ui, buf.as_str()) }
@@ -417,19 +536,42 @@ impl Editor<'_> {
         // keeps the focus it had, as the framework's own text fields do.
         keep_focus(ui, editor_id(), had_focus);
         // Room under the last block, where a click goes on writing.
-        let bottom = origin.y + page.size().y;
-        let tail = Rect::from_min_size(pos2(full.left(), bottom), vec2(full.width(), (full.bottom() - bottom).max(self.style.size * 6.0)));
-        ui.allocate_rect(Rect::from_min_max(full.min, pos2(full.right(), tail.bottom())), Sense::hover());
+        let tail = match self.paper {
+            Some(paper) => {
+                out.sheets = page.starts.len().max(1);
+                let below = origin.y + page.parts.last().map_or(0.0, |p| p.bottom);
+                Rect::from_min_max(pos2(origin.x, below), pos2(origin.x + width, paper.sheet(origin, out.sheets - 1).bottom()))
+            }
+            None => {
+                let bottom = origin.y + page.size().y;
+                Rect::from_min_size(pos2(full.left(), bottom), vec2(full.width(), (full.bottom() - bottom).max(self.style.size * 6.0)))
+            }
+        };
+        ui.allocate_rect(Rect::from_min_max(full.min, pos2(full.right(), tail.bottom().max(full.top()))), Sense::hover());
         if out.changed {
             ctx.request_repaint();
             // What the blocks have beside their words is drawn for the page as it is now, so nothing blinks or stands
             // where the words were.
+            let shorter = before.as_ref().is_some_and(|before| self.text.len() < before.len());
             if let Some(before) = before {
                 self.state.lit = self.state.lit.map(|c| markdown::byte_of(self.text, markdown::char_of(&before, c.min(before.len()))));
                 let page = self.page(ui, inks, width);
                 self.dress_all(ui, &page, (origin, width), &ground, inks);
+                if let Some(paper) = self.paper {
+                    out.sheets = page.starts.len().max(1);
+                    sheets::between(ui, &paper, out.sheets, origin, self.style, inks);
+                }
+                if writing {
+                    out.ask = self.handles(ui, &page, origin, width, inks);
+                }
             }
             self.typed(&ctx, &mut out);
+            if out.ask.is_none()
+                && shorter
+                && let Some((_, caret)) = selection(&ctx)
+            {
+                out.ask = markdown::mended(self.text, caret).map(Ask::Edit);
+            }
             return out;
         }
         if !self.reading && ui.interact(tail, editor_id().with("tail"), Sense::click()).clicked() {
@@ -448,6 +590,10 @@ impl Editor<'_> {
         if let Some(ask) = self.dress_all(ui, &page, (origin, width), &ground, inks) {
             out.ask = Some(ask);
         }
+        self.tint_picked(ui, &page, origin, width, chosen);
+        if let Some(paper) = self.paper {
+            sheets::between(ui, &paper, out.sheets, origin, self.style, inks);
+        }
         if writing {
             if let Some(ask) = self.handles(ui, &page, origin, width, inks) {
                 out.ask = Some(ask);
@@ -455,15 +601,14 @@ impl Editor<'_> {
             if let Some(ask) = self.bar(ui, &page, origin, inks) {
                 out.ask = Some(ask);
             }
+            if let Some(ask) = self.link_card(ui, &page, origin, inks) {
+                out.ask = Some(ask);
+            }
             if let Some((range, blocks)) = slash
                 && let Some(ask) = self.slash_rows(ui, &page, origin, range, &blocks, inks)
             {
                 out.ask = Some(ask);
             }
-        }
-        self.tint_picked(ui, &page, origin, width, chosen);
-        if self.style.breaks && !self.reading {
-            self.page_marks(ui, &page, origin, (full, width), inks);
         }
         self.links(ui, &page, origin, &response, &mut out);
         self.snap(&ctx, &page);
@@ -505,6 +650,12 @@ impl Editor<'_> {
         let mut heights: Vec<(u64, u32)> = self.state.heights.iter().map(|(k, h)| (*k, h.to_bits())).collect();
         heights.sort_unstable();
         heights.hash(&mut hasher);
+        if let Some(paper) = self.paper {
+            paper.key().hash(&mut hasher);
+            let mut rows: Vec<(usize, Vec<u32>)> = self.state.rows.iter().map(|(k, rows)| (*k, rows.iter().map(|y| y.to_bits()).collect())).collect();
+            rows.sort_unstable();
+            rows.hash(&mut hasher);
+        }
         let key = hasher.finish();
         if let Some((kept, page)) = &self.state.page
             && *kept == key
@@ -514,20 +665,27 @@ impl Editor<'_> {
         let caret = self.state.lit.map(|c| c.min(self.text.len()));
         let printing = self.printing.is_some();
         let drawing = Drawing { style: self.style, inks, width, caret, heights: &self.state.heights, printing };
-        let page = Arc::new(page::compose(ui, self.text, &drawing));
+        let page = Arc::new(laid_out(ui, self.text, &drawing, &self.state.rows, self.paper));
+        self.state.breaks.clone_from(&page.starts);
         self.state.page = Some((key, page.clone()));
         page
     }
 
-    /// After typing: a video's address pasted alone on a line becomes the video.
+    /// After typing: the address of a video or a picture pasted alone on a line becomes that.
     fn typed(&mut self, ctx: &egui::Context, out: &mut Out) {
         let pasted = ctx.input(|i| i.events.iter().any(|e| matches!(e, egui::Event::Paste(_))));
         let Some((anchor, caret)) = selection(ctx).filter(|_| pasted) else { return };
         let at = markdown::byte_of(self.text, caret);
         let line = markdown::line_around(self.text, at);
         let address = self.text[line.clone()].trim();
-        if anchor == caret && !address.contains(char::is_whitespace) && blocks::youtube_id(address).is_some() {
-            let new = format!("![]({address})\n");
+        let shows = |address: &str| {
+            let known = matches!(blocks::embed(&format!("![[{address}]]")), Some(Embed::YouTube(_) | Embed::Picture(_) | Embed::Video(_)));
+            embedded(address, Block::Embed).filter(|_| embeds::is_address(address) && known)
+        };
+        if anchor == caret
+            && let Some(source) = shows(address)
+        {
+            let new = format!("{source}\n");
             let mut text = self.text.clone();
             let after = text[line.end..].starts_with('\n');
             text.replace_range(line.clone(), if after { new.trim_end() } else { &new });
@@ -591,6 +749,7 @@ impl Editor<'_> {
             if ctx.input(|i| i.key_pressed(Key::Enter) && i.modifiers.is_none()) {
                 let line = markdown::line_around(text, at);
                 let lead = markdown::line_marks(&text[line.clone()]);
+                let lead = markdown::words_in(&text[line.clone()]).start.max(lead);
                 // At the start of a heading, the new line goes above it.
                 let heading = matches!(kind, Some(Kind::Heading(_))) && at == line.start + lead && line.end > at;
                 let edit = if heading {
@@ -610,6 +769,22 @@ impl Editor<'_> {
             {
                 pressed(Modifiers::NONE, Key::Backspace);
                 return Some(edit);
+            }
+            // A tag never shows: the key takes the character on its other side.
+            for (key, back) in [(Key::Backspace, true), (Key::Delete, false)] {
+                if ctx.input(|i| i.key_pressed(key)) {
+                    let line = markdown::line_around(text, at);
+                    let tags = markdown::hidden_tags(&text[line.clone()]);
+                    let mut to = at - line.start;
+                    let past = |to: usize| tags.iter().find(|t| if back { t.end == to } else { t.start == to }).filter(|t| !t.is_empty());
+                    while let Some(tag) = past(to) {
+                        to = if back { tag.start } else { tag.end };
+                    }
+                    if to != at - line.start {
+                        let to = markdown::char_of(text, line.start + to);
+                        select(ctx, to, to);
+                    }
+                }
             }
             for (modifiers, deeper) in [(Modifiers::SHIFT, false), (Modifiers::NONE, true)] {
                 if ctx.input(|i| i.key_pressed(Key::Tab) && i.modifiers == modifiers)
@@ -670,7 +845,13 @@ impl Editor<'_> {
     }
 
     /// `block` put in at the caret in place of the chars `range`.
-    fn put(&self, range: Range<usize>, block: Block) -> Ask {
+    fn put(&mut self, range: Range<usize>, block: Block) -> Ask {
+        if takes_link(block) {
+            let mut text = self.text.clone();
+            text.replace_range(markdown::byte_of(&text, range.start)..markdown::byte_of(&text, range.end), "");
+            self.state.ask_link(block);
+            return Ask::Edit(Edited { text, anchor: range.start, caret: range.start });
+        }
         if matches!(block, Block::Picture | Block::Video) {
             let mut text = self.text.clone();
             text.replace_range(markdown::byte_of(&text, range.start)..markdown::byte_of(&text, range.end), "");
@@ -723,6 +904,69 @@ impl Editor<'_> {
             },
         );
         picked.map(|block| self.put(range, block))
+    }
+
+    /// The card that asks for the address of a picture, a video or a page to put in the note.
+    fn link_card(&mut self, ui: &mut Ui, page: &Page, origin: egui::Pos2, inks: Inks) -> Option<Ask> {
+        let card = self.state.link.as_mut()?;
+        let ctx = ui.ctx().clone();
+        let caret = selection(&ctx).map_or(usize::MAX, |(_, c)| c).min(self.text.chars().count());
+        let at = page.galley.pos_from_cursor(CCursor::new(caret)).translate(origin.to_vec2());
+        let clip = ui.clip_rect();
+        let fresh = std::mem::take(&mut card.fresh);
+        let had = ctx.memory(|m| m.has_focus(link_field()));
+        let (enter, escape) = ctx.input_mut(|i| {
+            let mut pressed = |key| had && i.consume_key(egui::Modifiers::NONE, key);
+            (pressed(egui::Key::Enter), pressed(egui::Key::Escape))
+        });
+        let block = card.block;
+        let (mut put, mut shut) = (enter, escape);
+        let hint = match block {
+            Block::YouTube => tl!("Paste the address of a YouTube video"),
+            Block::PictureLink => tl!("Paste the address of a picture"),
+            _ => tl!("Paste the address of a page, a picture or a video"),
+        };
+        let shown = egui::Area::new(egui::Id::unique("myapp.notes.link-card"))
+            .order(egui::Order::Foreground)
+            .fixed_pos(pos2(at.left().min(clip.right() - 360.0).max(clip.left() + 4.0), (at.bottom() + 6.0).clamp(clip.top(), clip.bottom() - 60.0)))
+            .constrain_to(ctx.content_rect())
+            .show(&ctx, |ui| {
+                inks.sheet(ui).show(ui, |ui| {
+                    ui.set_width(330.0);
+                    ui.label(egui::RichText::new(tl!(block.label())).color(inks.text).size(13.0));
+                    ui.horizontal(|ui| {
+                        let field = egui::TextEdit::singleline(&mut card.typed).id(link_field()).hint_text(hint).desired_width(230.0);
+                        let field = ui.add(field);
+                        ui.ctx().accesskit_node_builder(field.id, |node| node.set_label(hint));
+                        put |= Button::new(tl!("Add").to_string()).id_salt("add-link").show(ui).clicks > 0;
+                        shut |= IconButton::new(IconId::new("close")).label(tl!("Close")).show(ui).clicked();
+                    });
+                    let wrong = !card.typed.trim().is_empty() && embedded(&card.typed, block).is_none();
+                    if wrong {
+                        let words =
+                            if block == Block::YouTube { tl!("That is not a YouTube video's address.") } else { tl!("That is not an address.") };
+                        ui.label(egui::RichText::new(words).color(inks.faint).size(12.0));
+                    }
+                });
+            });
+        if fresh {
+            ctx.memory_mut(|m| m.request_focus(link_field()));
+            ctx.request_repaint();
+        } else if shown.response.clicked_elsewhere() {
+            shut = true;
+        }
+        if shut {
+            self.state.link = None;
+            select(&ctx, caret, caret);
+            return None;
+        }
+        let source = embedded(&card.typed, block).filter(|_| put)?;
+        self.state.link = None;
+        if let Some(plays) = blocks::embed(&source).and_then(|embed| embeds::page_of(&embed, None)).filter(|_| self.embeds.host.is_some()) {
+            // It shows at once: the person has just asked for it.
+            self.embeds.play(&source, plays);
+        }
+        Some(Ask::Edit(super::cite::placed(self.text, Some(caret), &source)))
     }
 
     /// Draws what block `index` has beside its words, and what it shows in their place.
@@ -830,7 +1074,8 @@ impl Editor<'_> {
                 let at = Rect::from_min_size(pos2(left, top + gap), vec2(rect.width(), f32::INFINITY));
                 let mut child = ui.new_child(egui::UiBuilder::new().max_rect(at).id_salt(("note-shown", index)));
                 let ask = self.shown(&mut child, page, index, &source, inks);
-                let height = child.min_rect().height();
+                // The room the sheets put in a table is not its own.
+                let height = child.min_rect().height() - page.apart.get(&index).and_then(|rows| rows.last()).copied().unwrap_or(0.0);
                 let key = page::shown_key(&source, rect.width());
                 if self.state.heights.get(&key).is_none_or(|h| (h - height).abs() > 0.5) {
                     if self.state.heights.len() > 4096 {
@@ -959,7 +1204,7 @@ impl Editor<'_> {
                 ui.painter().galley(rect.center() - galley.size() / 2.0, galley, inks.text);
                 None
             }
-            Kind::Table => self.table(ui, part, index, source, inks),
+            Kind::Table => self.table(ui, part, index, (source, page.apart.get(&index).map_or(&[], Vec::as_slice)), inks),
             Kind::Embed(Embed::Picture(target)) if !embeds::is_address(target) => {
                 let file = embeds::file_of(target, folder)?;
                 if let Some((_, pictures)) = &mut self.printing {
@@ -970,7 +1215,7 @@ impl Editor<'_> {
                     let rect = ui.allocate_exact_size(vec2(w, h) * scale, Sense::hover()).0;
                     pictures.push((rect, file));
                 } else {
-                    super::panel::picture(ui, &file, width);
+                    super::panel::picture(ui, &file, vec2(width, self.paper.map_or(f32::INFINITY, |p| p.tall() - 4.0)));
                 }
                 None
             }
@@ -1031,7 +1276,12 @@ impl Editor<'_> {
             ui.horizontal_wrapped(|ui| {
                 if let Some(page) = plays.filter(|_| self.embeds.host.is_some()) {
                     let label = if playing { tl!("Stop") } else { tl!("Play here") };
-                    let label = if html && !playing { tl!("Open here") } else { label };
+                    let label = match (embed, playing) {
+                        (_, false) if html => tl!("Open here"),
+                        (Some(Embed::Web(_) | Embed::Picture(_)), false) => tl!("Show here"),
+                        (Some(Embed::Web(_) | Embed::Picture(_)), true) => tl!("Hide"),
+                        _ => label,
+                    };
                     if Button::new(label.to_string()).id_salt("play").show(ui).clicks > 0 {
                         if playing {
                             self.embeds.stop();
@@ -1059,7 +1309,7 @@ impl Editor<'_> {
                     }
                 }
             });
-            if self.embeds.host.is_none() && (html || !matches!(embed, Some(Embed::File(_) | Embed::Picture(_)))) {
+            if self.embeds.host.is_none() && (html || !matches!(embed, Some(Embed::File(_)))) {
                 ui.label(egui::RichText::new(tl!("Playing inside the note needs the Windows or macOS app.")).color(inks.faint).size(12.0));
             }
             if playing {
@@ -1071,6 +1321,8 @@ impl Editor<'_> {
                 } else {
                     ((width - 16.0) * 9.0 / 16.0).max(200.0)
                 };
+                // On a sheet, it stays whole.
+                let height = height.min(self.paper.map_or(f32::INFINITY, |paper| (paper.tall() - 90.0).max(60.0)));
                 let rect = ui.allocate_exact_size(vec2(width - 16.0, height), Sense::hover()).0;
                 ui.painter().rect_filled(rect, CornerRadius::ZERO, Color32::BLACK);
                 // A web view can't be cut at the panel's edge: it shows while it is whole inside it.
@@ -1082,8 +1334,9 @@ impl Editor<'_> {
         ask
     }
 
-    /// A table as a grid whose cells are typed in, with a row and a column more at its edges.
-    fn table(&mut self, ui: &mut Ui, part: &PartAt, index: usize, source: &str, inks: Inks) -> Option<Ask> {
+    /// A table as a grid whose cells are typed in, with a row and a column more at its edges. `apart` is the room the sheets
+    /// put over each row.
+    fn table(&mut self, ui: &mut Ui, part: &PartAt, index: usize, (source, apart): (&str, &[f32]), inks: Inks) -> Option<Ask> {
         let mut table = blocks::Table::read(source);
         let columns = table.columns().max(1);
         let size = self.style.size;
@@ -1115,13 +1368,14 @@ impl Editor<'_> {
             let galleys: Vec<_> =
                 widths.iter().enumerate().map(|(c, w)| words(ui, row.get(c).map_or("", String::as_str), r == 0, (w - 16.0).max(10.0))).collect();
             let height = galleys.iter().map(|g| g.size().y).fold(size * self.style.spacing, f32::max) + 8.0;
+            let above = apart.get(r).copied().unwrap_or(0.0);
             if r == 0 && !table.rule.is_empty() && self.style.looks.table.background.is_none() {
                 ui.painter().rect_filled(Rect::from_min_size(pos2(origin.x, y), vec2(total, height)), CornerRadius::ZERO, inks.code_bg);
             }
-            tops.push(y);
+            tops.push(y - origin.y);
             let mut x = origin.x;
             for (c, galley) in galleys.into_iter().enumerate() {
-                let rect = Rect::from_min_size(pos2(x, y), vec2(widths[c], height));
+                let rect = Rect::from_min_size(pos2(x, y + above), vec2(widths[c], height));
                 x += widths[c];
                 ui.painter().rect_stroke(rect, CornerRadius::ZERO, Stroke::new(1.0, inks.edge), egui::StrokeKind::Middle);
                 let typing = self.state.cell.as_ref().is_some_and(|cell| (cell.part, cell.row, cell.column) == (index, r, c));
@@ -1195,6 +1449,7 @@ impl Editor<'_> {
             y += height;
         }
         self.state.rows.insert(index, tops);
+        y += apart.last().copied().unwrap_or(0.0);
         let mut changed = false;
         if let Some((r, c, typed)) = done {
             table.set(r, c, &typed);
@@ -1232,21 +1487,53 @@ impl Editor<'_> {
         })
     }
 
-    /// The handles beside the block under the pointer (or the caret's): "+" puts a block after it, the dots drag it and open
-    /// its menu.
+    /// Notes whether the keys or the mouse were used last: the handles go with that one.
+    fn follow(&mut self, ctx: &egui::Context) {
+        use egui::Event;
+        let has_keys = ctx.memory(|m| m.has_focus(editor_id()) || m.has_focus(pick::picked_id()));
+        let (typed, pressed, mouse) = ctx.input(|i| {
+            let typed = i
+                .events
+                .iter()
+                .any(|e| matches!(e, Event::Text(_) | Event::Paste(_) | Event::Cut | Event::Ime(_)) || matches!(e, Event::Key { pressed: true, .. }));
+            (typed, i.pointer.any_pressed(), i.pointer.latest_pos())
+        });
+        let moved = pressed || (mouse.is_some() && mouse != self.state.mouse);
+        self.state.mouse = mouse.or(self.state.mouse);
+        if typed && has_keys {
+            self.state.typing = true;
+        } else if moved {
+            self.state.typing = false;
+        }
+    }
+
+    /// The block the keys act on: the first one chosen, or the caret's.
+    fn block_of_keys(&self, ctx: &egui::Context, page: &Page) -> Option<usize> {
+        if let Some(first) = self.state.picked.first() {
+            return Some(*first);
+        }
+        let (_, caret) = selection(ctx).filter(|_| ctx.memory(|m| m.has_focus(editor_id())))?;
+        let at = markdown::byte_of(self.text, caret);
+        page.parts.iter().position(|p| (p.part.range.start..=p.part.range.end).contains(&at))
+    }
+
+    /// The handles beside the block being typed in, or the one under the mouse once that moves: "+" puts a block after it, the
+    /// dots choose it with a click, drag it, and open its menu with a right-click.
     fn handles(&mut self, ui: &mut Ui, page: &Page, origin: egui::Pos2, width: f32, inks: Inks) -> Option<Ask> {
         let band = Rect::from_min_max(pos2(origin.x - GUTTER, origin.y), pos2(origin.x + width, origin.y + page.size().y + 4.0));
         let pointer = ui.input(|i| i.pointer.latest_pos()).filter(|p| band.contains(*p) && ui.clip_rect().contains(*p));
         let over_page = pointer.filter(|p| ui.ctx().layer_id_at(*p).is_none_or(|l| l == ui.layer_id()));
+        let of_keys = self.block_of_keys(ui.ctx(), page);
         let index = self
             .state
             .drag
             .or(self.state.menu)
+            .or_else(|| of_keys.filter(|_| self.state.typing))
             .or_else(|| over_page.and_then(|p| page.part_near(p.y - origin.y)))
-            .or_else(|| page.parts.iter().position(|p| p.live))?;
+            .or(of_keys)?;
         let part = page.parts.get(index)?;
         let line = page.lines.get(part.lines.start)?;
-        let row = (line.bottom - line.top).clamp(HANDLE, self.style.size * self.style.spacing * 1.8);
+        let row = (line.bottom - line.top).min(self.style.size * self.style.spacing * 1.8).max(HANDLE);
         let y = origin.y + line.top + row.min(part.bottom - part.top) * 0.5;
         let slot = |n: f32| Rect::from_center_size(pos2(origin.x - GUTTER + 10.0 + n * HANDLE, y), vec2(HANDLE - 2.0, HANDLE + 2.0));
         let mut ask = None;
@@ -1260,7 +1547,7 @@ impl Editor<'_> {
             ask = Some(Ask::Edit(markdown::edited(text, caret, caret)));
         }
         let grip = ui.interact(slot(1.0), editor_id().with("grip"), Sense::click_and_drag());
-        let label = tl!("Block: drag to move, click for more");
+        let label = tl!("Block: click to choose, drag to move, right-click for more");
         grip.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, label));
         let lit = grip.hovered() || grip.has_focus() || self.state.menu.is_some();
         if lit {
@@ -1269,6 +1556,13 @@ impl Editor<'_> {
         grip_dots(ui, grip.rect, if lit { inks.text } else { inks.faint });
         if grip.drag_started() {
             self.state.drag = Some(index);
+        }
+        if grip.clicked() {
+            let mut picked = BTreeSet::from([index]);
+            if ui.input(|i| i.modifiers.shift || i.modifiers.command) {
+                picked = &self.state.picked ^ &picked;
+            }
+            self.choose(ui, picked);
         }
         let grip = grip.on_hover_cursor(egui::CursorIcon::Grab);
         if let Some(from) = self.state.drag {
@@ -1298,12 +1592,13 @@ impl Editor<'_> {
     /// The menu of block `index`, hung from its handle.
     fn block_menu(&mut self, ui: &mut Ui, grip: &Response, page: &Page, index: usize) -> Option<Ask> {
         let was = self.state.menu.is_some();
-        let mut open = was != grip.clicked();
+        let by_keys = grip.has_focus() && ui.input(|i| i.modifiers.shift && i.key_pressed(egui::Key::F10));
+        let mut open = was || grip.secondary_clicked() || by_keys;
         let part = page.parts.get(index)?;
         let kind = &part.part.kind;
         let turns = blocks::can_turn(kind);
         let mut ask = None;
-        Menu::new(tl!("Block").to_string()).opened_by(grip, Trigger::Press).open(Bind::bound(&mut open)).show(ui, |ui, _| {
+        Menu::new(tl!("Block").to_string()).opened_by(grip, Trigger::Context).open(Bind::bound(&mut open)).show(ui, |ui, _| {
             if turns {
                 Menu::submenu_row(ui, tl!("Turn into"), |ui, _| {
                     for block in TURNS {
@@ -1339,6 +1634,12 @@ impl Editor<'_> {
                 }
             }
         });
+        if open && !was && !self.state.picked.contains(&index) {
+            // What the menu acts on shows as chosen.
+            self.state.pick(BTreeSet::from([index]), self.text);
+        } else if was && !open && ask.is_none() && !self.state.picked.is_empty() {
+            self.choose(ui, self.state.picked.clone());
+        }
         self.state.menu = open.then_some(index);
         ask
     }
@@ -1395,30 +1696,10 @@ impl Editor<'_> {
                         }
                     });
                     if self.state.tints {
-                        for behind in [false, true] {
-                            ui.horizontal(|ui| {
-                                ui.spacing_mut().item_spacing.x = 4.0;
-                                for (rgb, name) in TINTS {
-                                    let colour = Color32::from_rgb(rgb[0], rgb[1], rgb[2]);
-                                    let (rect, response) = ui.allocate_exact_size(vec2(22.0, 22.0), Sense::click());
-                                    let template = if behind { tl!("{colour} background") } else { tl!("{colour} text") };
-                                    let label = crate::i18n::fmt(template, &[("colour", tl!(name))]);
-                                    response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, &label));
-                                    let fill = if behind { colour.gamma_multiply(0.45) } else { inks.code_bg };
-                                    ui.painter().rect_filled(rect, CornerRadius::same(5), fill);
-                                    let ink = if behind { inks.text } else { colour };
-                                    ui.painter().text(rect.center(), Align2::CENTER_CENTER, "A", egui::FontId::proportional(14.0), ink);
-                                    if response.hovered() || response.has_focus() {
-                                        ui.painter().rect_stroke(rect, CornerRadius::same(5), Stroke::new(1.0, inks.text), egui::StrokeKind::Inside);
-                                    }
-                                    if response.on_hover_text(label).clicked() {
-                                        wrap = Some(if behind { Wrap::Back(rgb) } else { Wrap::Color(rgb) });
-                                    }
-                                }
-                            });
-                        }
-                        if Button::new(tl!("No colour").to_string()).id_salt("no-colour").show(ui).clicks > 0 {
-                            clear = true;
+                        match tint_rows(ui, inks) {
+                            Some(Some(tint)) => wrap = Some(tint),
+                            Some(None) => clear = true,
+                            None => {}
                         }
                     }
                 });
@@ -1427,17 +1708,7 @@ impl Editor<'_> {
         if clear {
             return Some(Ask::Edit(markdown::untinted(self.text, anchor, caret)));
         }
-        wrap.map(|format| {
-            // Colours take the place of the ones there.
-            let (text, anchor, caret) = match format {
-                Wrap::Color(_) | Wrap::Back(_) => {
-                    let plain = markdown::untinted(self.text, anchor, caret);
-                    (plain.text, plain.anchor, plain.caret)
-                }
-                _ => (self.text.clone(), anchor, caret),
-            };
-            Ask::Edit(markdown::wrap(&text, anchor, caret, format))
-        })
+        wrap.map(|format| Ask::Edit(markdown::wrap(self.text, anchor, caret, format)))
     }
 
     /// A click on a link opens it: right away while reading, with Ctrl (Command on a Mac) held while writing.
@@ -1494,8 +1765,26 @@ impl Editor<'_> {
             self.move_caret(ctx, to);
             return;
         }
+        let source = &self.text[line.range.clone()];
+        let bare = page.parts.iter().any(|p| {
+            let here = page.lines.get(p.lines.clone()).is_some_and(|lines| lines.iter().any(|l| l.range == line.range));
+            here && matches!(p.part.kind, Kind::Code { .. } | Kind::Html | Kind::Properties)
+        });
+        if !bare && let Some(end) = markdown::aligned(source).map(|a| line.range.start + a.end).filter(|end| at > *end) {
+            // Past the words of an aligned line is its tag's end: a step to the right goes on to the next line.
+            let end = markdown::char_of(self.text, end);
+            let next = page.lines.iter().find(|l| l.range.start > line.range.end).map(|l| markdown::char_of(self.text, l.range.start + l.lead));
+            let to = next.filter(|_| before == Some(end) && caret == end + 1).unwrap_or(end);
+            self.move_caret(ctx, to);
+            return;
+        }
         let words = line.range.start + line.lead;
         if at >= words {
+            let tag = markdown::hidden_tags(source).into_iter().find(|t| t.contains(&(at - line.range.start)) && t.start < at - line.range.start);
+            if let Some(tag) = tag.filter(|_| !bare) {
+                let [from, to] = [tag.start, tag.end].map(|n| markdown::char_of(self.text, line.range.start + n));
+                self.move_caret(ctx, if before.is_some_and(|b| b >= to) { from } else { to });
+            }
             return;
         }
         let words_char = markdown::char_of(self.text, words);

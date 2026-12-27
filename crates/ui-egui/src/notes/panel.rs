@@ -1,5 +1,5 @@
 //! The Notes side panel: the open book's note, written as Markdown that shows its formatting while you type, with a
-//! toolbar, a "/" menu of blocks, and a reading view that hides the marks.
+//! toolbar, a "/" menu of blocks, and a reading view.
 
 use std::path::Path;
 
@@ -17,19 +17,13 @@ use egui::{Color32, Rect, Stroke, Ui, vec2};
 
 use super::editor::{Ask, Editor};
 use super::markdown::{self, Block, Edited, Look, Wrap};
-use super::style::{NoteAlign, NotePart, NoteTemplate};
+use super::sheets::Paper;
+use super::style::{NoteAlign, NotePart, NoteTemplate, PRINT};
 use super::{MAX_PICTURE_BYTES, NotesStyle};
 use crate::MyAppApp;
 
-/// The text colours the toolbar offers.
-const TEXT_COLOURS: [([u8; 3], &str); 6] = [
-    ([0xd1, 0x24, 0x2f], "Red"),
-    ([0xc2, 0x5e, 0x00], "Orange"),
-    ([0x1a, 0x7f, 0x37], "Green"),
-    ([0x09, 0x69, 0xda], "Blue"),
-    ([0x82, 0x50, 0xdf], "Purple"),
-    ([0x6e, 0x77, 0x81], "Grey"),
-];
+/// The sizes the toolbar offers for words, points of the screen.
+const SIZES: [u16; 15] = [10, 11, 12, 13, 14, 15, 16, 18, 20, 24, 28, 32, 40, 48, 64];
 
 /// The largest video a note's "Video" block copies.
 const MAX_VIDEO_BYTES: u64 = 2 << 30;
@@ -188,8 +182,19 @@ pub(crate) fn sample(ui: &mut Ui, style: &NotesStyle, page: Option<super::cite_l
     ui.allocate_ui(size, |ui| {
         egui::Frame::new().fill(inks.paper).corner_radius(8.0).inner_margin(12.0).show(ui, |ui| {
             ui.set_width(ui.available_width());
-            Editor { text: &mut text, style, file: None, reading: true, page, state: &mut state, embeds: &mut embeds, chosen: None, printing: None }
-                .show(ui);
+            Editor {
+                text: &mut text,
+                style,
+                file: None,
+                reading: true,
+                page,
+                state: &mut state,
+                embeds: &mut embeds,
+                chosen: None,
+                paper: None,
+                printing: None,
+            }
+            .show(ui);
         });
     });
 }
@@ -200,9 +205,8 @@ struct Asked {
     /// The note's new text and selection.
     edit: Option<Edited>,
     note: Option<Ask>,
-    picture: bool,
-    /// Reading, and the Markdown itself.
-    view: Option<(bool, bool)>,
+    /// The note is read, or written.
+    reading: Option<bool>,
     /// Put this block at the caret.
     insert: Option<Block>,
     /// Export the note in this format (a save picker first).
@@ -231,175 +235,128 @@ pub(super) fn select(ctx: &egui::Context, anchor: usize, caret: usize) {
     ctx.memory_mut(|m| m.request_focus(editor_id()));
 }
 
-/// The toolbar: headings, inline formats, lists and blocks, a link and a picture.
-fn toolbar(ui: &mut Ui, text: &str, asked: &mut Asked) {
-    let (anchor, caret) = selection(ui.ctx()).unwrap_or_else(|| {
-        let end = text.chars().count();
-        (end, end)
-    });
-    ui.horizontal_wrapped(|ui| {
-        let mut line = |ui: &mut Ui, label: &'static str, painted: &'static str, block: Block| {
-            if Button::new(tl!(label).to_string()).painted(painted.to_string()).id_salt(block.id()).show(ui).clicks > 0 {
-                asked.edit = Some(markdown::toggle_line(text, caret, block));
-            }
+/// How the caret's line is and looks: its kind, its look at the caret, its own size and its alignment.
+struct Here {
+    line: markdown::Line,
+    look: Look,
+    /// The size of its block, points of the screen, before a size of its own.
+    base: f32,
+    align: NoteAlign,
+    /// The alignment its block has when the line has none of its own.
+    usual: NoteAlign,
+}
+
+impl Here {
+    fn of(text: &str, caret: usize, style: &NotesStyle) -> Self {
+        let at = markdown::byte_of(text, caret);
+        let range = markdown::line_around(text, at);
+        let line = &text[range.clone()];
+        let kind = markdown::classify(line);
+        let part = match &kind {
+            markdown::Line::Heading(level) => NotePart::heading(*level),
+            markdown::Line::Bullet { .. } | markdown::Line::Numbered { .. } | markdown::Line::Task { .. } => NotePart::List,
+            markdown::Line::Quote => NotePart::Quote,
+            markdown::Line::Callout => NotePart::Callout,
+            _ => NotePart::Text,
         };
-        line(ui, "Heading 1", "H1", Block::Heading1);
-        line(ui, "Heading 2", "H2", Block::Heading2);
-        line(ui, "Heading 3", "H3", Block::Heading3);
+        let look = markdown::look_at(line, at - range.start);
+        let own = style.looks.of(part);
+        let align = markdown::aligned(line).map_or(own.align, |a| a.align);
+        Self { look, base: style.size * part.size() * own.scale / 100.0, align, usual: own.align, line: kind }
+    }
+
+    fn size(&self) -> f32 {
+        (self.base * f32::from(self.look.size.unwrap_or(100)) / 100.0).round()
+    }
+}
+
+/// Words of `size` points where the selection is, or the whole note's when nothing, or all of it, is selected.
+fn sized(text: &str, (anchor, caret): (usize, usize), here: &Here, style: &NotesStyle, size: f32, asked: &mut Asked) {
+    let all = anchor.abs_diff(caret) >= text.chars().count();
+    if anchor == caret || all {
+        let kept = if here.base > 0.0 { size * style.size / here.base } else { size };
+        asked.look = Some(style.with_size(kept.clamp(*NotesStyle::SIZES.start(), *NotesStyle::SIZES.end())));
+    } else {
+        let part = (size / here.base.max(1.0) * 100.0).round().clamp(10.0, 1000.0);
+        asked.edit = Some(markdown::wrap(text, anchor, caret, Wrap::Size(part as u16)));
+    }
+}
+
+/// The toolbar of the note being written: its headings, the size and the look of the words, their alignment, and lists.
+fn toolbar(ui: &mut Ui, text: &str, style: &NotesStyle, inks: Inks, asked: &mut Asked) {
+    let end = text.chars().count();
+    let (anchor, caret) = selection(ui.ctx()).map_or((end, end), |(a, c)| (a.min(end), c.min(end)));
+    let here = Here::of(text, caret, style);
+    let palette_id = egui::Id::unique("myapp.notes.colours");
+    let open = ui.ctx().data(|d| d.get_temp::<bool>(palette_id)).unwrap_or(false);
+    ui.horizontal_wrapped(|ui| {
+        for (label, painted, block, level) in
+            [("Heading 1", "H1", Block::Heading1, 1), ("Heading 2", "H2", Block::Heading2, 2), ("Heading 3", "H3", Block::Heading3, 3)]
+        {
+            let on = here.line == markdown::Line::Heading(level);
+            if Button::new(tl!(label).to_string()).painted(painted.to_string()).selected(on).id_salt(block.id()).show(ui).clicks > 0 {
+                asked.edit = Some(markdown::toggle_line(text, anchor, caret, block));
+            }
+        }
         ui.separator();
-        let mut inline = |ui: &mut Ui, icon: IconId, label: &'static str, wrap: Wrap| {
-            if IconButton::new(icon).label(tl!(label)).show(ui).clicked() {
+        let now = here.size();
+        let picker = Button::new(tl!("Size of the selected words, or of the whole note")).painted(format!("{now:.0}")).id_salt("font-size").show(ui);
+        Menu::new(tl!("Font size")).opened_by(&picker.response, Trigger::Press).show(ui, |ui, _| {
+            for size in SIZES {
+                if MenuItem::new(size.to_string()).selected((f32::from(size) - now).abs() < 0.5).show(ui).ran {
+                    sized(text, (anchor, caret), &here, style, f32::from(size), asked);
+                }
+            }
+        });
+        for (label, painted, step) in [("Smaller words", "A−", -1.0), ("Larger words", "A+", 1.0)] {
+            if Button::new(tl!(label).to_string()).painted(painted.to_string()).id_salt(painted).show(ui).clicks > 0 {
+                sized(text, (anchor, caret), &here, style, (now + step).clamp(6.0, 96.0), asked);
+            }
+        }
+        ui.separator();
+        for (icon, label, wrap, on) in [
+            ("text_bold", "Bold", Wrap::Bold, here.look.bold && here.look.heading == 0),
+            ("text_italic", "Italic", Wrap::Italic, here.look.italic),
+            ("text_underline", "Underline", Wrap::Underline, here.look.underline),
+            ("text_strikethrough", "Strikethrough", Wrap::Strike, here.look.strike && !here.look.done),
+            ("highlighter", "Highlight", Wrap::Highlight, here.look.highlight),
+            ("code-xml", "Code", Wrap::Code, here.look.code),
+            ("link", "Link", Wrap::Link, here.look.link),
+        ] {
+            if IconButton::new(IconId::new(icon)).label(tl!(label)).selected(on).show(ui).clicked() {
                 asked.edit = Some(markdown::wrap(text, anchor, caret, wrap));
             }
-        };
-        inline(ui, IconId::new("text_bold"), "Bold", Wrap::Bold);
-        inline(ui, IconId::new("text_italic"), "Italic", Wrap::Italic);
-        inline(ui, IconId::new("text_underline"), "Underline", Wrap::Underline);
-        inline(ui, IconId::new("text_strikethrough"), "Strikethrough", Wrap::Strike);
-        inline(ui, IconId::new("highlighter"), "Highlight", Wrap::Highlight);
-        inline(ui, IconId::new("code-xml"), "Code", Wrap::Code);
-        inline(ui, IconId::new("link"), "Link", Wrap::Link);
-        let palette_id = egui::Id::unique("myapp.notes.colours");
-        let open = ui.ctx().data(|d| d.get_temp::<bool>(palette_id)).unwrap_or(false);
-        if IconButton::new(IconId::new("palette")).label(tl!("Text colour")).show(ui).clicked() {
+        }
+        if IconButton::new(IconId::new("palette")).label(tl!("Text colour")).selected(open).show(ui).clicked() {
             ui.ctx().data_mut(|d| d.insert_temp(palette_id, !open));
         }
-        if open {
-            for (rgb, name) in TEXT_COLOURS {
-                if Button::new(tl!(name).to_string()).id_salt(name).show(ui).clicks > 0 {
-                    asked.edit = Some(markdown::wrap(text, anchor, caret, Wrap::Color(rgb)));
-                    ui.ctx().data_mut(|d| d.insert_temp(palette_id, false));
-                }
+        ui.separator();
+        for (icon, label, align) in [
+            ("align_left", "Align left", NoteAlign::Left),
+            ("align_center", "Centre", NoteAlign::Center),
+            ("align_right", "Align right", NoteAlign::Right),
+            ("align_justify", "Justify", NoteAlign::Justify),
+        ] {
+            if IconButton::new(IconId::new(icon)).label(tl!(label)).selected(here.align == align).show(ui).clicked() {
+                asked.edit = Some(markdown::align(text, anchor, caret, (align != here.usual).then_some(align)));
             }
         }
         ui.separator();
-        let mut block = |ui: &mut Ui, icon: IconId, label: &'static str, block: Block| {
-            if IconButton::new(icon).label(tl!(label)).show(ui).clicked() {
-                asked.edit = Some(if matches!(block, Block::Bullets | Block::Numbers | Block::Tasks | Block::Quote) {
-                    markdown::toggle_line(text, caret, block)
-                } else {
-                    markdown::insert_block(text, caret, None, block)
-                });
+        for (icon, label, block, on) in [
+            ("list", "Bulleted list", Block::Bullets, matches!(here.line, markdown::Line::Bullet { .. })),
+            ("list_numbered", "Numbered list", Block::Numbers, matches!(here.line, markdown::Line::Numbered { .. })),
+            ("list-checks", "To-do list", Block::Tasks, matches!(here.line, markdown::Line::Task { .. })),
+            ("message-square-quote", "Quote", Block::Quote, matches!(here.line, markdown::Line::Quote)),
+        ] {
+            if IconButton::new(IconId::new(icon)).label(tl!(label)).selected(on).show(ui).clicked() {
+                asked.edit = Some(markdown::toggle_line(text, anchor, caret, block));
             }
-        };
-        block(ui, IconId::new("list"), "Bulleted list", Block::Bullets);
-        block(ui, IconId::new("list_numbered"), "Numbered list", Block::Numbers);
-        block(ui, IconId::new("list-checks"), "To-do list", Block::Tasks);
-        block(ui, IconId::new("message-square-quote"), "Quote", Block::Quote);
-        block(ui, IconId::new("info"), "Callout box", Block::Callout);
-        block(ui, IconId::new("square-terminal"), "Code block", Block::Code);
-        block(ui, IconId::new("rows-3"), "Table", Block::Table);
-        block(ui, IconId::new("minus"), "Divider", Block::Divider);
-        if IconButton::new(IconId::new("image-plus")).label(tl!("Insert picture…")).show(ui).clicked() {
-            asked.picture = true;
         }
     });
-}
-
-/// Keys the editor reads before egui's text edit: Ctrl/⌘+B, I, U and K, Enter continuing a list, and Enter or Escape in
-/// the "/" menu.
-fn keys(ctx: &egui::Context, text: &str, menu: Option<&(std::ops::Range<usize>, Vec<Block>)>) -> Option<markdown::Edited> {
-    if !ctx.memory(|m| m.has_focus(editor_id())) {
-        return None;
+    if open && let Some(tint) = super::editor::tint_rows(ui, inks) {
+        asked.edit = Some(tint.map_or_else(|| markdown::untinted(text, anchor, caret), |tint| markdown::wrap(text, anchor, caret, tint)));
+        ui.ctx().data_mut(|d| d.insert_temp(palette_id, false));
     }
-    let (anchor, caret) = selection(ctx)?;
-    let command = egui::Modifiers::COMMAND;
-    for (key, wrap) in [(egui::Key::B, Wrap::Bold), (egui::Key::I, Wrap::Italic), (egui::Key::U, Wrap::Underline), (egui::Key::K, Wrap::Link)] {
-        if ctx.input_mut(|i| i.consume_key(command, key)) {
-            return Some(markdown::wrap(text, anchor, caret, wrap));
-        }
-    }
-    if let Some((range, blocks)) = menu {
-        if ctx.input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::Escape)) {
-            // The "/" stays as typed; the menu closes until the next one.
-            ctx.data_mut(|d| d.insert_temp(egui::Id::unique("myapp.notes.menu-shut"), range.start));
-            return None;
-        }
-        if let Some(first) = blocks.first()
-            && ctx.input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::Enter))
-        {
-            return Some(markdown::insert_block(text, caret, Some(range.clone()), *first));
-        }
-    }
-    if anchor == caret
-        && ctx.input(|i| i.key_pressed(egui::Key::Enter) && i.modifiers.is_none())
-        && let Some(edit) = markdown::continue_list(text, caret)
-    {
-        ctx.input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::Enter));
-        return Some(edit);
-    }
-    None
-}
-
-/// The "/" menu's blocks for the caret, unless Escape shut it for this "/".
-fn menu_for(ctx: &egui::Context, text: &str) -> Option<(std::ops::Range<usize>, Vec<Block>)> {
-    if !ctx.memory(|m| m.has_focus(editor_id())) {
-        return None;
-    }
-    let (anchor, caret) = selection(ctx)?;
-    if anchor != caret {
-        return None;
-    }
-    let (range, query) = markdown::slash_query(text, caret)?;
-    if ctx.data(|d| d.get_temp::<usize>(egui::Id::unique("myapp.notes.menu-shut"))) == Some(range.start) {
-        return None;
-    }
-    let blocks = markdown::matching_blocks(&query, |b| tl!(b.label()).to_string());
-    (!blocks.is_empty()).then_some((range, blocks))
-}
-
-/// The editor: the note's Markdown with its formatting, wrapped at the style's width.
-fn editor(
-    ui: &mut Ui,
-    text: &mut String,
-    style: &NotesStyle,
-    menu: Option<&(std::ops::Range<usize>, Vec<Block>)>,
-) -> (bool, Option<markdown::Edited>) {
-    let inks = Inks::of(ui, style, None);
-    let width = ui.available_width();
-    let mut layouter =
-        |ui: &Ui, buf: &dyn egui::TextBuffer, wrap: f32| ui.fonts_mut(|f| f.layout_job(layout(buf.as_str(), style, inks, wrap, false)));
-    let had_focus = ui.ctx().memory(|m| m.has_focus(editor_id()));
-    let out = egui::TextEdit::multiline(text)
-        .id(editor_id())
-        .hint_text(tl!("Write your notes here. Type / for headings, lists, tables and more."))
-        .desired_width(width)
-        .desired_rows(16)
-        // The note sits on the panel itself, in the theme's colours.
-        .frame(egui::Frame::NONE)
-        .lock_focus(true)
-        .layouter(&mut layouter)
-        .show(ui);
-    // A pass that only measures the panel shows it disabled, and egui drops the focus of a disabled widget: the editor
-    // keeps the focus it had, as the framework's own text fields do.
-    if had_focus && !ui.is_enabled() {
-        let layer = ui.layer_id();
-        ui.ctx().memory_mut(|m| {
-            m.interested_in_focus(editor_id(), layer);
-            m.request_focus(editor_id());
-        });
-    }
-    // Named "Note" for screen readers; the hint is only shown while the note is empty.
-    ui.ctx().accesskit_node_builder(out.response.id, |node| node.set_label(tl!("Note")));
-    let mut picked = None;
-    if let Some((range, blocks)) = menu
-        && let Some(cursor) = out.cursor_range
-    {
-        let at = out.galley.pos_from_cursor(cursor.primary).translate(out.galley_pos.to_vec2());
-        egui::Area::new(egui::Id::unique("myapp.notes.slash-menu")).order(egui::Order::Foreground).fixed_pos(at.left_bottom()).show(ui.ctx(), |ui| {
-            egui::Frame::popup(ui.style()).fill(inks.popup).stroke(Stroke::new(1.0, inks.edge)).show(ui, |ui| {
-                ui.set_min_width(180.0);
-                for block in blocks {
-                    // Plain egui buttons: the popup is an egui area of its own, outside the panel's framework body.
-                    let row = egui::Button::new(egui::RichText::new(tl!(block.label())).color(inks.text)).frame(false);
-                    if ui.add_sized([ui.available_width(), 0.0], row).clicked() {
-                        picked = Some(markdown::insert_block(text, range.end, Some(range.clone()), *block));
-                    }
-                }
-            });
-        });
-    }
-    (out.response.changed(), picked)
 }
 
 /// The size of the picture `file` in its own pixels.
@@ -409,8 +366,8 @@ pub(super) fn picture_size(file: &Path) -> Option<[f32; 2]> {
     Some([w as f32, h as f32])
 }
 
-/// A picture of the note, `file`, at most `width` wide; a picture that can't be read says so.
-pub(super) fn picture(ui: &mut Ui, file: &Path, width: f32) {
+/// A picture of the note, `file`, in at most `room`; a picture that can't be read says so.
+pub(super) fn picture(ui: &mut Ui, file: &Path, room: egui::Vec2) {
     let id = egui::Id::unique(("myapp.notes.picture", file));
     let texture: Option<Option<egui::TextureHandle>> = ui.data(|d| d.get_temp(id));
     let texture = texture.unwrap_or_else(|| {
@@ -434,7 +391,7 @@ pub(super) fn picture(ui: &mut Ui, file: &Path, width: f32) {
     match texture {
         Some(texture) => {
             let size = texture.size_vec2();
-            let scale = (width / size.x).min(1.0);
+            let scale = (room / size).min_elem().min(1.0);
             ui.add(egui::Image::new((texture.id(), size * scale)));
         }
         None => {
@@ -455,20 +412,24 @@ fn copy_file(note: &Path, from: &Path, most: u64) -> Result<String, String> {
     if size > most {
         return Err(tl!("That file is too large for a note.").to_owned());
     }
+    keep_beside(note, &from.file_name().unwrap_or_default().to_string_lossy(), |target| std::fs::copy(from, target).map(|_| ()))
+}
+
+/// Has `write` make a file called `name`, or nearly, in the note's own folder, and returns its Markdown.
+fn keep_beside(note: &Path, name: &str, write: impl FnOnce(&Path) -> std::io::Result<()>) -> Result<String, String> {
     let stem = note.file_stem().unwrap_or_default().to_string_lossy().into_owned();
     let folder_name = format!("{stem} files");
     let folder = note.with_file_name(&folder_name);
     std::fs::create_dir_all(&folder).map_err(|e| e.to_string())?;
-    let name = from.file_name().unwrap_or_default().to_string_lossy().into_owned();
-    let mut target = folder.join(&name);
+    let mut target = folder.join(name);
     let mut n = 2;
     while target.exists() {
-        let p = Path::new(&name);
+        let p = Path::new(name);
         let ext = p.extension().map(|e| format!(".{}", e.to_string_lossy())).unwrap_or_default();
         target = folder.join(format!("{} {n}{ext}", p.file_stem().unwrap_or_default().to_string_lossy()));
         n += 1;
     }
-    std::fs::copy(from, &target).map_err(|e| e.to_string())?;
+    write(&target).map_err(|e| e.to_string())?;
     let file = target.file_name().unwrap_or_default().to_string_lossy().into_owned();
     let encode = |s: &str| s.replace('%', "%25").replace(' ', "%20").replace('(', "%28").replace(')', "%29");
     Ok(format!("![{}]({}/{})", Path::new(&file).file_stem().unwrap_or_default().to_string_lossy(), encode(&folder_name), encode(&file)))
@@ -556,6 +517,25 @@ impl MyAppApp {
                     None => self.notify_fmt("{name} was not found beside the note.", &[("name", &name)]),
                 }
             }
+            Ask::Paste(picture) => {
+                let Some(open) = self.notes.open.as_mut() else { return };
+                let Some(note) = open.file.clone() else { return };
+                let [w, h] = picture.size.map(|n| u32::try_from(n).unwrap_or(0));
+                let pixels: Vec<u8> = picture.pixels.iter().flat_map(Color32::to_srgba_unmultiplied).collect();
+                let png = myapp_engine::export::encode_png(w, h, &pixels).ok().filter(|png| png.len() as u64 <= MAX_PICTURE_BYTES);
+                let Some(png) = png else {
+                    self.notify(tl!("That file is too large for a note."));
+                    return;
+                };
+                match keep_beside(&note, &format!("{}.png", tl!("Pasted picture")), |target| std::fs::write(target, &png)) {
+                    Ok(md) => {
+                        let edit = super::cite::placed(&open.text, open.caret, &md);
+                        open.apply(edit, now);
+                        self.note_changed(now);
+                    }
+                    Err(problem) => self.notify(problem),
+                }
+            }
             Ask::Pick { text, at, block } => {
                 if let Some(open) = self.notes.open.as_mut() {
                     open.apply(Edited { text, anchor: at, caret: at }, now);
@@ -567,25 +547,10 @@ impl MyAppApp {
     }
 }
 
-/// A thin scroll bar over the note's edge, as the book's: faint until the pointer is on it, and only on a note taller than
-/// the panel.
-fn scroll_bar() -> egui::style::ScrollStyle {
-    egui::style::ScrollStyle {
-        bar_width: 7.0,
-        floating_width: 3.0,
-        bar_outer_margin: 3.0,
-        handle_min_length: 28.0,
-        dormant_handle_opacity: 0.25,
-        active_handle_opacity: 0.35,
-        interact_handle_opacity: 0.6,
-        active_background_opacity: 0.0,
-        interact_background_opacity: 0.0,
-        ..egui::style::ScrollStyle::floating()
-    }
-}
-
 /// The room around the page of a note that shows its edges.
 const SHEET_GAP: f32 = 12.0;
+/// The least of its size a sheet of paper is shown at to fit in the panel; a narrower panel scrolls sideways.
+const SMALLEST_SHEET: f32 = 0.6;
 
 /// The Notes panel's body for the active book.
 pub(crate) fn show(app: &mut MyAppApp, ui: &mut Ui) {
@@ -611,80 +576,88 @@ pub(crate) fn show(app: &mut MyAppApp, ui: &mut Ui) {
     }
     let mut asked = Asked::default();
     header(app, ui, &mut asked);
-    let style = app.notes.style.ready(ui.ctx());
+    let own = app.notes.style.ready(ui.ctx());
     app.keep_note_fonts(&ctx);
     if ui.is_enabled() {
         app.notes.zoom_from(ui);
-        app.mark_note_pages(now, &ctx);
     }
-    let style = style.zoomed(app.notes.zoom);
-    let (reading, source) = (app.notes.reading, app.notes.source && !app.notes.reading);
-    if source && let Some(open) = app.notes.open.as_ref() {
-        toolbar(ui, &open.text, &mut asked);
-    }
+    let reading = app.notes.reading;
     let page = app.page_inks();
+    if !reading && let Some(open) = app.notes.open.as_ref() {
+        toolbar(ui, &open.text, &app.notes.style, Inks::of(ui, &own, page), &mut asked);
+    }
+    let all = ui.available_rect_before_wrap();
+    // Sheets are as large as on paper at 100%, or as the panel has room for.
+    let sheet = own.page[0] / PRINT;
+    let fit = if own.breaks { ((all.width() - 2.0 * SHEET_GAP) / sheet).clamp(SMALLEST_SHEET, 1.0) } else { 1.0 };
+    let scale = app.notes.zoom * fit;
+    let style = own.zoomed(scale);
+    let mut paper = own.breaks.then(|| Paper::of(&own, scale));
     let mut state = std::mem::take(&mut app.notes.editor);
     let mut title = app.notes.title.take();
     let mut named = None;
     let inks = Inks::of(ui, &style, page);
     let chosen = app.notes.selection.map(|[r, g, b]| Color32::from_rgb(r, g, b).gamma_multiply(0.35));
-    let all = ui.available_rect_before_wrap();
     if style.sheet.is_some() || style.has_sheet() {
         ui.painter().rect_filled(all, 0.0, inks.around(&style));
     }
-    ui.spacing_mut().scroll = scroll_bar();
-    egui::ScrollArea::vertical().id_salt("notes-scroll").auto_shrink([false, false]).show(ui, |ui| {
+    let scroll = if paper.is_some() { egui::ScrollArea::both() } else { egui::ScrollArea::vertical() };
+    scroll.id_salt("notes-scroll").auto_shrink([false, false]).show(ui, |ui| {
         let Some(open) = app.notes.open.as_mut() else { return };
         // The page of the note: some room above, less than at its sides, then its title, then its text in a column in the
-        // middle.
-        let (left, width) = super::editor::column(ui.available_width(), &style);
-        let (sheet, corner) = (ui.painter().add(egui::Shape::Noop), ui.cursor().min);
-        ui.add_space((ui.clip_rect().height() * 0.04).min(36.0).min(left * 0.75) + if style.has_sheet() { SHEET_GAP } else { 0.0 });
+        // middle, or on sheets of paper.
+        let room = ui.available_width();
+        let (left, width) = match &paper {
+            Some(paper) => {
+                ui.set_min_width(paper.size.x + 2.0 * SHEET_GAP);
+                (((room - paper.size.x) * 0.5).max(SHEET_GAP) + paper.margins[3], paper.words())
+            }
+            None => super::editor::column(room, &style),
+        };
+        let (under, corner) = (ui.painter().add(egui::Shape::Noop), ui.cursor().min);
+        match &paper {
+            Some(paper) => ui.add_space(SHEET_GAP + if own.page_title { paper.margins[0] } else { 0.0 }),
+            None => ui.add_space((ui.clip_rect().height() * 0.04).min(36.0).min(left * 0.75) + if style.has_sheet() { SHEET_GAP } else { 0.0 }),
+        }
+        let top = ui.cursor().top();
         named = title_field(ui, open, &style, (left, width), reading, &mut title);
         ui.add_space(style.size * 0.8);
+        if let Some(paper) = &mut paper {
+            if own.page_title {
+                paper.down = ui.cursor().top() - top;
+            } else {
+                ui.add_space(paper.margins[0]);
+            }
+        }
         if let Some((anchor, caret)) = open.select.take() {
             select(&ctx, anchor, caret);
         }
-        if source {
-            let mut menu = menu_for(&ctx, &open.text);
-            if let Some(edit) = keys(&ctx, &open.text, menu.as_ref()) {
-                // Applied before the editor shows, so it keeps its focus (a widget missing for a frame loses it).
-                open.text.clone_from(&edit.text);
-                select(&ctx, edit.anchor, edit.caret);
-                menu = menu_for(&ctx, &open.text);
-                asked.edit = Some(edit);
-            }
-            let at = Rect::from_min_size(ui.cursor().min + vec2(left, 0.0), vec2(width, ui.available_height()));
-            let mut column = ui.new_child(egui::UiBuilder::new().max_rect(at).id_salt("markdown"));
-            let (changed, picked) = editor(&mut column, &mut open.text, &style, menu.as_ref());
-            ui.advance_cursor_after_rect(column.min_rect());
-            if let Some(edit) = picked {
-                asked.edit = Some(edit);
-            } else if changed {
-                open.changed_at = Some(now);
-            }
-        } else {
-            let editor = Editor {
-                text: &mut open.text,
-                style: &style,
-                file: open.file.as_deref(),
-                reading,
-                page,
-                state: &mut state,
-                embeds: &mut app.notes.embeds,
-                chosen,
-                printing: None,
-            };
-            let out = editor.show(ui);
-            if out.changed {
-                open.changed_at = Some(now);
-            }
-            asked.note = out.ask;
+        let origin = egui::pos2(corner.x + left, ui.cursor().top());
+        let mut editor = Editor {
+            text: &mut open.text,
+            style: &style,
+            file: open.file.as_deref(),
+            reading,
+            page,
+            state: &mut state,
+            embeds: &mut app.notes.embeds,
+            chosen,
+            paper,
+            printing: None,
+        };
+        let out = editor.show_in(ui, (left, width));
+        if out.changed {
+            open.changed_at = Some(now);
         }
+        asked.note = out.ask;
         if !reading && let Some((_, caret)) = selection(&ctx) {
             open.caret = Some(caret);
         }
-        if style.has_sheet() {
+        if let Some(paper) = &paper {
+            let sheets = (0..out.sheets).map(|nth| egui::Shape::rect_filled(paper.sheet(origin, nth), 0.0, inks.paper));
+            ui.painter().set(under, egui::Shape::Vec(sheets.collect()));
+            ui.add_space(SHEET_GAP);
+        } else if style.has_sheet() {
             let room = super::editor::GUTTER + 4.0;
             let bottom = ui.min_rect().bottom().max(ui.clip_rect().bottom() - SHEET_GAP);
             let rect = Rect::from_min_max(corner + vec2(left - room, SHEET_GAP), egui::pos2(corner.x + left + width + room, bottom));
@@ -693,7 +666,7 @@ pub(crate) fn show(app: &mut MyAppApp, ui: &mut Ui) {
             } else {
                 Stroke::NONE
             };
-            ui.painter().set(sheet, egui::Shape::Rect(egui::epaint::RectShape::new(rect, 6.0, inks.paper, line, egui::StrokeKind::Inside)));
+            ui.painter().set(under, egui::Shape::Rect(egui::epaint::RectShape::new(rect, 6.0, inks.paper, line, egui::StrokeKind::Inside)));
             ui.add_space(SHEET_GAP);
         }
     });
@@ -771,22 +744,17 @@ fn title_field(
     (!new.is_empty() && new != name).then(|| new.to_owned())
 }
 
-/// The panel's first line: how the note shows, a block to put in, and the note's file in the "more" menu.
+/// The panel's first line: whether the note is written or read, and at its right end the pages, the zoom, the look, the note's
+/// file and whether it is saved.
 fn header(app: &MyAppApp, ui: &mut Ui, asked: &mut Asked) {
     let Some(open) = app.notes.open.as_ref() else { return };
-    let now = (app.notes.reading, app.notes.source && !app.notes.reading);
-    ui.horizontal_wrapped(|ui| {
-        for (icon, label, view) in [
-            ("pencil", tl!("Edit"), (false, false)),
-            ("code-xml", tl!("Markdown"), (false, true)),
-            ("book-open", tl!("Read"), (true, app.notes.source)),
-        ] {
-            let on = view.0 == now.0 && (view.0 || view.1 == now.1);
-            if IconButton::new(IconId::new(icon)).label(label).selected(on).show(ui).clicked() {
-                asked.view = Some(view);
+    ui.horizontal(|ui| {
+        for (icon, label, reading) in [("pencil", tl!("Edit"), false), ("book-open", tl!("Read"), true)] {
+            if IconButton::new(IconId::new(icon)).label(label).selected(app.notes.reading == reading).show(ui).clicked() {
+                asked.reading = Some(reading);
             }
         }
-        if !now.0 {
+        if !app.notes.reading {
             let insert = IconButton::new(IconId::new("plus")).label(tl!("Insert a block")).popup(PopupKind::Menu).show(ui);
             Menu::new(tl!("Insert a block")).opened_by(&insert.response, Trigger::Press).show(ui, |ui, _| {
                 for block in Block::ALL {
@@ -796,56 +764,71 @@ fn header(app: &MyAppApp, ui: &mut Ui, asked: &mut Asked) {
                 }
             });
         }
-        let looks = IconButton::new(IconId::new("palette")).label(tl!("Look of notes")).popup(PopupKind::Menu).show(ui);
-        Menu::new(tl!("Look of notes")).opened_by(&looks.response, Trigger::Press).show(ui, |ui, _| {
-            if MenuItem::new(tl!("Colours, type and page…")).icon(IconId::new("adjustments")).show(ui).ran {
-                asked.looks = true;
-            }
-            for NoteTemplate { name, style } in super::style::templates(&app.notes.templates) {
-                if MenuItem::new(name).selected(style == app.notes.style).show(ui).ran {
-                    asked.look = Some(style);
-                }
-            }
-        });
-        let zoom = crate::i18n::fmt(tl!("{n}%"), &[("n", &(app.notes.zoom * 100.0).round().to_string())]);
-        let zoom = Button::new(tl!("Zoom of the note")).painted(zoom).show(ui);
-        Menu::new(tl!("Zoom of the note")).opened_by(&zoom.response, Trigger::Press).show(ui, |ui, _| {
-            for step in [0.5_f32, 0.75, 0.9, 1.0, 1.1, 1.25, 1.5, 1.75, 2.0, 2.5, 3.0] {
-                if MenuItem::new(format!("{}%", (step * 100.0).round())).selected((step - app.notes.zoom).abs() < 0.005).show(ui).ran {
-                    asked.zoom = Some(step);
-                }
-            }
-        });
-        let back = app.notes.left.is_some();
-        if back {
+        if app.notes.left.is_some() {
             Button::command("notes.back").show(ui);
         }
-        let more = IconButton::new(IconId::new("more")).label(tl!("The note's file")).popup(PopupKind::Menu).show(ui);
-        Menu::new(tl!("The note's file")).opened_by(&more.response, Trigger::Press).show(ui, |ui, _| {
-            if open.file.as_deref().is_some_and(Path::exists) && MenuItem::new(tl!("Show the note file in its folder")).show(ui).ran {
-                asked.reveal = true;
+        // From the right end inwards.
+        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+            // Whether the note is written; its name is its title, below.
+            if let Some(file) = open.file.as_deref() {
+                let name = file.file_name().map_or_else(String::new, |n| n.to_string_lossy().into_owned());
+                let (shown, more) = if open.unsaved() {
+                    (tl!("Saving…"), file.to_string_lossy().into_owned())
+                } else if file.exists() {
+                    (tl!("Saved"), file.to_string_lossy().into_owned())
+                } else {
+                    (tl!("Empty"), crate::i18n::fmt(tl!("{name} is created when you write the first words."), &[("name", &name)]))
+                };
+                Text::new(shown).shade(Shade::Faint).tooltip(more).show(ui);
             }
-            for format in super::export::Format::ALL {
-                if MenuItem::new(crate::i18n::fmt(tl!("Export as {format}"), &[("format", tl!(format.label()))])).show(ui).ran {
-                    asked.export = Some(format);
+            file_menu(app, open, ui, asked);
+            let looks = IconButton::new(IconId::new("palette")).label(tl!("Look of notes")).popup(PopupKind::Menu).show(ui);
+            Menu::new(tl!("Look of notes")).opened_by(&looks.response, Trigger::Press).show(ui, |ui, _| {
+                if MenuItem::new(tl!("Colours, type and page…")).icon(IconId::new("adjustments")).show(ui).ran {
+                    asked.looks = true;
                 }
-            }
-            let label = if app.notes.export_citations { tl!("Leave quotes out of exports") } else { tl!("Take quotes along in exports") };
-            if MenuItem::new(label.to_string()).show(ui).ran {
-                asked.citations = Some(!app.notes.export_citations);
+                for NoteTemplate { name, style } in super::style::templates(&app.notes.templates) {
+                    // The words keep the size the toolbar gave them.
+                    let style = style.with_size(app.notes.style.size);
+                    if MenuItem::new(name).selected(style == app.notes.style).show(ui).ran {
+                        asked.look = Some(style);
+                    }
+                }
+            });
+            let zoom = crate::i18n::fmt(tl!("{n}%"), &[("n", &(app.notes.zoom * 100.0).round().to_string())]);
+            let zoom = Button::new(tl!("Zoom of the note")).painted(zoom).show(ui);
+            Menu::new(tl!("Zoom of the note")).opened_by(&zoom.response, Trigger::Press).show(ui, |ui, _| {
+                for step in [0.5_f32, 0.75, 0.9, 1.0, 1.1, 1.25, 1.5, 1.75, 2.0, 2.5, 3.0] {
+                    if MenuItem::new(format!("{}%", (step * 100.0).round())).selected((step - app.notes.zoom).abs() < 0.005).show(ui).ran {
+                        asked.zoom = Some(step);
+                    }
+                }
+            });
+            let divided = app.notes.style.breaks;
+            if IconButton::new(IconId::new("files")).label(tl!("Divide into pages")).selected(divided).show(ui).clicked() {
+                let mut style = app.notes.style;
+                style.breaks = !divided;
+                asked.look = Some(style);
             }
         });
-        // Whether the note is written; its name is its title, below.
-        if let Some(file) = open.file.as_deref() {
-            let name = file.file_name().map_or_else(String::new, |n| n.to_string_lossy().into_owned());
-            let shown = if open.unsaved() {
-                tl!("Saving…").to_owned()
-            } else if file.exists() {
-                tl!("Saved").to_owned()
-            } else {
-                crate::i18n::fmt(tl!("{name} is created when you write the first words."), &[("name", &name)])
-            };
-            Text::new(shown).shade(Shade::Faint).tooltip(file.to_string_lossy().into_owned()).show(ui);
+    });
+}
+
+/// The menu of the note's file: where it is, and its exports.
+fn file_menu(app: &MyAppApp, open: &super::OpenNote, ui: &mut Ui, asked: &mut Asked) {
+    let more = IconButton::new(IconId::new("more")).label(tl!("The note's file")).popup(PopupKind::Menu).show(ui);
+    Menu::new(tl!("The note's file")).opened_by(&more.response, Trigger::Press).show(ui, |ui, _| {
+        if open.file.as_deref().is_some_and(Path::exists) && MenuItem::new(tl!("Show the note file in its folder")).show(ui).ran {
+            asked.reveal = true;
+        }
+        for format in super::export::Format::ALL {
+            if MenuItem::new(crate::i18n::fmt(tl!("Export as {format}"), &[("format", tl!(format.label()))])).show(ui).ran {
+                asked.export = Some(format);
+            }
+        }
+        let label = if app.notes.export_citations { tl!("Leave quotes out of exports") } else { tl!("Take quotes along in exports") };
+        if MenuItem::new(label.to_string()).show(ui).ran {
+            asked.citations = Some(!app.notes.export_citations);
         }
     });
 }
@@ -853,8 +836,8 @@ fn header(app: &MyAppApp, ui: &mut Ui, asked: &mut Asked) {
 /// Does what the panel was asked for.
 fn act(app: &mut MyAppApp, ctx: &egui::Context, asked: Asked) {
     let now = ctx.input(|i| i.time);
-    if let Some((reading, source)) = asked.view {
-        (app.notes.reading, app.notes.source) = (reading, source);
+    if let Some(reading) = asked.reading {
+        app.notes.reading = reading;
     }
     if let Some(block) = asked.insert
         && let Some(open) = app.notes.open.as_mut()
@@ -862,6 +845,9 @@ fn act(app: &mut MyAppApp, ctx: &egui::Context, asked: Asked) {
         let caret = open.caret.unwrap_or(usize::MAX).min(open.text.chars().count());
         if matches!(block, Block::Picture | Block::Video) {
             app.insert_file(caret, block);
+        } else if super::editor::takes_link(block) {
+            select(ctx, caret, caret);
+            app.notes.editor.ask_link(block);
         } else {
             let edit = markdown::insert_block(&open.text, caret, None, block);
             open.apply(edit, now);
@@ -874,6 +860,10 @@ fn act(app: &mut MyAppApp, ctx: &egui::Context, asked: Asked) {
         app.note_asked(ctx, ask);
     }
     if let Some(style) = asked.look {
+        if style.size != app.notes.style.size {
+            // The toolbar gave the note its size: the keys go back to the words.
+            ctx.memory_mut(|m| m.request_focus(editor_id()));
+        }
         app.notes.style = style;
     }
     if asked.looks {
@@ -892,9 +882,5 @@ fn act(app: &mut MyAppApp, ctx: &egui::Context, asked: Asked) {
     }
     if let Some(format) = asked.export {
         app.pick_note_export(format);
-    }
-    if asked.picture {
-        let caret = selection(ctx).map_or(usize::MAX, |(_, c)| c);
-        app.insert_file(caret, Block::Picture);
     }
 }

@@ -336,17 +336,20 @@ pub struct NotesStyle {
     pub page_title: bool,
     /// Exported on white paper with dark words, whatever the colours on screen.
     pub white_paper: bool,
-    /// Marks show where each exported page ends.
+    /// The note is divided into the sheets of its exported page, with room between them.
     pub breaks: bool,
     /// Lines on screen hold the same words as on the exported page.
     pub page_lines: bool,
-    /// The version the settings were written by: absent before the margins of a note were made narrower.
+    /// The version the settings were written by: absent before the margins of a note were made narrower; 2 since the
+    /// note is divided into sheets.
     version: u8,
 }
 
-const VERSION: u8 = 1;
-/// The margin notes had before [`VERSION`] 1.
+const VERSION: u8 = 2;
+/// The margin notes had before version 1.
 const EARLIER_MARGIN: f32 = 0.14;
+/// The page's margins before version 2.
+const EARLIER_PAGE_MARGINS: [f32; 4] = [56.0, 72.0, 56.0, 72.0];
 
 impl Default for NotesStyle {
     fn default() -> Self {
@@ -367,13 +370,13 @@ impl Default for NotesStyle {
             ink: None,
             link: None,
             sheet: None,
-            around: Around::Same,
+            around: Around::Slight,
             around_color: [0x14, 0x14, 0x15],
             frame: false,
             frame_color: None,
             looks: Looks::default(),
             page: PAGES[0].1,
-            page_margins: [56.0, 72.0, 56.0, 72.0],
+            page_margins: [72.0; 4],
             numbers: PageNumbers::default(),
             page_title: true,
             white_paper: true,
@@ -396,18 +399,27 @@ impl NotesStyle {
     pub const PAGE_SIDES: RangeInclusive<f32> = 200.0..=2000.0;
     pub const PAGE_MARGINS: RangeInclusive<f32> = 0.0..=200.0;
 
+    /// The style with words of `size`: the size is the note's own, and no template changes it.
+    pub fn with_size(self, size: f32) -> Self {
+        Self { size, ..self }
+    }
+
     /// The style with every value in its range (settings are untrusted).
     pub fn clamped(self) -> Self {
         let d = Self::default();
-        let margin = if self.version < VERSION && (self.margin - EARLIER_MARGIN).abs() < 0.001 { d.margin } else { self.margin };
+        let margin = if self.version < 1 && (self.margin - EARLIER_MARGIN).abs() < 0.001 { d.margin } else { self.margin };
         let mut looks = self.looks;
         for look in looks.all() {
             *look = look.clamped();
         }
+        // Before the note was divided into sheets, its page and what is around it had one colour, and less room at top and bottom.
+        let earlier = self.version < 2;
+        let around = if earlier && self.around == Around::Same { d.around } else { self.around };
+        let margins = if earlier && self.page_margins == EARLIER_PAGE_MARGINS { d.page_margins } else { self.page_margins };
         let page = [0, 1].map(|i| fit(self.page[i], &Self::PAGE_SIDES, d.page[i]));
         // The margins leave room for words.
         let widest = |side: f32| 0.0..=(side * 0.4).min(*Self::PAGE_MARGINS.end());
-        let page_margins = [0, 1, 2, 3].map(|i| fit(self.page_margins[i], &widest(page[1 - i % 2]), d.page_margins[i]));
+        let page_margins = [0, 1, 2, 3].map(|i| fit(margins[i], &widest(page[1 - i % 2]), d.page_margins[i]));
         Self {
             size: fit(self.size, &Self::SIZES, d.size),
             spacing: fit(self.spacing, &Self::SPACINGS, d.spacing),
@@ -420,6 +432,7 @@ impl NotesStyle {
             looks,
             page,
             page_margins,
+            around,
             version: VERSION,
             ..self
         }

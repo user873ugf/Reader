@@ -1,17 +1,16 @@
 //! Whole blocks chosen in the margin of a note: a press beside a block, or a rectangle drawn over several, chooses them, and
-//! the keys then copy, cut, repeat, move or delete them all. Also the small marks that show where each exported page ends.
+//! the keys then copy, cut, repeat, move or delete them all.
 
 use std::collections::BTreeSet;
 use std::hash::{Hash as _, Hasher as _};
 
-use egui::text::CCursor;
-use egui::{Align2, Color32, CornerRadius, Event, Key, Modifiers, Pos2, Rect, Sense, Shape, Stroke, StrokeKind, Ui, pos2, vec2};
+use egui::{Color32, CornerRadius, Event, Key, Modifiers, Pos2, Rect, Sense, Stroke, StrokeKind, Ui, pos2, vec2};
 
 use super::blocks;
 use super::editor::{Ask, Editor, State, keep_focus};
 use super::markdown;
 use super::page::Page;
-use super::panel::{Inks, editor_id, select};
+use super::panel::{editor_id, select};
 
 /// What has the keys while blocks are chosen.
 pub(super) fn picked_id() -> egui::Id {
@@ -162,7 +161,8 @@ impl Editor<'_> {
         ui.ctx().request_repaint();
     }
 
-    fn choose(&mut self, ui: &Ui, picked: BTreeSet<usize>) {
+    /// Chooses the blocks `picked`, and gives them the keys.
+    pub(super) fn choose(&mut self, ui: &Ui, picked: BTreeSet<usize>) {
         if picked.is_empty() {
             ui.memory_mut(|m| m.surrender_focus(picked_id()));
         } else {
@@ -203,41 +203,6 @@ impl Editor<'_> {
         {
             let rect = Rect::from_two_pos(origin + from, at);
             ui.painter().rect(rect, CornerRadius::same(3), chosen.gamma_multiply(0.45), Stroke::new(1.0, chosen), StrokeKind::Inside);
-        }
-    }
-
-    /// A small mark wherever a page of the exported note ends: a thin line between two blocks, or a tick at both sides of the
-    /// line that starts the next page, with that page's number.
-    pub(super) fn page_marks(&self, ui: &Ui, page: &Page, origin: Pos2, (full, width): (Rect, f32), inks: Inks) {
-        let line = Stroke::new(1.0, inks.faint.gamma_multiply(0.8));
-        for (nth, start) in self.state.breaks.iter().enumerate().skip(1) {
-            let start = self.text.floor_char_boundary(*start);
-            let Some(index) = page.parts.iter().position(|p| start <= p.part.range.end) else { continue };
-            let part = &page.parts[index];
-            let row = self.state.rows.get(&index).filter(|_| part.gap.is_some() && !part.live).and_then(|tops| {
-                let line = self.text[part.part.range.start..start].matches('\n').count();
-                tops.get(line.saturating_sub(1)).filter(|_| line > 0)
-            });
-            let (y, across) = if start == part.part.range.start || (part.gap.is_some() && row.is_none()) {
-                let above = index.checked_sub(1).and_then(|n| page.parts.get(n)).map_or(part.top, |p| p.bottom);
-                ((above + part.top) * 0.5, true)
-            } else if let Some(top) = row {
-                (*top, true)
-            } else {
-                let at = page.galley.pos_from_cursor(CCursor::new(markdown::char_of(self.text, start)));
-                (at.top(), false)
-            };
-            let y = origin.y + y;
-            if !(full.top()..=full.bottom().max(ui.clip_rect().bottom())).contains(&y) || !ui.clip_rect().y_range().expand(20.0).contains(y) {
-                continue;
-            }
-            let (left, right) = (origin.x, origin.x + width);
-            let spans = if across { vec![(left, right + 6.0)] } else { vec![(left - 16.0, left - 4.0), (right + 2.0, right + 6.0)] };
-            for (from, to) in spans {
-                ui.painter().extend(Shape::dashed_line(&[pos2(from, y), pos2(to, y)], line, 3.0, 3.0));
-            }
-            let words = crate::i18n::fmt(tl!("p. {n}"), &[("n", &(nth + 1).to_string())]);
-            ui.painter().text(pos2(right + 9.0, y), Align2::LEFT_CENTER, words, egui::FontId::proportional(10.5), inks.faint);
         }
     }
 }

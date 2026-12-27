@@ -47,7 +47,7 @@ fn page_size(s: &MyAppApp, i: usize) -> Option<egui::Vec2> {
 #[test]
 fn a_late_edit_turns_the_page_in_both_panes() {
     let mut h = harness();
-    h.key_press_modifiers(Modifiers::COMMAND, Key::Backslash);
+    crate::split_view::split_with_the_same(&mut h);
     h.run_steps(4);
     assert_eq!(h.state().views.len(), 2);
     assert_eq!(h.state().views[0].id, h.state().views[1].id, "one document in both panes");

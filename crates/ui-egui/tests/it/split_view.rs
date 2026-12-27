@@ -1,5 +1,5 @@
-//! Split view (`view.split-window`): a tab's menu splits right or down, ⌘\ splits the current
-//! document and ends split view again, each pane keeps its own zoom, the same document in both
+//! Split view (`view.split-window`): a tab's menu splits right or down, ⌘\ opens an empty
+//! side that asks what to open there and ends split view again, each pane keeps its own zoom, the same document in both
 //! panes is one document (one edit, one Undo), the pane last clicked is the one menus and keys act
 //! on, and a tab dropped on the right half of the page splits right with it.
 
@@ -95,6 +95,14 @@ fn wait(h: &mut Harness<'static, MyAppApp>, what: &str, ready: impl Fn(&MyAppApp
     panic!("timed out waiting for {what}");
 }
 
+/// ⌘\, and the same document on the empty side it opens.
+pub(crate) fn split_with_the_same(h: &mut Harness<'static, MyAppApp>) {
+    h.key_press_modifiers(Modifiers::COMMAND, Key::Backslash);
+    h.run_steps(3);
+    h.get_by_role_and_label(Role::Button, "Open this book again").click();
+    h.run_steps(4);
+}
+
 /// A press and release at `at` (a click on the page area).
 fn click_at(h: &mut Harness<'static, MyAppApp>, at: egui::Pos2) {
     h.event(egui::Event::PointerMoved(at));
@@ -157,8 +165,7 @@ fn split_right_from_the_tab_menu_shows_two_panes_each_with_its_own_zoom() {
 #[test]
 fn the_same_document_in_both_panes_is_one_document_with_one_undo() {
     let mut h = harness(&["contract.pdf"]);
-    // ⌘\ splits the current document: a second view of it in the second pane.
-    h.key_press_modifiers(Modifiers::COMMAND, Key::Backslash);
+    split_with_the_same(&mut h);
     h.run_steps(4);
     assert_eq!(places(&h), [Place::Main, Place::Second]);
     let (first, second) = (0, 1);
@@ -213,7 +220,7 @@ fn split_again_or_closing_a_panes_last_tab_ends_split_view() {
     let mut h = harness(&["a.pdf", "b.pdf"]);
     // ⌘\ twice: split, then back to one pane; the second view of the document closes, the
     // document stays open.
-    h.key_press_modifiers(Modifiers::COMMAND, Key::Backslash);
+    split_with_the_same(&mut h);
     h.run_steps(3);
     assert!(h.state().panes.split.is_some());
     assert_eq!(h.state().views.len(), 3);
@@ -238,7 +245,7 @@ fn split_again_or_closing_a_panes_last_tab_ends_split_view() {
     assert_eq!(h.state().views.len(), 1);
     assert_eq!(places(&h), [Place::Main]);
     // The same document in both panes: closing one view keeps the document and its edits.
-    h.key_press_modifiers(Modifiers::COMMAND, Key::Backslash);
+    split_with_the_same(&mut h);
     h.run_steps(3);
     assert!(h.execute("page.rotate"));
     h.run_steps(2);
@@ -252,7 +259,7 @@ fn split_again_or_closing_a_panes_last_tab_ends_split_view() {
     assert!(h.state().session.get(h.state().views[0].id).unwrap().dirty, "its edit is still there");
     // Typing a view holds of its own (not in the document yet) is asked about, even with the
     // document open in the other pane; Don't save closes that view, not the other.
-    h.key_press_modifiers(Modifiers::COMMAND, Key::Backslash);
+    split_with_the_same(&mut h);
     h.run_steps(3);
     let second = h.state().views.iter().position(|v| v.place() == Place::Second).unwrap();
     let (first_key, id) = (h.state().views[0].view_key(), h.state().views[0].id);
@@ -332,7 +339,7 @@ fn a_tab_dropped_on_the_right_half_of_the_page_splits_right_with_it() {
 #[test]
 fn closing_the_second_panes_tab_from_its_strip_keeps_the_program_running() {
     let mut h = harness(&["a.pdf"]);
-    h.key_press_modifiers(Modifiers::COMMAND, Key::Backslash);
+    split_with_the_same(&mut h);
     h.run_steps(3);
     assert_eq!(places(&h), [Place::Main, Place::Second]);
     let main_right = h.state().views[0].viewport_rect().right();
@@ -343,4 +350,75 @@ fn closing_the_second_panes_tab_from_its_strip_keeps_the_program_running() {
     h.run_steps(3);
     assert!(h.state().panes.split.is_none());
     assert_eq!(h.state().views.len(), 1);
+}
+
+fn split_blank(h: &mut Harness<'static, MyAppApp>) {
+    h.key_press_modifiers(Modifiers::COMMAND, Key::Backslash);
+    h.run_steps(4);
+    assert_eq!(h.state().panes.split.map(|s| s.empty), Some(true));
+}
+
+/// Splitscreen opens an empty side beside the document, with its choices in the middle; closing it leaves the document as it
+/// was.
+#[test]
+fn splitscreen_opens_an_empty_side_with_its_choices() {
+    let mut h = harness(&["a.pdf"]);
+    split_blank(&mut h);
+    assert_eq!(h.state().views.len(), 1, "nothing is opened twice");
+    let book = h.state().views[0].viewport_rect();
+    let middle = (book.right() + h.ctx.content_rect().right()) / 2.0;
+    for label in ["Open this book again", "Choose a book from the Library", "Open a file from this computer"] {
+        let choice = h.get_by_role_and_label(Role::Button, label).rect();
+        assert!(choice.left() > book.right(), "{label} is on the new side");
+        assert!((choice.center().x - middle).abs() < 40.0, "{label} is in its middle: {choice:?} for {middle}");
+    }
+    h.get_by_role_and_label(Role::Button, "Close Splitscreen").click();
+    h.run_steps(4);
+    assert!(h.state().panes.split.is_none());
+    assert_eq!(places(&h), [Place::Main]);
+}
+
+/// A book opened while the side is empty opens there, by way of the Library too, and the first book stays where it was.
+#[test]
+fn what_is_opened_next_goes_to_the_empty_side() {
+    let mut h = harness(&["a.pdf"]);
+    split_blank(&mut h);
+    h.get_by_role_and_label(Role::Button, "Choose a book from the Library").click();
+    h.run_steps(4);
+    assert_eq!(h.state().active, None, "the Library has the window");
+    h.state_mut().open_bytes(&egui::Context::default(), "b.pdf", None, fixture(1)).unwrap();
+    h.run_steps(4);
+    assert_eq!(h.state().panes.split.map(|s| s.empty), Some(false));
+    assert_eq!(h.state().views[index(&h, "a.pdf")].place(), Place::Main);
+    assert_eq!(h.state().views[index(&h, "b.pdf")].place(), Place::Second);
+}
+
+/// A file of this computer picked for the empty side opens there, even when a tab of the first side has it already.
+#[test]
+fn a_file_of_this_computer_opens_on_the_empty_side() {
+    use craft::host::{InlineJobs, Picked, ScriptedFiles};
+    let dir = std::env::temp_dir().join(format!("myapp-split-file-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let (first, second) = (dir.join("first.pdf"), dir.join("second.pdf"));
+    for file in [&first, &second] {
+        std::fs::write(file, fixture(1)).unwrap();
+    }
+    let files = std::sync::Arc::new(ScriptedFiles::answering([Picked::Paths(vec![second.clone()])]));
+    let host = crate::support::host_with(std::sync::Arc::new(InlineJobs), files);
+    let mut h = Harness::builder().with_size(egui::vec2(1400.0, 900.0)).build_eframe(move |cc| {
+        crate::support::install_runtime(&cc.egui_ctx);
+        let mut app = crate::support::test_app(host);
+        app.set_option(&egui::Context::default(), "language", "en").unwrap();
+        app.open_path(&second.to_string_lossy());
+        app.open_path(&first.to_string_lossy());
+        app
+    });
+    h.run_steps(8);
+    assert_eq!(h.state().views.len(), 2);
+    split_blank(&mut h);
+    h.get_by_role_and_label(Role::Button, "Open a file from this computer").click();
+    h.run_steps(8);
+    assert_eq!(h.state().views[index(&h, "second.pdf")].place(), Place::Second);
+    assert_eq!(h.state().views[index(&h, "first.pdf")].place(), Place::Main);
+    let _ = std::fs::remove_dir_all(&dir);
 }

@@ -105,7 +105,7 @@ pub(crate) fn page_of(embed: &Embed, folder: Option<&Path>) -> Option<WebPage> {
         Embed::Video(target) => media(target, false),
         Embed::Audio(target) => media(target, true),
         Embed::YouTube(id) => Some(WebPage::YouTube(id.clone())),
-        Embed::Web(address) if address.starts_with("https://") => Some(WebPage::Address(address.clone())),
+        Embed::Web(address) | Embed::Picture(address) if address.starts_with("https://") => Some(WebPage::Address(address.clone())),
         _ => None,
     }
 }

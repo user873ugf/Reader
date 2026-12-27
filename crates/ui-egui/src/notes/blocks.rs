@@ -555,7 +555,15 @@ pub fn turned(text: &str, at: usize, to: Block) -> Option<Edited> {
         }
         Block::Code => format!("```\n{words}\n```"),
         Block::Formula => format!("$$\n{words}\n$$"),
-        Block::Table | Block::Divider | Block::PageBreak | Block::Picture | Block::Video | Block::YouTube | Block::Html => return None,
+        Block::Table
+        | Block::Divider
+        | Block::PageBreak
+        | Block::Picture
+        | Block::PictureLink
+        | Block::Video
+        | Block::YouTube
+        | Block::Embed
+        | Block::Html => return None,
     };
     let mut out = text.to_owned();
     out.replace_range(part.range.clone(), &new);
@@ -592,16 +600,27 @@ pub fn entered(text: &str, anchor: usize, caret: usize) -> Option<Edited> {
     let line = markdown::line_around(text, at);
     let current = &text[line.clone()];
     let marks = markdown::line_marks(current);
+    let words = markdown::words_in(current);
+    if marks > 0 && words.is_empty() && words.start > marks && !matches!(markdown::classify(current), Line::Heading(_)) {
+        // An empty item with an alignment of its own ends the list too.
+        let mut out = text.to_owned();
+        out.replace_range(line.start..line.start + marks, "");
+        let at = line.start + words.start - marks;
+        return Some(markdown::edited(out, at, at));
+    }
     let lead = &current[..current.len() - current.trim_start_matches([' ', '\t']).len()];
     let mark = match markdown::classify(current) {
         Line::Bullet { .. } => current[lead.len()..marks].to_owned(),
         Line::Task { .. } => "- [ ] ".to_owned(),
         Line::Numbered { number, .. } => format!("{}. ", number.saturating_add(1)),
         Line::Quote | Line::Callout => "> ".to_owned(),
-        _ => return None,
+        _ => return markdown::split_tags(text, caret, ""),
     };
     if at < line.start + marks {
         return None;
+    }
+    if let Some(edit) = markdown::split_tags(text, caret, &format!("{lead}{mark}")) {
+        return Some(edit);
     }
     let piece = format!("\n{lead}{mark}");
     let mut out = text.to_owned();
@@ -609,7 +628,7 @@ pub fn entered(text: &str, anchor: usize, caret: usize) -> Option<Edited> {
     Some(markdown::edited(out, at + piece.len(), at + piece.len()))
 }
 
-/// Backspace at the start of a block's words: its marks go first, so a heading or an item becomes text before it joins the
+/// Backspace at the start of a block's words: its alignment and its marks go first, so a heading or an item becomes text before it joins the
 /// line above.
 pub fn unmarked(text: &str, anchor: usize, caret: usize) -> Option<Edited> {
     if anchor != caret {
@@ -618,6 +637,10 @@ pub fn unmarked(text: &str, anchor: usize, caret: usize) -> Option<Edited> {
     let at = markdown::byte_of(text, caret);
     let line = markdown::line_around(text, at);
     let marks = markdown::line_marks(&text[line.clone()]);
+    if markdown::aligned(&text[line.clone()]).is_some_and(|a| at == line.start + a.start) {
+        // An alignment of its own goes before its marks do.
+        return Some(markdown::align(text, caret, caret, None));
+    }
     if marks == 0 || at != line.start + marks {
         return None;
     }

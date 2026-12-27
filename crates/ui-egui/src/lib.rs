@@ -112,6 +112,7 @@ pub(crate) mod notices;
 mod paper_view;
 mod persist;
 mod platform;
+mod quiet;
 pub mod reading;
 pub mod reflow;
 #[cfg(not(target_arch = "wasm32"))]

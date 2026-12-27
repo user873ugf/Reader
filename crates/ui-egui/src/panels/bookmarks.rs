@@ -7,7 +7,7 @@ use craft::ui::buttons::IconButton;
 use craft::ui::choice::Checkbox;
 use craft::ui::contract::{ActivateOn, Bind, CollectionEvent, Props, SelectMode, Show, ShowCollection, ShowContainer, request_rename};
 use craft::ui::list::{HueTarget, List, ListRow, OpenSet};
-use craft::ui::menu::{Menu, MenuItem, PanelRow};
+use craft::ui::menu::{Menu, MenuItem};
 use craft::ui::notices::Notice;
 use craft::ui::primitives::IconSpec;
 use craft::ui::style::DataColor;
@@ -62,19 +62,14 @@ pub(crate) fn start_rename(ctx: &egui::Context, doc: myapp_engine::DocId, path: 
 }
 
 /// The Bookmark options menu rows.
-pub(super) fn options_menu(_app: &MyAppApp) -> Vec<PanelRow> {
-    [
-        "bookmark.from_structure",
-        "bookmark.from_text_styles",
-        "bookmark.paste",
-        "bookmark.expand_all",
-        "bookmark.collapse_all",
-        "bookmark.expand_level",
-    ]
-    .into_iter()
-    .map(|id| PanelRow::Command(CommandRef::new(id)))
-    .collect()
-}
+pub(super) const MENU: &[&str] = &[
+    "bookmark.from_structure",
+    "bookmark.from_text_styles",
+    "bookmark.paste",
+    "bookmark.expand_all",
+    "bookmark.collapse_all",
+    "bookmark.expand_level",
+];
 
 /// The header's New bookmark button, shown while the document may be edited.
 pub(super) fn header(app: &MyAppApp, ui: &mut egui::Ui) {

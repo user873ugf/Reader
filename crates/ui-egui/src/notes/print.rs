@@ -1,5 +1,5 @@
 //! A note laid out on the pages it is exported to. It is drawn as the panel draws it, on a long sheet as wide as the page's
-//! lines, away from the window, and cut between its lines into pages. The marks on screen show the same cuts.
+//! lines, away from the window, and cut between its lines into the same pages the screen shows.
 
 use std::collections::{BTreeMap, HashMap};
 use std::path::PathBuf;
@@ -10,12 +10,12 @@ use egui::{Color32, FontFamily, Pos2, Rect, Shape, StrokeKind, vec2};
 use myapp_engine::sheets::{Band, Mark, Sheet, Sheets};
 
 use super::NotesStyle;
-use super::blocks::Kind;
 use super::editor::{Editor, State};
 use super::embeds::Embeds;
 use super::markdown::Look;
-use super::page::{self, Page};
+use super::page;
 use super::panel::Inks;
+use super::sheets::{self, Piece};
 use super::style::{NoteAlign, NotePart, PRINT, PageNumbers};
 
 /// Pixels to a point while a page is laid out: fine enough that places are true on paper.
@@ -37,25 +37,6 @@ pub(crate) struct Asked {
     pub fonts: FontDefinitions,
 }
 
-/// Something that stays whole on a page: a row of words, a row of a table, a picture.
-struct Piece {
-    top: f32,
-    bottom: f32,
-    /// Where it starts in the note (bytes).
-    start: usize,
-    /// The room above it, left out at the top of a page.
-    lead: f32,
-    /// A page may start with it.
-    breaks: bool,
-    /// A page must start with it.
-    forced: bool,
-    /// It is an empty line, which starts no page.
-    blank: bool,
-}
-
-/// A page's stretches of the long sheet: from, to, and where the stretch goes on the page.
-type Cut = Vec<(f32, f32, f32)>;
-
 /// The note drawn on its long sheet.
 struct Drawn {
     shapes: Vec<Shape>,
@@ -63,7 +44,7 @@ struct Drawn {
     pieces: Vec<Piece>,
 }
 
-fn sheet_height(style: &NotesStyle) -> f32 {
+pub(super) fn sheet_height(style: &NotesStyle) -> f32 {
     ((style.page[1] - style.page_margins[0] - style.page_margins[2]) / PRINT).max(60.0)
 }
 
@@ -124,6 +105,7 @@ fn draw(asked: &Asked) -> Drawn {
                     state: &mut state,
                     embeds: &mut embeds,
                     chosen: None,
+                    paper: None,
                     printing: Some((inks, &mut pictures)),
                 };
                 // The words fill the sheet: the margins are the page's.
@@ -131,7 +113,7 @@ fn draw(asked: &Asked) -> Drawn {
                 editor.laid()
             };
             if let Some(page) = page {
-                cut_up(&page, &state, (top, sheet_height(&style)), asked, &mut pieces);
+                sheets::cut_up(&page, &state.rows, &asked.text, asked.citations, (top, sheet_height(&style)), &mut pieces);
             }
         });
         // Nothing is painted, so the letters drawn for the screen go nowhere.
@@ -142,125 +124,6 @@ fn draw(asked: &Asked) -> Drawn {
         }
     }
     out
-}
-
-/// The pieces of `page`, whose top is at `down` on the sheet; one taller than `tallest` is cut.
-fn cut_up(page: &Page, state: &State, (down, tallest): (f32, f32), asked: &Asked, out: &mut Vec<Piece>) {
-    let mut above = out.last().map_or(0.0, |p| p.bottom);
-    let (mut forced, mut held) = (false, !out.is_empty());
-    let mut chars = page.galley.rows.iter();
-    let mut at = 0usize;
-    let bytes: Vec<usize> = asked.text.char_indices().map(|(at, _)| at).chain([asked.text.len()]).collect();
-    for (index, part) in page.parts.iter().enumerate() {
-        // The rows of its lines, with the bytes they start at.
-        let mut rows = Vec::new();
-        for line in &page.lines[part.lines.clone()] {
-            for placed in chars.by_ref().take(line.laid.rows.len()) {
-                let start = bytes.get(at).copied().unwrap_or(asked.text.len());
-                at += placed.glyphs.len() + usize::from(placed.ends_with_newline);
-                if line.bottom - line.top > 0.5 {
-                    rows.push((placed.pos.y, start));
-                }
-            }
-        }
-        if !asked.citations && part.cites {
-            above = part.bottom + down;
-            continue;
-        }
-        if part.part.kind == Kind::PageBreak {
-            (forced, above) = (true, part.bottom + down);
-            continue;
-        }
-        let first = part.part.range.start;
-        let table = matches!(part.part.kind, Kind::Table);
-        let tops: Vec<(f32, usize)> = if table {
-            let tops = state.rows.get(&index).cloned().unwrap_or_default();
-            let lines: Vec<usize> = asked.text[part.part.range.clone()].match_indices('\n').map(|(at, _)| first + at + 1).collect();
-            tops.iter().enumerate().map(|(n, y)| (*y, if n == 0 { first } else { lines.get(n).copied().unwrap_or(first) })).collect()
-        } else {
-            rows.iter().map(|(y, start)| (y + down, *start)).collect()
-        };
-        let count = tops.len().max(1);
-        let heading = matches!(part.part.kind, Kind::Heading(_));
-        let (top, bottom) = (part.top + down, part.bottom + down);
-        for n in 0..count {
-            let from = if n == 0 { top } else { tops[n].0 };
-            let to = tops.get(n + 1).map_or(bottom, |(y, _)| *y).max(from);
-            // Two rows of a paragraph stay together at the foot of a page and at the head of the next; a heading stays with
-            // what it is the heading of, and a table's first row with the second.
-            let alone = n == 0 || if table { n > 1 } else { !heading && n > 1 && n + 1 < count };
-            let mut piece = Piece {
-                top: from,
-                bottom: to,
-                start: if n == 0 { first } else { tops[n].1 },
-                lead: if n == 0 { (top - above).max(0.0) } else { 0.0 },
-                breaks: alone && !(held && n == 0),
-                forced: forced && n == 0,
-                blank: matches!(part.part.kind, Kind::Blank),
-            };
-            forced &= n != 0;
-            while piece.bottom - piece.top > tallest {
-                let rest = piece.top + tallest;
-                let last = Piece { top: rest, bottom: piece.bottom, lead: 0.0, breaks: true, forced: false, ..piece };
-                piece.bottom = rest;
-                out.push(piece);
-                piece = last;
-            }
-            out.push(piece);
-        }
-        above = bottom;
-        held = heading || (held && matches!(part.part.kind, Kind::Blank));
-    }
-}
-
-/// Puts `pieces` on pages `height` high: the first piece and the cuts of each.
-fn paged(pieces: &[Piece], height: f32) -> Vec<(usize, Cut)> {
-    let mut pages: Vec<(usize, usize)> = Vec::new();
-    let mut first = 0;
-    let (mut n, mut y) = (0, 0.0);
-    while n < pieces.len() {
-        let piece = &pieces[n];
-        let lead = if n == first { 0.0 } else { piece.lead };
-        let needs = y + lead + piece.bottom - piece.top;
-        if n > first && (piece.forced || (needs > height + 0.5 && !piece.blank)) {
-            // The page ends before the last place it may.
-            let end = if piece.forced { n } else { (first + 1..=n).rev().find(|k| pieces[*k].breaks).unwrap_or(n) };
-            pages.push((first, end));
-            // An empty line starts no page, not even after a page break; a second break after it does.
-            let last = if piece.forced { pieces.len() } else { n + 1 };
-            first = (end..last).find(|k| !pieces[*k].blank || (pieces[*k].forced && *k > end)).unwrap_or(n);
-            (n, y) = (first, 0.0);
-            continue;
-        }
-        y = needs;
-        n += 1;
-    }
-    if first < pieces.len() || pages.is_empty() {
-        pages.push((first, pieces.len()));
-    }
-    pages
-        .into_iter()
-        .map(|(first, end)| {
-            let mut cut: Cut = Vec::new();
-            let mut y = 0.0;
-            for (nth, piece) in pieces[first..end].iter().enumerate() {
-                y += if nth == 0 { 0.0 } else { piece.lead };
-                let high = piece.bottom - piece.top;
-                match cut.last_mut().filter(|last| (last.1 - piece.top).abs() < 0.05 && (last.2 + last.1 - last.0 - y).abs() < 0.05) {
-                    Some(last) => last.1 = piece.bottom,
-                    None => cut.push((piece.top, piece.bottom, y)),
-                }
-                y += high;
-            }
-            (first, cut)
-        })
-        .collect()
-}
-
-/// Where each page of the exported note starts in its text (bytes).
-pub(crate) fn starts(asked: &Asked) -> Vec<usize> {
-    let drawn = draw(asked);
-    paged(&drawn.pieces, sheet_height(&asked.style)).iter().map(|(first, _)| drawn.pieces.get(*first).map_or(0, |p| p.start)).collect()
 }
 
 /// The typefaces a document draws with, as they are asked for.
@@ -458,7 +321,7 @@ pub(crate) fn sheets(asked: &Asked) -> Sheets {
     let [top, _, _, left] = style.page_margins;
     let paper = (inks.paper != Color32::WHITE).then(|| [inks.paper.r(), inks.paper.g(), inks.paper.b()]);
     let mut sheets = Vec::new();
-    for (nth, (_, cut)) in paged(&drawn.pieces, sheet_height(style)).into_iter().enumerate() {
+    for (nth, (_, cut)) in sheets::paged(&drawn.pieces, sheet_height(style)).into_iter().enumerate() {
         let mut bands: Vec<Band> = cut
             .into_iter()
             .map(|(from, to, at)| Band {

@@ -41,7 +41,10 @@ fn windows(app: &mut MyAppApp, ui: &mut egui::Ui) {
     #[cfg(not(target_arch = "wasm32"))]
     app.show_notes_look(ui);
     app.show_toolbar_editor(ui);
-    app.show_shortcuts(ui);
+    if app.preferences.is_none() {
+        // Over the settings window it is shown by that window.
+        app.show_shortcuts(ui);
+    }
     app.password_pass(ui);
     crate::workflows::js_dialogs::show(app, ui);
     crate::redact_ui::dialogs::show_props(app, ui);

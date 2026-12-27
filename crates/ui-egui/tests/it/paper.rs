@@ -146,8 +146,9 @@ fn turn_to(h: &mut Harness<'static, MyAppApp>, label: &'static str, nth: usize) 
         if (240.0..800.0).contains(&y) {
             return;
         }
-        // At the edge of the controls: over a slider or a number the wheel changes that.
-        h.hover_at(egui::pos2(174.0, 600.0 + f32::from(step % 5) * 9.0));
+        // Over a slider or a number the wheel changes that, so the pointer looks for a place beside them.
+        let x = h.query_all_by_label(label).nth(nth).unwrap().rect().left();
+        h.hover_at(egui::pos2(x, 600.0 + f32::from(step % 5) * 9.0));
         h.event(egui::Event::MouseWheel {
             unit: egui::MouseWheelUnit::Point,
             delta: egui::vec2(0.0, (600.0 - y).clamp(-200.0, 200.0)),
@@ -174,16 +175,20 @@ fn each_colour_of_a_template_takes_a_new_tone() {
     use_template(&mut h);
     h.state_mut().set_option(&egui::Context::default(), "dialog", "paper_templates").unwrap();
     h.run_steps(4);
-    let rows = h.query_all_by_label("Other colour…").count();
-    assert_eq!(rows, 6, "the page, the text, links, a part, what is behind it and its border");
-    for row in 0..rows {
+    // The page, the text and links first; then a part, what is behind it and its border.
+    for (category, row) in
+        [("Colours", 0), ("Colours", 1), ("Colours", 2), ("Parts of the page", 0), ("Parts of the page", 1), ("Parts of the page", 2)]
+    {
+        h.get_by_role_and_label(Role::RadioButton, category).click();
+        h.run_steps(3);
+        assert_eq!(h.query_all_by_label("Other colour…").count(), 3, "{category}");
         turn_to(&mut h, "Other colour…", row);
         h.query_all_by_label("Other colour…").nth(row).unwrap().click();
         h.run_steps(3);
         assert!(h.query_by_role_and_label(Role::TextInput, "Hex color").is_some(), "the picker of row {row} opens");
         h.get_by_role_and_label(Role::TextInput, "Hex color").click();
         h.key_press_modifiers(egui::Modifiers::COMMAND, egui::Key::A);
-        h.get_by_role_and_label(Role::TextInput, "Hex color").type_text(&format!("1020{row}0"));
+        h.get_by_role_and_label(Role::TextInput, "Hex color").type_text(&format!("1020{}0", row + if category == "Colours" { 0 } else { 3 }));
         h.run_steps(2);
         if row % 2 == 0 {
             h.key_press(egui::Key::Enter);
@@ -193,6 +198,8 @@ fn each_colour_of_a_template_takes_a_new_tone() {
         h.run_steps(3);
         assert!(h.query_by_role_and_label(Role::TextInput, "Hex color").is_none(), "the picker closes");
     }
+    h.get_by_role_and_label(Role::RadioButton, "Template").click();
+    h.run_steps(3);
     turn_to(&mut h, "Save changes", 0);
     h.get_by_label("Save changes").click();
     h.run_steps(3);
@@ -217,4 +224,34 @@ fn the_eye_of_a_paper_row_previews_it_and_changes_nothing() {
     wait(&mut h, "the preview is drawn", |h| h.query_all_by_label("Setting the page…").next().is_none());
     h.get_by_role_and_label(Role::Button, "Use this theme").click();
     wait(&mut h, "the book is set again", |h| doc(h).paper().is_some());
+}
+
+/// The wheel over the options of the window that edits the toolbar goes down its list.
+#[test]
+fn the_wheel_scrolls_the_options_of_edit_toolbar() {
+    let mut h = harness(|_| {});
+    h.state_mut().set_option(&egui::Context::default(), "dialog", "toolbar").unwrap();
+    h.run_steps(4);
+    let window = h.get_by(|n| n.role() == Role::Dialog).rect();
+    let screen = h.ctx.content_rect();
+    assert!((window.center() - screen.center()).length() < 12.0, "it opens in the middle: {window:?}");
+    let last = |h: &Harness<'static, MyAppApp>| {
+        h.query_all_by_role(Role::Button)
+            .filter(|n| window.x_range().contains(n.rect().center().x))
+            .map(|n| n.rect())
+            .max_by(|a, b| a.top().total_cmp(&b.top()))
+            .unwrap()
+    };
+    let before = last(&h);
+    assert!(before.top() > window.bottom(), "there is more than the window shows");
+    h.hover_at(egui::pos2(before.center().x, window.center().y));
+    h.event(egui::Event::MouseWheel {
+        unit: egui::MouseWheelUnit::Point,
+        delta: egui::vec2(0.0, -300.0),
+        phase: egui::TouchPhase::Move,
+        modifiers: egui::Modifiers::NONE,
+        source: egui::MouseWheelSource::Unknown,
+    });
+    h.run_steps(12);
+    assert!(last(&h).top() < before.top() - 100.0, "{before:?} {:?}", last(&h));
 }

@@ -3,10 +3,8 @@
 // PLAN: assumed `super::right::PanelResult` (pdf-chrome-w13).
 
 use craft::behavior::{ColumnKey, ColumnWidth, DisplayOrder, IconId, ItemSource, SelectionChange};
-use craft::keymap::CommandRef;
 use craft::ui::contract::{CollectionEvent, ColumnSpec, SelectMode, ShowCollection as _};
 use craft::ui::list::{List, ListRow, RowInk, ToggleCell};
-use craft::ui::menu::PanelRow;
 use craft::ui::runtime::env::Label;
 use myapp_render::{DocInfo, LayerItem};
 
@@ -134,7 +132,7 @@ pub(crate) fn show(app: &mut MyAppApp, ui: &mut egui::Ui) -> PanelResult {
 }
 
 /// The rows of the Layers panel's menu: Reset to Initial Visibility while the document has layers.
-pub(crate) fn menu_rows(app: &MyAppApp) -> Vec<PanelRow> {
+pub(crate) fn menu_rows(app: &MyAppApp) -> &'static [&'static str] {
     let has_layers = app.active_ids().and_then(|(_, id)| app.session.get(id)).is_some_and(|d| !d.info.layers.is_empty());
-    if has_layers { vec![PanelRow::Command(CommandRef::new("layers.reset_visibility"))] } else { Vec::new() }
+    if has_layers { &["layers.reset_visibility"] } else { &[] }
 }
