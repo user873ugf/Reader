@@ -9,7 +9,6 @@ use myapp_engine::paper::{Paper, PaperChange, PaperCopy, PaperDone};
 use myapp_engine::{DocId, Document};
 use myapp_render::DocInfo;
 
-use crate::comments::CommentTool;
 use crate::{Mode, MyAppApp, QuickTool, canvas};
 
 /// A copy made as a file: its bytes, and the typefaces it could not have.
@@ -21,7 +20,7 @@ pub(crate) struct PaperJobs {
     file_jobs: JobQueue<(), Made>,
     /// Where the copy being made as a file goes.
     file_to: Option<std::path::PathBuf>,
-    /// The document and look whose tight and kept pages were told of.
+    /// The document and look whose kept pages were told of.
     told: Option<(DocId, Arc<Paper>)>,
 }
 
@@ -48,7 +47,7 @@ impl PaperJobs {
 fn reads(tool: QuickTool) -> bool {
     match tool {
         QuickTool::Select | QuickTool::Hand | QuickTool::Cite | QuickTool::ColumnSelect | QuickTool::MarqueeZoom | QuickTool::Snapshot => true,
-        QuickTool::Comment(tool) => tool.markup().is_some() || matches!(tool, CommentTool::Note | CommentTool::ReplaceText),
+        QuickTool::Comment(tool) => tool.markup().is_some(),
         _ => false,
     }
 }
@@ -80,7 +79,10 @@ impl MyAppApp {
         }
         self.finish_paper_file();
         let Some((index, id)) = self.active_ids() else { return };
-        let works = !reads(self.quick_tool) || self.mode == Mode::Edit || crate::side_panels::panel_visible(self, crate::LeftPanel::Tool("edit"));
+        let works = !reads(self.quick_tool)
+            || self.mode == Mode::Edit
+            || crate::side_panels::panel_visible(self, crate::LeftPanel::Tool("edit"))
+            || self.moved_drawing_picked(index, id);
         if self.session.pause_paper(id, works) {
             for view in self.views.iter_mut().filter(|v| v.id == id) {
                 view.invalidate_content();
@@ -98,24 +100,32 @@ impl MyAppApp {
         self.paper.jobs.submit(id, Priority::VISIBLE, move |cancel| job.run(&|| cancel.is_cancelled()));
     }
 
-    /// Says once for each look how many pages keep their own layout, and how many are set tighter than asked.
+    /// Whether a drawing is chosen on a page whose places moved: it is changed where the book has it.
+    fn moved_drawing_picked(&self, index: usize, id: DocId) -> bool {
+        let (Some(view), Some(doc)) = (self.views.get(index), self.session.get(id)) else { return false };
+        let marks = ["Highlight", "Underline", "StrikeOut", "Squiggly"];
+        let drawing = |(page, at): &(usize, usize)| {
+            let own = doc.info.annotations.iter().filter(|a| a.page == *page && a.index == *at);
+            own.into_iter().any(|a| !marks.contains(&a.subtype.as_str())) && doc.paper_moves(*page)
+        };
+        view.session.comments.selection().iter().any(drawing)
+    }
+
+    /// Says once for each look how many pages keep their own type.
     fn tell_of_kept_pages(&mut self, id: DocId) {
         let Some(doc) = self.session.get(id) else { return };
         let (Some(copy), Some(paper)) = (doc.paper().filter(|c| !c.partial()), doc.paper_wanted().cloned()) else { return };
         if self.paper.told.as_ref().is_some_and(|(d, p)| *d == id && *p == paper) {
             return;
         }
-        let (tight, kept) = copy.tight_and_kept();
+        let kept = copy.kept();
         let missing = copy.missing().join(", ");
         self.paper.told = Some((id, paper));
         if !missing.is_empty() {
             self.notify_fmt("This computer can't set pages in {fonts}; Inter is used instead", &[("fonts", &missing)]);
         }
         if kept > 0 {
-            self.notify_fmt("{n} pages keep their own layout, in the new colours: formulas, columns or drawings", &[("n", &kept.to_string())]);
-        }
-        if tight > 0 {
-            self.notify_fmt("{n} pages are set tighter, so no text moves to another page", &[("n", &tight.to_string())]);
+            self.notify_fmt("{n} pages keep the book's own type, in the new colours: formulas, or text over drawings", &[("n", &kept.to_string())]);
         }
     }
 
@@ -178,13 +188,20 @@ pub(crate) struct ShownCopy {
 }
 
 impl canvas::DocView {
+    /// Lays the pages out in the sizes `info` gives them: larger text can make them larger.
+    fn take_sizes(&mut self, info: &DocInfo) {
+        self.page_sizes = info.pages.iter().map(|p| (p.width, p.height)).collect();
+    }
+
     /// The document's links and comments where they show, while the pages are set again; `None` when the document's own
     /// places hold.
     pub(crate) fn shown_info(&mut self, doc: &Document) -> Option<Arc<DocInfo>> {
         let copy = doc.paper();
         self.session.paper = copy.cloned();
         let Some(copy) = copy else {
-            self.shown_copy = None;
+            if self.shown_copy.take().is_some() {
+                self.take_sizes(&doc.info);
+            }
             return None;
         };
         let generation = doc.edit_generation();
@@ -192,6 +209,7 @@ impl canvas::DocView {
             return Some(Arc::clone(&shown.info));
         }
         let info = Arc::new(copy.info(&doc.info));
+        self.take_sizes(&info);
         self.shown_copy = Some(ShownCopy { copy: Arc::clone(copy), generation, info: Arc::clone(&info) });
         Some(info)
     }

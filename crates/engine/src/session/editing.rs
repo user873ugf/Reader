@@ -608,6 +608,7 @@ impl Session {
             Scope::Metadata => return Ok(()),
             Scope::Comments => {
                 doc.info.annotations = comment_list(&editor.cos);
+                doc.config.undrawn = crate::undrawn_notes(doc.no_notes, Some(&editor.cos));
                 // Link indexes are positions in /Annots, so comment insertion/deletion can move them.
                 doc.links = OnceLock::new();
             }
@@ -803,6 +804,7 @@ impl Session {
         }
         doc.info = info;
         doc.config.print_layers = print_preview_layers(Some(&editor.cos), &doc.info.layers);
+        doc.config.undrawn = crate::undrawn_notes(doc.no_notes, Some(&editor.cos));
         doc.fonts_stale = false;
         let mut form = myapp_forms::fields(&editor.cos);
         xfa::mark_script_buttons(&editor.cos, &mut form);

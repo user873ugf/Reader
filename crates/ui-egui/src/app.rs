@@ -261,7 +261,7 @@ impl MyAppApp {
             pending_destinations: Vec::new(),
             pinned_jobs: queue(&host, &wake, "myapp-pinned-folders"),
             library: crate::library::Library::new(&host, &wake),
-            notes: crate::notes::Notes::new(queue(&host, &wake, "myapp-notes-find"), queue(&host, &wake, "myapp-notes-save")),
+            notes: crate::notes::Notes::new(queue(&host, &wake, "myapp-notes-find"), queue(&host, &wake, "myapp-notes-save"), queue(&host, &wake, "myapp-notes-pages")),
             recent_check: persist::recent_check::RecentCheck::new(queue(&host, &wake, "myapp-recent-check")),
             text_copies: queue(&host, &wake, "myapp-copy-text"),
             reveal_jobs: queue(&host, &wake, "myapp-reveal"),
@@ -293,7 +293,7 @@ impl MyAppApp {
             frames: Default::default(),
             dock_specs: Default::default(),
             command_states: Default::default(),
-            session: Session::new(),
+            session: Session::new().without_notes(),
             status_captions_lang: None,
             views: Vec::new(),
             closed_tabs: Vec::new(),
@@ -445,8 +445,6 @@ impl MyAppApp {
             close_guard: None,
             close_guard_dialog: None,
             props_session: None,
-            summary_sort: Default::default(),
-            summarize_dialog: None,
             sign_draft: None,
             presign: None,
             digital_ids: Vec::new(),
@@ -546,6 +544,8 @@ impl MyAppApp {
             comment_props: None,
             toolbar_editor: false,
             paper_editor: None,
+            #[cfg(not(target_arch = "wasm32"))]
+            notes_look: None,
             redact_prefs: RedactPrefs::default(),
             redact_defaults: RedactPrefs::default(),
             redact_props: None,
@@ -624,7 +624,7 @@ impl MyAppApp {
                 ("size.icon.md", 16.0),
                 ("size.icon.glyph_md", 14.0),
                 ("size.rail.button", 26.0),
-                ("size.rail.width", 36.0),
+                ("size.rail.width", 38.0),
                 ("size.bar.title", 34.0),
                 ("size.bar.tab", 28.0),
                 ("size.bar.options", 34.0),
@@ -718,6 +718,7 @@ impl MyAppApp {
             || self.preferences.is_some()
             || self.toolbar_editor
             || self.paper_editor.is_some()
+            || self.notes_look_open()
             || self.shortcuts.is_some()
             || self.redact_props.is_some()
             || self.redact_search_open
@@ -752,7 +753,25 @@ impl MyAppApp {
 
     /// `true` while any open document still waits for page renders (used by headless capture).
     pub fn render_pending(&self) -> bool {
-        self.views.iter().any(|v| v.render_pending()) || self.paper.pending() || self.paper_editor.as_ref().is_some_and(|e| e.pending())
+        self.views.iter().any(|v| v.render_pending())
+            || self.paper.pending()
+            || self.paper_editor.as_ref().is_some_and(|e| e.pending())
+            || self.notes_look_pending()
+    }
+
+    /// Whether the look of notes is open.
+    pub(crate) fn notes_look_open(&self) -> bool {
+        #[cfg(not(target_arch = "wasm32"))]
+        return self.notes_look.is_some();
+        #[cfg(target_arch = "wasm32")]
+        false
+    }
+
+    fn notes_look_pending(&self) -> bool {
+        #[cfg(not(target_arch = "wasm32"))]
+        return self.notes.page_jobs.contains(&()) || self.notes_look.as_ref().is_some_and(|e| e.pending());
+        #[cfg(target_arch = "wasm32")]
+        false
     }
 
     /// `true` until the installed fonts have been found and catalogued, which the Format text

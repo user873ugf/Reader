@@ -159,6 +159,15 @@ impl TextLine {
         [self.origin.x, self.origin.baseline]
     }
 
+    /// Whether the page leans its letters to the right.
+    pub(crate) fn slanted(&self) -> bool {
+        let ([a, b, c, d, ..], [e, f, g, h, ..]) = (self.origin.tm, self.origin.ctm);
+        let ([a, b], [c, d]) = ([a * e + b * g, a * f + b * h], [c * e + d * g, c * f + d * h]);
+        // How far up the letters lean along their line, against how tall they stand on it.
+        let (along, up) = (a * c + b * d, a * d - b * c);
+        up > 0.0 && along > up * 0.1
+    }
+
     /// Leading used when a single source run wraps into additional rows.
     pub fn wrap_leading(&self) -> f64 {
         if self.origin.state.leading > 0.0 { self.origin.state.leading * self.origin.k } else { self.size * 1.2 }

@@ -1231,7 +1231,7 @@ fn exporting_form_data_while_typing_includes_the_text() {
     h.event(egui::Event::Text("Exported value".into()));
     h.run_steps(2);
     let ctx_h = h.ctx.clone();
-    h.state_mut().export_data_dialog(&ctx_h, false, true);
+    h.state_mut().export_data_dialog(&ctx_h);
     wait_for_file(&mut h, &files, &out);
     assert!(String::from_utf8_lossy(&files.file(&out).unwrap_or_default()).contains("Exported value"));
     let _ = std::fs::remove_dir_all(&dir);

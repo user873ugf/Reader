@@ -1,5 +1,5 @@
 //! Left tool panel (All tools + tool sub-panels, generated from the engine catalogue) and the
-//! right-hand panels (Comments, Bookmarks, Pages, Fields, Layers, Attachments).
+//! right-hand panels (Drawing, Bookmarks, Pages, Fields, Layers, Attachments).
 
 use myapp_engine::catalog::{self, Availability, TOOL_GROUPS, ToolGroup, ToolItem};
 
@@ -8,7 +8,7 @@ use crate::{LeftPanel, MyAppApp, RightPanel};
 pub(super) mod all_tools_ui;
 mod attachments;
 pub(crate) mod bookmarks;
-pub(super) mod comments_panel;
+pub(crate) mod drawing;
 mod edit;
 mod fields;
 pub(super) mod format_text_ui;

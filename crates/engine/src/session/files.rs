@@ -60,6 +60,11 @@ impl Session {
         self.create_report(title, text)
     }
 
+    /// The PDF of pages the app laid out itself.
+    pub fn create_from_sheets(&self, sheets: &myapp_create::sheets::Sheets) -> Result<Arc<Vec<u8>>, EditError> {
+        self.write_new(&myapp_create::sheets::from_sheets(sheets)?)
+    }
+
     /// [`Self::create_from_text`] for a report MyApp writes from documents (comment summaries,
     /// compare reports), which can quote any language: when the bundled Inter face can't draw it
     /// all, characters Helvetica can't draw are written as `[U+XXXX]`, and the report's first line
@@ -342,6 +347,9 @@ impl Session {
             set_default_layer_state(&mut cos, &printed);
         } else if !doc.config.layers.is_empty() {
             set_default_layer_state(&mut cos, &doc.info.layers);
+        }
+        if doc.no_notes {
+            myapp_annot::drop_notes(&mut cos)?;
         }
         // Signature states as the screen shows them, so not when its display copy could not be
         // written. This copy is only printed, never saved.

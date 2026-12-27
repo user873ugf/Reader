@@ -389,7 +389,7 @@ update the numbers.
 
 - **Missing:** most of Acrobat's twenty or so preference pages (Commenting, Forms, Identity,
   Signatures, Security, Measuring, Units and guides, Convert, …). Today: General, Appearance,
-  Columns and toolbar, Paper, Notes, Highlights and comments, Documents, Library, Fill & Sign,
+  Columns and toolbar, Paper, Notes, Highlights and drawings, Documents, Library, Fill & Sign,
   Shortcuts, Advanced, About.
 - **Estimate:** 15–25 h. **Doc:** [ui-parity.md](ui-parity.md).
 

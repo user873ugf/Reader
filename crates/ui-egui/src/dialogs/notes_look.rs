@@ -1,0 +1,496 @@
+//! The look of notes: the colours, the type, each kind of block and the page a note is exported to, beside the pages the
+//! open note makes that way. Nothing outside the window changes until Apply; a look can be saved as a template.
+
+use std::sync::Arc;
+
+use craft::color_ui::ui::ColorPickerDialog;
+use craft::host::queue::{JobQueue, Priority};
+use craft::theme::TypeRole;
+use craft::ui::buttons::Button;
+use craft::ui::choice::Checkbox;
+use craft::ui::contract::{Bind, Entry, Props as _, SaveKey, Show as _, ShowContainer as _};
+use craft::ui::dialog::{Dialog, DialogHost, DialogOutput};
+use craft::ui::display::{Shade, Text};
+use craft::ui::pickers::Select;
+use craft::ui::runtime::requests::ColorRequest;
+use craft::ui::sections::{DialogRole, FooterButton};
+use craft::ui::text::TextField;
+use egui::{Rect, Sense, StrokeKind, Ui, pos2, vec2};
+use myapp_render::{PageRenderer, RenderConfig, RenderRequest};
+
+use super::paper_editor::controls::{INKS, PAPERS, choice, colours, heading, own_colour, slider};
+use super::preferences::look::typeface_select;
+use crate::MyAppApp;
+use crate::notes::print::{self, Asked};
+use crate::notes::style::{
+    Around, MAX_TEMPLATE_NAME, MAX_TEMPLATES, NoteAlign, NoteBorder, NotePart, NoteTemplate, NoteWeight, PAGES, PageNumbers, PartLook, templates,
+};
+use crate::notes::{Notes, NotesStyle};
+
+const WINDOW_SIZE: egui::Vec2 = vec2(1080.0, 780.0);
+const WINDOW_MIN_SIZE: egui::Vec2 = vec2(700.0, 440.0);
+/// The width of the controls.
+const CONTROLS: f32 = 372.0;
+/// Pixels to a point in the preview's pictures.
+const SHARPNESS: f32 = 1.6;
+
+type Rgb8 = [u8; 3];
+
+/// The pages of a note as they are exported, one of them drawn.
+struct Drawn {
+    key: (u64, usize),
+    bytes: Arc<Vec<u8>>,
+    pages: usize,
+    picture: Option<egui::ColorImage>,
+    problem: Option<String>,
+}
+
+/// The window while it is open.
+pub(crate) struct NotesLook {
+    /// The colour picker, run inside this window.
+    host: DialogHost,
+    style: NotesStyle,
+    /// The colour of what is chosen in a note.
+    selection: Option<Rgb8>,
+    name: String,
+    part: NotePart,
+    /// The page shown.
+    page: usize,
+    drawn: Option<Drawn>,
+    texture: Option<egui::TextureHandle>,
+    jobs: JobQueue<(), Drawn>,
+    problem: Option<String>,
+}
+
+fn sample() -> String {
+    let long = tl!(
+        "A paragraph of a note is as wide as the page leaves it, and its lines are as far apart as you set them. What you write here goes to the PDF just as you see it."
+    );
+    let mut text = format!(
+        "# {}\n{long} {long}\n\n## {}\n- {}\n- {}\n- [x] {}\n\n> {}\n\n> [!note] {}\n> {}\n\n",
+        tl!("Heading 1"),
+        tl!("Heading 2"),
+        tl!("Bulleted list"),
+        tl!("Bulleted list"),
+        tl!("To-do list"),
+        tl!("Quote"),
+        tl!("Callout box"),
+        tl!("An ordinary line with **bold**, *italic* and ==marked== words.")
+    );
+    text.push_str(&format!(
+        "| {} | {} |\n| --- | --- |\n| 1 | 2 |\n\n```\nfn main() {{}}\n```\n\n### {}\n{long}\n",
+        tl!("Table"),
+        tl!("Text"),
+        tl!("Heading 3")
+    ));
+    text
+}
+
+/// Lays the note out again unless `made` holds it, and draws its page.
+fn preview(asked: &Asked, (key, page): (u64, usize), made: Option<Arc<Vec<u8>>>) -> Drawn {
+    let failed = |problem: String| Drawn { key: (key, page), bytes: Arc::default(), pages: 1, picture: None, problem: Some(problem) };
+    let bytes = match made.map_or_else(|| print::pdf(asked), Ok) {
+        Ok(bytes) => bytes,
+        Err(problem) => return failed(problem),
+    };
+    let mut renderer = PageRenderer::new(bytes.clone(), RenderConfig::default().on_screen());
+    let pages = renderer.page_count().max(1);
+    let out = renderer.render(RenderRequest { page: page.min(pages - 1), scale: SHARPNESS, ..Default::default() });
+    let size = [out.width as usize, out.height as usize];
+    let picture = (out.error.is_none() && size[0] * size[1] > 0).then(|| egui::ColorImage::from_rgba_premultiplied(size, &out.rgba));
+    Drawn { key: (key, page), bytes, pages, picture, problem: out.error }
+}
+
+impl NotesLook {
+    /// Whether the preview is being drawn.
+    pub(crate) fn pending(&self) -> bool {
+        self.jobs.contains(&())
+    }
+
+    /// Takes what the job drew, and asks for the page as it is now.
+    fn draw(&mut self, app: &MyAppApp, ctx: &egui::Context) {
+        while let Some(done) = self.jobs.try_recv() {
+            let mut drawn = done.result;
+            if let Some(picture) = drawn.picture.take() {
+                self.texture = Some(ctx.load_texture("note-preview", picture, egui::TextureOptions::LINEAR));
+            }
+            self.page = self.page.min(drawn.pages - 1);
+            self.drawn = Some(drawn);
+        }
+        let style = self.style.clamped().ready(ctx);
+        // Until a typeface's files are read the page would show another.
+        let key = (style.key(), self.page);
+        if self.jobs.contains(&()) || self.drawn.as_ref().is_some_and(|d| d.key == key) {
+            return;
+        }
+        let open = app.notes.open.as_ref().filter(|o| o.ready() && !o.text.trim().is_empty());
+        let text = open.map_or_else(sample, |o| o.text.clone());
+        let title = open.and_then(|o| Some(o.file.as_deref()?.file_stem()?.to_string_lossy().into_owned()));
+        let asked = Asked {
+            text,
+            title: title.unwrap_or_else(|| tl!("The note's name").to_owned()),
+            style,
+            file: open.and_then(|o| o.file.clone()),
+            page: app.page_inks(),
+            citations: app.notes.export_citations,
+            fonts: ctx.fonts(|fonts| fonts.definitions().clone()),
+        };
+        let made = self.drawn.as_ref().filter(|d| d.key.0 == key.0 && d.problem.is_none()).map(|d| d.bytes.clone());
+        self.jobs.submit((), Priority::VISIBLE, move |_| preview(&asked, key, made));
+    }
+
+    /// The note's exported page, and the note on screen around it.
+    fn pages(&mut self, ui: &mut Ui) {
+        let count = self.drawn.as_ref().map_or(1, |d| d.pages);
+        ui.horizontal(|ui| {
+            if Button::new(tl!("Previous page")).enabled(self.page > 0).show(ui).clicks > 0 {
+                self.page -= 1;
+            }
+            let at = [("n", &*(self.page + 1).to_string()), ("count", &*count.to_string())];
+            Text::new(crate::i18n::fmt(tl!("Page {n} of {count}"), &at)).show(ui);
+            if Button::new(tl!("Next page")).enabled(self.page + 1 < count).show(ui).clicks > 0 {
+                self.page += 1;
+            }
+        });
+        Text::new(tl!("The page as it is exported to PDF.")).shade(Shade::Muted).show(ui);
+        if let Some(problem) = self.drawn.as_ref().and_then(|d| d.problem.clone()) {
+            Text::new(problem).show(ui);
+        }
+        let Some(texture) = &self.texture else {
+            Text::new(tl!("Setting the page…")).show(ui);
+            return;
+        };
+        let (room, size) = (ui.available_size(), texture.size_vec2());
+        let fit = (room.x / size.x).min((room.y - 4.0) / size.y).clamp(0.05, 1.0);
+        let (area, _) = ui.allocate_exact_size(vec2(room.x, size.y * fit), Sense::hover());
+        let rect = Rect::from_center_size(area.center(), size * fit);
+        ui.painter().image(texture.id(), rect, Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0)), egui::Color32::WHITE);
+        ui.painter().rect_stroke(rect, 0.0, ui.visuals().widgets.noninteractive.bg_stroke, StrokeKind::Outside);
+    }
+
+    /// Takes a colour the picker was confirmed with, for the row of colours `key`.
+    fn take_colour(&mut self, key: &str, colour: Rgb8) {
+        let look = self.style.looks.of_mut(self.part);
+        match key {
+            "note.sheet" => self.style.sheet = Some(colour),
+            "note.around" => self.style.around_color = colour,
+            "note.frame" => self.style.frame_color = Some(colour),
+            "note.ink" => self.style.ink = Some(colour),
+            "note.link" => self.style.link = Some(colour),
+            "note.quote" => self.style.quote = Some(colour),
+            "note.selection" => self.selection = Some(colour),
+            "note.back" => look.background = Some(colour),
+            "note.border" => look.border_color = Some(colour),
+            _ => look.color = Some(colour),
+        }
+    }
+
+    fn controls(&mut self, ui: &mut Ui, saved: &[NoteTemplate], ask: &mut Option<ColorRequest>) -> Option<Kept> {
+        let kept = self.template(ui, saved);
+        self.colour_controls(ui, ask);
+        self.text_controls(ui);
+        self.part_controls(ui, ask);
+        self.page_controls(ui);
+        self.screen_controls(ui);
+        kept
+    }
+
+    fn template(&mut self, ui: &mut Ui, saved: &[NoteTemplate]) -> Option<Kept> {
+        let all: Vec<NoteTemplate> = templates(saved).collect();
+        let now = all.iter().position(|t| t.style == self.style);
+        let mut chosen = now.unwrap_or(usize::MAX);
+        let mut entries: Vec<Entry<usize>> = all.iter().enumerate().map(|(at, t)| Entry::new(at, t.name.clone())).collect();
+        if now.is_none() {
+            entries.insert(0, Entry::new(usize::MAX, tl!("Your own").to_owned()));
+        }
+        Text::new(tl!("Template")).role(TypeRole::BodyStrong).show(ui);
+        Select::new(tl!("Template"), Bind::bound(&mut chosen), &entries).searchable().show(ui);
+        if Some(chosen) != now
+            && let Some(template) = all.get(chosen)
+        {
+            self.style = template.style;
+            self.name.clone_from(&template.name);
+            self.problem = None;
+        }
+        Text::new(tl!("Name")).show(ui);
+        TextField::new(tl!("Name"), Bind::bound(&mut self.name)).limit(MAX_TEMPLATE_NAME).show(ui);
+        let mut kept = None;
+        ui.horizontal_wrapped(|ui| {
+            if Button::new(tl!("Save as a template")).show(ui).clicks > 0 {
+                kept = Some(Kept::Save);
+            }
+            if saved.iter().any(|t| t.name == self.name.trim()) && Button::new(tl!("Delete")).show(ui).clicks > 0 {
+                kept = Some(Kept::Delete);
+            }
+        });
+        if let Some(problem) = &self.problem {
+            Text::new(problem.clone()).show(ui);
+        }
+        kept
+    }
+
+    /// The colours of the page the note is written on, of what is around it, and of its words.
+    fn colour_controls(&mut self, ui: &mut Ui, ask: &mut Option<ColorRequest>) {
+        let style = &mut self.style;
+        heading(ui, tl!("Colours"));
+        let row = (tl!("The page in the theme's colour"), tl!("Colour of the page you write on"), "note.sheet");
+        own_colour(ui, row, &mut style.sheet, PAPERS[1].1, &PAPERS, ask);
+        choice(ui, "note-around", tl!("Around the page"), &mut style.around, &Around::ALL.map(|a| (a, a.label())));
+        if style.around == Around::Own
+            && let Some(c) = colours(ui, tl!("Colour around the page"), Some(style.around_color), "note.around", &PAPERS, ask)
+        {
+            style.around_color = c;
+        }
+        Checkbox::new(Bind::bound(&mut style.frame)).label(tl!("A thin line around the page")).show(ui);
+        if style.frame {
+            let row = (tl!("The line in a colour that suits the page"), tl!("Colour of the line"), "note.frame");
+            own_colour(ui, row, &mut style.frame_color, INKS[3].1, &INKS, ask);
+        }
+        let row = (tl!("Text in the theme's colour"), tl!("Colour of the text"), "note.ink");
+        own_colour(ui, row, &mut style.ink, INKS[1].1, &INKS, ask);
+        let row = (tl!("Links in the theme's colour"), tl!("Colour of links"), "note.link");
+        own_colour(ui, row, &mut style.link, INKS[6].1, &INKS, ask);
+        let row = (tl!("Quotes in a colour that suits the theme"), tl!("Colour of quotes"), "note.quote");
+        own_colour(ui, row, &mut style.quote, INKS[6].1, &INKS, ask);
+        let row = (tl!("What you choose in the theme's colour"), tl!("Colour of what you choose"), "note.selection");
+        own_colour(ui, row, &mut self.selection, INKS[7].1, &INKS, ask);
+    }
+
+    /// What holds for all text.
+    fn text_controls(&mut self, ui: &mut Ui) {
+        let style = &mut self.style;
+        heading(ui, tl!("All text"));
+        if let Some(face) = typeface_select(ui, "note-look-face", tl!("Typeface"), tl!("The interface's typeface"), style.face) {
+            style.face = face;
+        }
+        Checkbox::new(Bind::bound(&mut style.mono)).label(tl!("Typewriter font")).show(ui);
+        slider(ui, "note-size", tl!("Text size"), &mut style.size, NotesStyle::SIZES, (0.5, 1, ""));
+        slider(ui, "note-line", tl!("Line spacing"), &mut style.spacing, NotesStyle::SPACINGS, (0.05, 2, ""));
+        slider(ui, "note-letter", tl!("Space between letters"), &mut style.letter, NotesStyle::LETTERS, (0.5, 1, "%"));
+        slider(ui, "note-word", tl!("Space between words"), &mut style.word, NotesStyle::WORDS, (1.0, 0, "%"));
+        slider(ui, "note-para", tl!("Space between paragraphs"), &mut style.paragraph, NotesStyle::PARAGRAPHS, (5.0, 0, "%"));
+        slider(ui, "note-indent", tl!("First line indent"), &mut style.indent, NotesStyle::INDENTS, (10.0, 0, "%"));
+    }
+
+    /// The look of one kind of block.
+    fn part_controls(&mut self, ui: &mut Ui, ask: &mut Option<ColorRequest>) {
+        heading(ui, tl!("Blocks"));
+        choice(ui, "note-part", tl!("Kind of block"), &mut self.part, &NotePart::ALL.map(|p| (p, p.label())));
+        let look = self.style.looks.of_mut(self.part);
+        ui.push_id(("note-part-look", self.part), |ui| part_look(ui, look, ask));
+        if *look != PartLook::default() && Button::new(tl!("Its usual look again")).show(ui).clicks > 0 {
+            *look = PartLook::default();
+        }
+    }
+
+    /// The page the note is exported to.
+    fn page_controls(&mut self, ui: &mut Ui) {
+        let style = &mut self.style;
+        heading(ui, tl!("Exported page"));
+        let known = PAGES.iter().find(|(_, size)| *size == style.page).map(|(name, _)| *name);
+        let mut size = known.unwrap_or("custom");
+        let mut all: Vec<(&'static str, &'static str)> = PAGES.iter().map(|(name, _)| (*name, *name)).collect();
+        all.push(("custom", tl!("Another size")));
+        choice(ui, "note-page", tl!("Page size"), &mut size, &all);
+        if Some(size) != known {
+            match PAGES.iter().find(|(name, _)| *name == size) {
+                Some((_, page)) => style.page = *page,
+                None if known.is_some() => style.page = style.page.map(|v| v.round() + 1.0),
+                None => {}
+            }
+        }
+        if size == "custom" {
+            let [w, h] = &mut style.page;
+            slider(ui, "note-page-w", tl!("Page width"), w, NotesStyle::PAGE_SIDES, (1.0, 0, "pt"));
+            slider(ui, "note-page-h", tl!("Page height"), h, NotesStyle::PAGE_SIDES, (1.0, 0, "pt"));
+        }
+        let names = [tl!("Top margin"), tl!("Right margin"), tl!("Bottom margin"), tl!("Left margin")];
+        for ((value, label), key) in style.page_margins.iter_mut().zip(names).zip(["note-mt", "note-mr", "note-mb", "note-ml"]) {
+            slider(ui, key, label, value, NotesStyle::PAGE_MARGINS, (2.0, 0, "pt"));
+        }
+        let places = [
+            (PageNumbers::None, tl!("None")),
+            (PageNumbers::BottomCenter, tl!("Bottom, in the middle")),
+            (PageNumbers::BottomRight, tl!("Bottom, at the right")),
+            (PageNumbers::TopRight, tl!("Top, at the right")),
+        ];
+        choice(ui, "note-numbers", tl!("Page numbers"), &mut style.numbers, &places);
+        Checkbox::new(Bind::bound(&mut style.page_title)).label(tl!("Start with the note's name")).show(ui);
+        Checkbox::new(Bind::bound(&mut style.white_paper)).label(tl!("White paper and dark text, whatever the colours on screen")).show(ui);
+    }
+
+    /// What only the note on screen has.
+    fn screen_controls(&mut self, ui: &mut Ui) {
+        let style = &mut self.style;
+        heading(ui, tl!("On screen"));
+        let mut margin = style.margin * 100.0;
+        slider(ui, "note-margin", tl!("Margin at each side"), &mut margin, 0.0..=NotesStyle::MARGINS.end() * 100.0, (1.0, 0, "%"));
+        style.margin = margin / 100.0;
+        slider(ui, "note-width", tl!("Widest line"), &mut style.width, NotesStyle::WIDTHS, (10.0, 0, ""));
+        Checkbox::new(Bind::bound(&mut style.breaks)).label(tl!("Marks where each exported page ends")).show(ui);
+        let mut lines = style.page_lines;
+        Checkbox::new(Bind::bound(&mut lines)).label(tl!("Lines as wide as on the exported page")).show(ui);
+        if lines && (!style.page_lines || style.width != style.page_width()) {
+            style.width = style.page_width();
+        }
+        style.page_lines = lines;
+    }
+}
+
+/// The look of one kind of block: its type, colours, spacing, alignment and border.
+fn part_look(ui: &mut Ui, look: &mut PartLook, ask: &mut Option<ColorRequest>) {
+    if let Some(face) = typeface_select(ui, "face", tl!("Typeface of this part"), tl!("As the text"), look.face) {
+        look.face = face;
+    }
+    slider(ui, "size", tl!("Size of this part"), &mut look.scale, PartLook::SCALES, (5.0, 0, "%"));
+    let weights = [(NoteWeight::Usual, tl!("Usual")), (NoteWeight::Regular, tl!("Regular")), (NoteWeight::Bold, tl!("Bold"))];
+    choice(ui, "weight", tl!("Weight"), &mut look.weight, &weights);
+    Checkbox::new(Bind::bound(&mut look.italic)).label(tl!("Italic")).show(ui);
+    Checkbox::new(Bind::bound(&mut look.underline)).label(tl!("Underline")).show(ui);
+    own_colour(ui, (tl!("The colour of the text"), tl!("Colour of this part"), "note.part"), &mut look.color, INKS[7].1, &INKS, ask);
+    let aligns = [
+        (NoteAlign::Left, tl!("Left")),
+        (NoteAlign::Center, tl!("Center")),
+        (NoteAlign::Right, tl!("Right")),
+        (NoteAlign::Justify, tl!("Justified")),
+    ];
+    choice(ui, "align", tl!("Alignment"), &mut look.align, &aligns);
+    slider(ui, "letter", tl!("Space between letters"), &mut look.letter, PartLook::LETTERS, (0.5, 1, "%"));
+    slider(ui, "line", tl!("Line spacing"), &mut look.leading, PartLook::LEADINGS, (5.0, 0, "%"));
+    slider(ui, "before", tl!("Space before"), &mut look.before, PartLook::ROOMS, (5.0, 0, "%"));
+    slider(ui, "after", tl!("Space after"), &mut look.after, PartLook::ROOMS, (5.0, 0, "%"));
+    slider(ui, "inset", tl!("Indent from the left"), &mut look.inset, PartLook::ROOMS, (10.0, 0, "%"));
+    own_colour(ui, (tl!("No background"), tl!("Colour behind it"), "note.back"), &mut look.background, PAPERS[3].1, &PAPERS, ask);
+    let borders = [
+        (NoteBorder::None, tl!("None")),
+        (NoteBorder::Box, tl!("All around")),
+        (NoteBorder::Left, tl!("On the left")),
+        (NoteBorder::Above, tl!("Above")),
+        (NoteBorder::Below, tl!("Below")),
+    ];
+    choice(ui, "border", tl!("Border"), &mut look.border, &borders);
+    if look.border != NoteBorder::None {
+        let row = (tl!("The border in a colour that suits the page"), tl!("Colour of the border"), "note.border");
+        own_colour(ui, row, &mut look.border_color, INKS[3].1, &INKS, ask);
+    }
+}
+
+/// What is asked for the template named in the window.
+enum Kept {
+    Save,
+    Delete,
+}
+
+impl Notes {
+    /// Keeps `style` as the template `name`, in place of the person's own of that name.
+    pub(crate) fn keep_template(&mut self, name: &str, style: NotesStyle) -> Result<(), String> {
+        let name: String = name.trim().chars().take(MAX_TEMPLATE_NAME).collect();
+        if name.is_empty() {
+            return Err(tl!("Give the template a name first.").to_owned());
+        }
+        if templates(&[]).any(|t| t.name == name) {
+            return Err(tl!("That is the name of one of MyApp's templates. Choose another.").to_owned());
+        }
+        let style = style.clamped();
+        if let Some(kept) = self.templates.iter_mut().find(|t| t.name == name) {
+            kept.style = style;
+        } else if self.templates.len() >= MAX_TEMPLATES {
+            return Err(tl!("There are too many templates. Delete one first.").to_owned());
+        } else {
+            self.templates.push(NoteTemplate { name, style });
+        }
+        Ok(())
+    }
+}
+
+impl MyAppApp {
+    /// Opens the window that sets how notes look, on the look they have.
+    pub(crate) fn open_notes_look(&mut self) {
+        if self.notes_look.is_some() {
+            return;
+        }
+        let name = self.notes.templates.iter().find(|t| t.style == self.notes.style).map(|t| t.name.clone());
+        self.notes_look = Some(NotesLook {
+            host: DialogHost::new(),
+            style: self.notes.style,
+            selection: self.notes.selection,
+            name: name.unwrap_or_else(|| tl!("My notes").to_owned()),
+            part: NotePart::Heading1,
+            page: 0,
+            drawn: None,
+            texture: None,
+            jobs: crate::app::queue(&self.host, &self.wake, "myapp-note-preview"),
+            problem: None,
+        });
+    }
+
+    /// Shows that window for this pass while it is open, and does what it asks.
+    pub(crate) fn show_notes_look(&mut self, ui: &mut Ui) {
+        let Some(mut editor) = self.notes_look.take() else { return };
+        editor.draw(self, ui.ctx());
+        let (mut open, mut ask, mut kept) = (true, None, None);
+        let picking = !editor.host.is_empty();
+        let buttons = vec![
+            FooterButton::new(tl!("Cancel"), DialogRole::Cancel),
+            FooterButton::new(tl!("Apply to notes"), DialogRole::Accept).enabled(!picking),
+        ];
+        let saved = &self.notes.templates;
+        let shown = Dialog::new(tl!("Look of notes"))
+            .resizable(true)
+            .overlay(|overlay| overlay.size(WINDOW_SIZE).min_size(WINDOW_MIN_SIZE).body_scroll(false))
+            .escape_keeps_typing(true)
+            .viewport()
+            .remember(SaveKey::new("myapp.notes-look"))
+            .opened(Bind::bound(&mut open))
+            .buttons(buttons)
+            .show(ui, |ui, _| {
+                let room = ui.available_size();
+                // The controls hold still while the picker is open over them.
+                ui.add_enabled_ui(!picking, |ui| {
+                    ui.horizontal_top(|ui| {
+                        ui.set_min_height(room.y);
+                        ui.allocate_ui_with_layout(vec2(CONTROLS.min(room.x * 0.5), room.y), egui::Layout::top_down(egui::Align::Min), |ui| {
+                            egui::ScrollArea::vertical().id_salt("note-controls").auto_shrink([false, false]).show(ui, |ui| {
+                                ui.set_max_width(ui.available_width() - 14.0);
+                                kept = editor.controls(ui, saved, &mut ask);
+                            });
+                        });
+                        ui.add_space(12.0);
+                        ui.vertical(|ui| editor.pages(ui));
+                    });
+                });
+                editor.host.run(ui);
+            });
+        let DialogOutput { closed, picked, .. } = shown.output;
+        while let Some((answer, _)) = editor.host.take_keyed::<ColorPickerDialog>() {
+            if let Some(answer) = answer.ok() {
+                let colour = crate::comments::to_rgb(answer.picked.color);
+                self.recent_colours.remember(colour);
+                editor.take_colour(&answer.key, super::paper_editor::rgb8(answer.picked.color));
+            }
+        }
+        if let Some(request) = ask {
+            _ = editor.host.open_unless_open(ColorPickerDialog::from_request(request));
+        }
+        match kept {
+            Some(Kept::Save) => {
+                editor.problem = self.notes.keep_template(&editor.name, editor.style).err();
+                editor.style = editor.style.clamped();
+                self.save_settings();
+            }
+            Some(Kept::Delete) => {
+                let name = editor.name.trim().to_owned();
+                self.notes.templates.retain(|t| t.name != name);
+                self.save_settings();
+            }
+            None => {}
+        }
+        if picked == Some(1) {
+            self.notes.style = editor.style.clamped();
+            self.notes.selection = editor.selection;
+            self.save_settings();
+        } else if closed.is_none() || picking {
+            self.notes_look = Some(editor);
+        }
+    }
+}

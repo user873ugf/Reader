@@ -17,7 +17,7 @@ impl crate::MyAppApp {
         format!(
             "{:?}/{:?}/{:?}/{:?}/{:?}/{:?}",
             self.dialogs.open_dialogs().iter().map(|d| (d.id, d.key.as_deref())).collect::<Vec<_>>(),
-            (self.preferences.is_some(), self.shortcuts.is_some(), self.paper_editor.is_some() || self.toolbar_editor),
+            (self.preferences.is_some(), self.shortcuts.is_some(), self.paper_editor.is_some() || self.toolbar_editor || self.notes_look_open()),
             self.modal_open(),
             self.palette_open,
             self.close_guard.is_some(),
@@ -169,6 +169,7 @@ impl crate::MyAppApp {
                 .or_else(|| self.preferences.is_some().then(|| "preferences".to_string()))
                 .or_else(|| self.toolbar_editor.then(|| "toolbar".to_string()))
                 .or_else(|| self.paper_editor.as_ref().map(|e| if e.previews() { "paper_preview" } else { "paper_templates" }.to_string()))
+                .or_else(|| self.notes_look_open().then(|| "notes_look".to_string()))
                 .or_else(|| self.shortcuts.is_some().then(|| "shortcuts".to_string())),
             "palette_open": self.palette_open,
             "theme": format!("{:?}", self.root_env(ctx).resolved(ctx).mode),

@@ -74,6 +74,9 @@ pub struct RenderConfig {
     /// number, generation, shown): fields a document's page actions and timers showed or hid
     /// (an animation's frames). Display only; the document never changes.
     pub annotations: Arc<Vec<(i32, i32, bool)>>,
+    /// Annotations not drawn at all (object number and generation, then `false`), before `annotations`: a viewer that
+    /// shows a page's drawings without the notes on it.
+    pub undrawn: Arc<Vec<(i32, i32, bool)>>,
     /// Annotations drawn with a form XObject as their normal appearance (object number and
     /// generation of the annotation, then of the form): push buttons a document's page actions
     /// and timers gave another icon (`buttonSetIcon`, an animation's frames). Display only; the
@@ -132,7 +135,11 @@ impl RenderConfig {
             ocg_overrides: self.layers.clone(),
             view_auto_state: !self.for_print,
             hide_comments: self.hide_comments,
-            annotation_overrides: self.annotations.clone(),
+            annotation_overrides: match (self.undrawn.is_empty(), self.annotations.is_empty()) {
+                (true, _) => self.annotations.clone(),
+                (_, true) => self.undrawn.clone(),
+                _ => Arc::new(self.undrawn.iter().chain(self.annotations.iter()).copied().collect()),
+            },
             appearance_overrides: self.appearances.clone(),
             font_resolver: Arc::new(move |query| {
                 japanese_fallback(query).or_else(|| system_fonts.then(|| system_fallback(query)).flatten()).or_else(|| standard(query))

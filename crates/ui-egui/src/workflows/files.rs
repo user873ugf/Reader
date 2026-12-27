@@ -732,17 +732,6 @@ impl MyAppApp {
         self.write_files_from(Some(id), &named, "Choose a folder for the split files");
     }
 
-    /// Summarize Comments: make the summary and open it as a new document.
-    pub fn summarize_comments(&mut self) {
-        let Some((_, id)) = self.active_ids() else { return };
-        let stem =
-            self.session.get(id).map(|d| std::path::Path::new(&d.name).file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default());
-        match self.session.summarize_comments(id, self.summary_sort) {
-            Ok(bytes) => self.open_created(&format!("Summary of comments on {}.pdf", stem.unwrap_or_default()), bytes, "Created a comment summary"),
-            Err(e) => self.notify_fmt("Couldn't summarize comments: {e}", &[("e", &e.to_string())]),
-        }
-    }
-
     /// Open `bytes` as a new unsaved document named `name` and say `message`.
     pub(crate) fn open_created(&mut self, name: &str, bytes: Arc<Vec<u8>>, message: &str) {
         match self.open_new_document(name, bytes) {
@@ -807,21 +796,8 @@ impl MyAppApp {
 
     /// Prepare a form ▸ Import data: XFDF, FDF, XML, CSV or text.
     pub fn import_data_dialog(&mut self) {
-        self.import_dialog(false);
-    }
-
-    /// Comments ▸ Import comments: the files Import data takes, or another PDF to copy the
-    /// comments of.
-    pub fn import_comments_dialog(&mut self) {
-        self.import_dialog(true);
-    }
-
-    fn import_dialog(&mut self, pdf: bool) {
-        let mut extensions = vec!["xfdf", "fdf", "xml", "xdp", "csv", "txt"];
-        if pdf {
-            extensions.insert(2, "pdf");
-        }
-        let request = PickRequest::open("import.data").title(tl!("Import data")).filter(tl!("Comment and form data"), &extensions);
+        let extensions = ["xfdf", "fdf", "xml", "xdp", "csv", "txt"];
+        let request = PickRequest::open("import.data").title(tl!("Import data")).filter(tl!("Form data"), &extensions);
         let target = self.pick_target(self.active_ids().map(|(_, id)| id));
         self.pick_file(request, target, |app, ctx, picked| match app.read_picked(picked) {
             Ok(files) => {
@@ -894,8 +870,8 @@ impl MyAppApp {
         });
     }
 
-    /// Export all comments / form data: the format follows the file name's extension.
-    pub fn export_data_dialog(&mut self, ctx: &egui::Context, comments: bool, fields: bool) {
+    /// Export form data: the format follows the file name's extension.
+    pub fn export_data_dialog(&mut self, ctx: &egui::Context) {
         // What's typed in a form field is part of the document (#166).
         if !self.commit_form_typing(ctx) {
             return;
@@ -905,11 +881,8 @@ impl MyAppApp {
         let stem = doc.name.trim_end_matches(".pdf").trim_end_matches(".PDF").to_string();
         let folder = document_folder(doc.path.as_deref());
         let xfa = doc.info.xfa.is_some();
-        let title = if comments { tl!("Export comments") } else { tl!("Export form data") };
-        let mut request = PickRequest::save("export.data").title(title).file_name(format!("{stem}.xfdf"));
-        request = if comments {
-            request.filter("XFDF", &["xfdf"]).filter("FDF", &["fdf"])
-        } else if xfa {
+        let mut request = PickRequest::save("export.data").title(tl!("Export form data")).file_name(format!("{stem}.xfdf"));
+        request = if xfa {
             // An XFA form's data, as Acrobat exports it, first.
             request
                 .file_name(format!("{stem}.xml"))
@@ -933,7 +906,7 @@ impl MyAppApp {
             }
             let ext = path.extension().map(|e| e.to_string_lossy().into_owned()).unwrap_or_default();
             let format = myapp_engine::DataFormat::from_extension(&ext).unwrap_or(myapp_engine::DataFormat::Xfdf);
-            match app.session.export_data(id, format, comments, fields) {
+            match app.session.export_data(id, format, false, true) {
                 Ok(bytes) => match app.host.files().write(&path, &bytes, WriteIntent::SaveAs) {
                     Ok(_) => app.notify_fmt("Exported to {path}", &[("path", &path.display().to_string())]),
                     Err(e) => app.notify_fmt("Couldn't write {name}: {e}", &[("name", &path.display().to_string()), ("e", &e.to_string())]),

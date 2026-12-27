@@ -41,9 +41,9 @@ pub(crate) fn picture(ui: &Ui, rect: Rect, look: &LookOf, chosen: bool) {
     let at = if centred { page.center_top() } else { page.left_top() };
     let anchor = if centred { egui::Align2::CENTER_TOP } else { egui::Align2::LEFT_TOP };
     painter.text(at, anchor, "Aa", FontId::proportional(rect.height() * 0.17), heading);
-    let step = page.height() * 0.058 * text.line;
+    let step = page.height() * 0.078 * text.leading / 100.0;
     let (mut y, bottom) = (page.top() + rect.height() * 0.25, page.bottom());
-    let (indent, gap) = (page.width() * 0.12 * (text.indent / 150.0).min(1.5), step * text.paragraph / 100.0);
+    let (indent, gap) = (page.width() * 0.12 * (text.indent.unwrap_or(150.0) / 150.0).min(1.5), step * text.paragraph / 100.0);
     // The share of the line each one fills; the first of a paragraph starts with its indent.
     for (nth, share) in [1.0, 0.94, 1.0, 0.6, 1.0, 0.97, 0.9, 0.5].into_iter().enumerate() {
         if nth == 4 {

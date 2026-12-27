@@ -115,7 +115,7 @@ fn contrast(a: Color32, b: Color32) -> f32 {
 }
 
 /// `ink`, moved towards `sure` until it reads on `ground`.
-fn legible(ink: Color32, sure: Color32, ground: Color32) -> Color32 {
+pub(super) fn legible(ink: Color32, sure: Color32, ground: Color32) -> Color32 {
     (0..=10).map(|step| ink.lerp_to_gamma(sure, step as f32 / 10.0)).find(|c| contrast(*c, ground) >= 4.5).unwrap_or(sure)
 }
 
@@ -152,7 +152,8 @@ mod tests {
         for [text, faint, paper] in [[grey(0xdd), grey(0x88), grey(0x1a)], [grey(0x20), grey(0x90), white]] {
             for (cite, cite_ink) in CiteLook::ALL.into_iter().flat_map(|look| CiteInk::ALL.map(|ink| (look, ink))) {
                 for page in pages {
-                    let style = NotesStyle { cite, cite_ink, ..NotesStyle::default() };
+                    let mut style = NotesStyle::default();
+                    (style.cite, style.cite_ink) = (cite, cite_ink);
                     let tone = Tone::of(&style, [text, faint, paper], grey(0x7a), Color32::from_rgb(0x5a, 0x80, 0xa0), page);
                     for ink in [tone.words, tone.title] {
                         assert!(contrast(ink, tone.ground) >= 4.5, "{cite:?} {cite_ink:?} {page:?}: {tone:?}");

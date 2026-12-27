@@ -160,9 +160,11 @@ pub(crate) const COLUMN_WIDTH: f32 = 256.0;
 /// The notes take half the window beside the book until the person drags the edge between them.
 const NOTES_SHARE: f32 = 0.5;
 /// The shares that edge can be dragged to.
-pub(crate) const NOTES_SHARES: std::ops::RangeInclusive<f32> = 0.2..=0.8;
+pub(crate) const NOTES_SHARES: std::ops::RangeInclusive<f32> = 0.05..=0.95;
 /// The least width of the notes' column.
-const NOTES_LEAST: f32 = 320.0;
+const NOTES_LEAST: f32 = 160.0;
+/// The least of the page the notes leave.
+const BESIDE_NOTES: f32 = 80.0;
 /// The version of the rails' first arrangement: the panels have a rail of their own at the right edge.
 const RAILS: u8 = 1;
 /// The widths a column's edge can be dragged to.
@@ -308,7 +310,12 @@ impl Columns {
             PanelId::Toolbar => self.rail = open,
             PanelId::Navigation => self.page_bar = open,
             PanelId::Document => {}
-            panel if open => self.open_on(panel, self.arrangement.side_of(panel)),
+            panel if open => {
+                if panel == PanelId::Notes && !self.is_open(panel) {
+                    self.halve_notes();
+                }
+                self.open_on(panel, self.arrangement.side_of(panel));
+            }
             panel => {
                 for slot in [&mut self.left, &mut self.right].into_iter().filter(|slot| **slot == Some(panel)) {
                     *slot = None;
@@ -361,7 +368,7 @@ impl Columns {
 
     /// The width of the notes with `room` for them and the page.
     fn notes_width(&self, room: f32) -> f32 {
-        (room * self.notes_share).min(room - PAGE_ROOM).max(NOTES_LEAST).floor()
+        (room * self.notes_share).min(room - BESIDE_NOTES).max(NOTES_LEAST).floor()
     }
 
     /// The share of the window the notes take beside the page.
@@ -374,7 +381,7 @@ impl Columns {
         self.notes_share = share.clamp(*NOTES_SHARES.start(), *NOTES_SHARES.end());
     }
 
-    /// The notes take half the window again: a note just made starts beside its book.
+    /// The notes take half the window again, as they do each time they open.
     pub(crate) fn halve_notes(&mut self) {
         self.notes_share = NOTES_SHARE;
     }
@@ -468,7 +475,7 @@ fn permissions(panel: &PanelId) -> Permissions {
 /// The label of a side panel: its rail button's and its header's.
 pub(crate) fn side_label(panel: RightPanel) -> String {
     let title = match panel {
-        RightPanel::Comments => "Comments",
+        RightPanel::Comments => "Drawing",
         RightPanel::Bookmarks => "Bookmarks",
         RightPanel::Pages => "Page thumbnails",
         RightPanel::Fields => "Form fields",
@@ -487,7 +494,7 @@ pub(crate) fn side_label(panel: RightPanel) -> String {
 /// The icon of a side panel.
 pub(crate) fn side_icon(panel: RightPanel) -> &'static str {
     match panel {
-        RightPanel::Comments => "message-square-text",
+        RightPanel::Comments => "brush",
         RightPanel::Bookmarks => "list",
         RightPanel::Pages => "images",
         RightPanel::Fields => "text-cursor-input",
@@ -510,10 +517,8 @@ pub(crate) fn side_icon(panel: RightPanel) -> &'static str {
 pub(crate) struct DockSpecs {
     /// The side panels' titles, one a line: they change with the open panels and the language.
     side_titles: String,
-    /// The Comments panel's comment count, with a document open.
+    /// The Drawing panel's count of layers, with a document open.
     comments: Option<usize>,
-    /// The Comments panel's reply count caption, when the document has replies.
-    replies: Option<String>,
     /// The Tools panel's heading: the tool's name, All tools or Calculation order.
     tools_title: String,
     /// Whether the Tools panel shows its footer bar.
@@ -526,7 +531,6 @@ impl DockSpecs {
     /// The specs' inputs as `app` stands.
     fn of(app: &MyAppApp) -> Self {
         let info = app.active_ids().and_then(|(_, id)| app.session.get(id)).map(|doc| &doc.info);
-        let replies = info.map(crate::comments_panel::reply_count).filter(|replies| *replies > 0);
         let calc_order = app.left == LeftPanel::CalculationOrder;
         let tools_title = if calc_order {
             crate::i18n::t("Calculation order")
@@ -541,8 +545,7 @@ impl DockSpecs {
             side_titles: [app.columns.left, app.columns.right]
                 .map(|panel| panel.and_then(PanelId::side).map(side_label).unwrap_or_default())
                 .join("\n"),
-            comments: info.map(crate::comments_panel::count),
-            replies: replies.map(|replies| crate::i18n::trn(crate::i18n::current(), replies as u64, "{n} reply", "{n} replies")),
+            comments: info.map(super::drawing::count),
             tools_title: tools_title.to_owned(),
             tools_footer: !calc_order && super::tools::has_footer(app),
             document_title: crate::i18n::t("Document").to_owned(),
@@ -561,13 +564,8 @@ impl PanelSpecs<PanelId> for DockSpecs {
             }
             side => {
                 let mut spec = PanelSpec::new(side.side().map(side_label).unwrap_or_default()).command(command);
-                if *side == PanelId::Comments {
-                    if let Some(count) = self.comments {
-                        spec = spec.count(count);
-                    }
-                    if let Some(replies) = &self.replies {
-                        spec = spec.caption(replies.clone());
-                    }
+                if let (PanelId::Comments, Some(count)) = (side, self.comments) {
+                    spec = spec.count(count);
                 }
                 spec
             }
@@ -637,7 +635,6 @@ impl DockPanels<PanelId> for Panels<'_> {
                 }
             }
             PanelId::Bookmarks => super::bookmarks::header(self.app, ui),
-            PanelId::Comments => self.comments_header(ui),
             _ => {}
         }
     }
@@ -647,24 +644,8 @@ impl DockPanels<PanelId> for Panels<'_> {
             PanelId::Pages => super::pages::tools_menu(&*self.app),
             PanelId::Layers => super::layers::menu_rows(&*self.app),
             PanelId::Bookmarks => super::bookmarks::options_menu(&*self.app),
+            PanelId::Comments => super::drawing::menu_rows(),
             _ => Vec::new(),
-        }
-    }
-}
-
-impl Panels<'_> {
-    fn comments_header(&mut self, ui: &mut Ui) {
-        let Some((index, id)) = self.app.active_ids() else { return };
-        let enabled: Vec<&str> = ["comment.hide_all", "comment.summarize", "comment.export", "comment.import", "comment.flatten"]
-            .into_iter()
-            .filter(|id| myapp_engine::commands::command(id).is_some_and(|spec| self.app.command_enabled(spec)))
-            .collect();
-        let command = {
-            let Some(doc) = self.app.session.get(id) else { return };
-            crate::comments_panel::header(ui, doc, &mut self.app.views[index], &self.app.comment_prefs, |id| enabled.contains(&id))
-        };
-        if let Some(command) = command {
-            self.app.run_command(&ui.ctx().clone(), command);
         }
     }
 }

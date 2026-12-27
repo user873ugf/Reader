@@ -143,7 +143,6 @@ pub use home::folders_ui;
 pub use hooks::{HostDirtyFn, HostSaveFn};
 use menus::tab_context;
 use panels::all_tools_ui;
-use panels::comments_panel;
 use panels::format_text_ui;
 use panels::organize_panel;
 pub use panels::side_panels;
@@ -265,6 +264,9 @@ pub struct MyAppApp {
     pub(crate) toolbar_editor: bool,
     /// The Paper template editor, while it is open.
     pub(crate) paper_editor: Option<dialogs::paper_editor::PaperEditor>,
+    /// The look of notes, while its window is open.
+    #[cfg(not(target_arch = "wasm32"))]
+    pub(crate) notes_look: Option<dialogs::notes_look::NotesLook>,
     /// Keyboard Shortcuts, while its window is open.
     pub(crate) shortcuts: Option<dialogs::shortcuts::ShortcutsSession>,
     /// Split view (`panes`); which pane shows each tab is its view's.
@@ -612,10 +614,6 @@ pub struct MyAppApp {
     pub(crate) close_guard_dialog: Option<craft::ui::dialog::DialogId>,
     /// Original values and document revision for the editable Properties tabs.
     pub(crate) props_session: Option<properties_session::Draft>,
-    /// Summarize Comments: sort order.
-    pub summary_sort: myapp_engine::SummarySort,
-    /// The Summarize Comments dialog, while it is open.
-    pub(crate) summarize_dialog: Option<craft::ui::dialog::DialogId>,
     /// The signing dialogs' state.
     pub sign_draft: Option<SignDraft>,
     /// A dynamic form's preSign step, run when signing a field began: the document and its undo

@@ -14,7 +14,9 @@ use craft::ui::runtime::requests::ColorRequest;
 // PLAN: `mod colours;` is declared in `tools/comments.rs` (pdf-comments-w7).
 use super::colours::{self, RecentColours, fill_choice, palette, to_srgba};
 use super::state::{Composer, ComposerKind};
-use super::{Annotation, CommentPrefs, CommentTool, DocInfo, DocView, Edit, ReviewState, Rgb, defaultable};
+use super::{Annotation, CommentPrefs, CommentTool, DocInfo, DocView, Edit, Rgb, defaultable};
+use crate::panels::drawing::LayerKey;
+use crate::panels::drawing::model::{self, Step};
 
 /// A row of the attachment actions: its label and whether the file opens in a new tab rather than being saved.
 pub(crate) struct AttachmentRow {
@@ -22,8 +24,7 @@ pub(crate) struct AttachmentRow {
     pub(crate) open_in_tab: bool,
 }
 
-/// The attachment actions of a file attachment comment, written once for the menu and the Comments panel card:
-/// Save attachment… and, for a PDF, Open in a new tab. Reading the file changes nothing, so a read-only document
+/// The attachment actions of a file attachment: Save attachment… and, for a PDF, Open in a new tab. Reading the file changes nothing, so a read-only document
 /// offers them too.
 pub(crate) fn attachment_rows(info: &DocInfo, a: &Annotation) -> Vec<AttachmentRow> {
     let source = myapp_render::AttachmentSource::Annotation { page: a.page, index: a.index };
@@ -53,7 +54,7 @@ pub(crate) fn attachment_items(ui: &mut egui::Ui, view: &mut DocView, info: &Doc
 pub(crate) struct MenuRights {
     /// Comments may be added and changed.
     pub(crate) allowed: bool,
-    /// The document's pages may change (Flatten comments draws into them).
+    /// The document's pages may change (Flatten drawings draws into them).
     pub(crate) can_modify: bool,
     /// Comments are on the comment clipboard, to paste.
     pub(crate) can_paste: bool,
@@ -63,13 +64,12 @@ pub(crate) struct MenuRights {
 #[derive(Clone, Debug, PartialEq)]
 pub enum CanvasAction {
     Edit(Box<Edit>),
-    OpenComments,
+    /// Open the Drawing panel.
+    OpenDrawing,
     /// Run this command of the command board (Copy and Paste of the comments).
     Command(&'static str),
     /// Comment Properties for (page, index).
     Properties(usize, usize),
-    /// Put this text on the clipboard, through the app's clipboard service.
-    CopyText(String),
     /// Give every selected comment this colour.
     Colour(Rgb),
     /// Open the host's colour picker for the Colour submenu's Other… cell; its answer colours the selected comments.
@@ -87,7 +87,6 @@ pub(crate) struct CommentMenuCx<'a> {
     /// Whether Delete would delete the comment at (page, index) (the engine's `Document::annotation_deletable`:
     /// unlocked, and no locked reply to it).
     pub(crate) deletable: &'a dyn Fn(usize, usize) -> bool,
-    pub(crate) prefs: &'a CommentPrefs,
     pub(crate) rights: MenuRights,
     pub(crate) recent: &'a RecentColours,
     /// The active comment tool, for the rows of a shape being drawn.
@@ -118,9 +117,39 @@ fn mark_selection_row(ui: &mut egui::Ui, view: &mut DocView, info: &DocInfo, a: 
     Some(Edit::SetMarkupRange { page: a.page, index: a.index, quads })
 }
 
+/// Where the drawing is among its page's layers, and its lock and eye, as the Drawing panel's menu has them.
+fn layer_rows(ui: &mut egui::Ui, view: &DocView, info: &DocInfo, a: &Annotation, allowed: bool) -> Option<Edit> {
+    let pages = model::pages(info);
+    let page = pages.iter().find(|p| p.page == a.page)?;
+    let key = LayerKey::Layer(a.page, a.index);
+    let chosen: Vec<&Annotation> =
+        pages.iter().flat_map(|p| p.layers.iter()).filter(|b| view.session.comments.is_selected((b.page, b.index))).copied().collect();
+    let mut edit = None;
+    Menu::submenu_row_enabled(ui, tl!("Arrange"), allowed, |ui, _| {
+        for (label, step) in [
+            (tl!("Bring to front"), Step::Front),
+            (tl!("Bring forward"), Step::Forward),
+            (tl!("Send backward"), Step::Backward),
+            (tl!("Send to back"), Step::Back),
+        ] {
+            let edits = page.step(&key, step);
+            if row(ui, label, !edits.is_empty()) {
+                edit = model::one_step("Reorder layers", edits);
+            }
+        }
+    });
+    if row(ui, if a.locked { tl!("Unlock") } else { tl!("Lock") }, allowed) {
+        edit = model::one_step("Lock or unlock layers", model::lock(&chosen, !a.locked));
+    }
+    if row(ui, tl!("Hide"), allowed) {
+        edit = model::one_step("Show or hide layers", model::hide(&chosen, true));
+    }
+    edit
+}
+
 /// Rows of the canvas context menu for the selected comment (or the page), inside `Menu::context`.
 pub(crate) fn context_rows(ui: &mut egui::Ui, cx: CommentMenuCx<'_>) -> Option<CanvasAction> {
-    let CommentMenuCx { view, info, deletable, prefs, rights, recent, tool } = cx;
+    let CommentMenuCx { view, info, deletable, rights, recent, tool } = cx;
     let MenuRights { allowed, can_modify, can_paste } = rights;
     let mut action = None;
     // Connected lines, a polygon or a cloud being drawn: finish it from the menu, as other editors do (Enter
@@ -148,7 +177,7 @@ pub(crate) fn context_rows(ui: &mut egui::Ui, cx: CommentMenuCx<'_>) -> Option<C
         Some(a) => {
             let (page, index) = (a.page, a.index);
             attachment_items(ui, view, info, a);
-            if row(ui, tl!("Edit text…"), allowed) {
+            if a.subtype == "FreeText" && row(ui, tl!("Edit text…"), allowed) {
                 view.session.comments.composer = Some(Composer {
                     page,
                     at: super::bridge::edit_anchor(info, a),
@@ -157,18 +186,6 @@ pub(crate) fn context_rows(ui: &mut egui::Ui, cx: CommentMenuCx<'_>) -> Option<C
                     focus: true,
                 });
             }
-            if row(ui, tl!("Reply"), allowed) {
-                view.session.comments.reveal = true;
-                action = Some(CanvasAction::OpenComments);
-            }
-            Menu::submenu_row_enabled(ui, tl!("Set status"), allowed, |ui, _| {
-                for s in [ReviewState::None, ReviewState::Accepted, ReviewState::Cancelled, ReviewState::Completed, ReviewState::Rejected] {
-                    if row(ui, tl!(s.name()), true) {
-                        action =
-                            Some(CanvasAction::Edit(Box::new(Edit::SetAnnotationStatus { page, index, state: s, author: prefs.author.clone() })));
-                    }
-                }
-            });
             Menu::submenu_row_enabled(ui, tl!("Colour"), allowed, |ui, _| {
                 let pick = palette(ui, tl!("Colour"), a.color.map(|c| c.map(f64::from)), "comment.menu.colour", recent);
                 if let Some(c) = pick.picked {
@@ -183,14 +200,8 @@ pub(crate) fn context_rows(ui: &mut egui::Ui, cx: CommentMenuCx<'_>) -> Option<C
                     action = Some(CanvasAction::ColourRequest(request));
                 }
             });
-            // The checkmark of the reviewer using this copy: checkmarks are each reviewer's own
-            // (ISO 32000-2 Table 174: "The annotation has been marked by the user").
-            let marked = myapp_render::ReviewStates::new(&info.annotations).marked_by(a, &prefs.author);
-            if row(ui, tl!(if marked { "Remove checkmark" } else { "Mark with checkmark" }), allowed) {
-                action = Some(CanvasAction::Edit(Box::new(Edit::MarkAnnotation { page, index, marked: !marked, author: prefs.author.clone() })));
-            }
-            if row(ui, tl!("Copy text"), true) {
-                action = Some(CanvasAction::CopyText(a.contents.clone().unwrap_or_default()));
+            if let Some(edit) = layer_rows(ui, view, info, a, allowed) {
+                action = Some(CanvasAction::Edit(Box::new(edit)));
             }
             if let Some(edit) = mark_selection_row(ui, view, info, a, allowed) {
                 action = Some(CanvasAction::Edit(Box::new(edit)));
@@ -202,14 +213,14 @@ pub(crate) fn context_rows(ui: &mut egui::Ui, cx: CommentMenuCx<'_>) -> Option<C
             // clipboard and the paste place (`view.comments.context_at`).
             // Worded and gated as the comment clipboard works: Paste comments waits for copied comments.
             let chord = |ui: &egui::Ui, id: &str| crate::commands::chord_label(ui.ctx(), id);
-            let mut copy = MenuItem::new(tl!(if several { "Copy comments" } else { "Copy comment" }));
+            let mut copy = MenuItem::new(tl!(if several { "Copy drawings" } else { "Copy drawing" }));
             if let Some(text) = chord(ui, "edit.copy") {
                 copy = copy.shortcut(text);
             }
             if copy.show(ui).ran {
                 action = Some(CanvasAction::Command("edit.copy"));
             }
-            let mut paste = MenuItem::new(tl!("Paste comments")).enabled(allowed && can_paste);
+            let mut paste = MenuItem::new(tl!("Paste drawings")).enabled(allowed && can_paste);
             if let Some(text) = chord(ui, "edit.paste") {
                 paste = paste.shortcut(text);
             }
@@ -221,7 +232,7 @@ pub(crate) fn context_rows(ui: &mut egui::Ui, cx: CommentMenuCx<'_>) -> Option<C
             // reply, stays. On a group subordinate, Delete takes just it, as Acrobat's does.
             let (dpage, dindex) = view.session.comments.target().unwrap_or((page, index));
             let deletes = deletable(dpage, dindex) && view.session.comments.selection().iter().all(|&(p, i)| deletable(p, i));
-            if row(ui, tl!(if several { "Delete comments" } else { "Delete" }), allowed && deletes) {
+            if row(ui, tl!(if several { "Delete drawings" } else { "Delete" }), allowed && deletes) {
                 action = super::bridge::delete_selected(&mut view.session.comments, info).map(|e| CanvasAction::Edit(Box::new(e)));
             }
             if row(ui, tl!("Properties…"), allowed) {
@@ -232,13 +243,8 @@ pub(crate) fn context_rows(ui: &mut egui::Ui, cx: CommentMenuCx<'_>) -> Option<C
             }
         }
         None => {
-            if let Some((page, at)) = view.session.comments.context_at
-                && row(ui, tl!("Add a sticky note here"), allowed)
-            {
-                view.session.comments.composer = Some(Composer { page, at, kind: ComposerKind::Note, text: String::new(), focus: true });
-            }
-            if row(ui, tl!("Comments panel"), true) {
-                action = Some(CanvasAction::OpenComments);
+            if row(ui, tl!("Drawing panel"), true) {
+                action = Some(CanvasAction::OpenDrawing);
             }
         }
     }
@@ -246,7 +252,7 @@ pub(crate) fn context_rows(ui: &mut egui::Ui, cx: CommentMenuCx<'_>) -> Option<C
     // pages whose comments should no longer move.
     if !info.annotations.is_empty() {
         Divider::horizontal().show(ui);
-        if row(ui, tl!("Flatten comments"), can_modify) {
+        if row(ui, tl!("Flatten drawings"), can_modify) {
             view.session.comments.select(None);
             action = Some(CanvasAction::Edit(Box::new(Edit::Flatten { comments: true, fields: false })));
         }

@@ -55,7 +55,10 @@ pub(super) fn show(app: &mut MyAppApp, ui: &mut Ui, bar: Bar) {
             ui.painter().hline(rect.center().x - button / 2.0..=rect.center().x + button / 2.0, room.top().round(), egui::Stroke::new(1.0, color));
             room.min.y += pad;
         }
-        let room = room.shrink2(egui::vec2(0.0, gap));
+        // The tools show through a view of their own, inside their padding: with less room than a button and its padding the
+        // mark of the chosen tool would be cut at one side.
+        let width = room.width().max(button + 2.0 * pad);
+        let room = Rect::from_center_size(room.center(), egui::vec2(width, room.height() - 2.0 * gap));
         Stack::new().show_at(ui, room, |ui, _| crate::hotbar::show_rail(app, ui));
     }
 }

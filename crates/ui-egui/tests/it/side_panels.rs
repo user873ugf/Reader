@@ -373,7 +373,7 @@ fn settings_of_an_earlier_version_open_with_both_rails() {
         }
         assert!(rail(&h).right() <= page.left(), "{case}: the thumbnails stay on the left");
         assert!(h.query_by_role_and_label(Role::Button, "More panels").is_none(), "{case}");
-        let comments = h.get_by_role_and_label(Role::Button, "Comments").rect();
+        let comments = h.get_by_role_and_label(Role::Button, "Drawing").rect();
         assert_eq!(comments.bottom() <= page.top(), case == "moved", "{case}: a button on the page bar stays there");
     }
 }

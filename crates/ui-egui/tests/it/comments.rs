@@ -1,8 +1,7 @@
 //! Commenting in the real shell (egui_kittest): tools, gestures, selection, the composer and
-//! the Comments panel.
+//! the Drawing panel.
 
 use craft::host::{AppInfo, Host, Picked, ScriptedFiles};
-use craft::review::{CommentSort, ReviewStatus};
 use craft::ui::patterns::form_dialogs::{FieldValue, HostedParamDialog};
 use egui::accesskit::Role;
 use egui::{Pos2, pos2};
@@ -64,27 +63,6 @@ fn harness_with_size(bytes: Vec<u8>, size: egui::Vec2, setup: impl FnOnce(&mut M
     h
 }
 
-/// Like [`harness`], with the clipboard the app copies to, which the test reads back.
-fn harness_copying(setup: impl FnOnce(&mut MyAppApp) + 'static) -> (Harness<'static, MyAppApp>, support::RecordingClipboard) {
-    let clipboard = support::RecordingClipboard::default();
-    let kept = clipboard.clone();
-    let mut h = Harness::builder().with_size(egui::vec2(1400.0, 900.0)).build_eframe(move |cc| {
-        crate::support::install_runtime(&cc.egui_ctx);
-        {
-            let mut app = crate::support::app_with_clipboard(clipboard);
-            app.set_option(&egui::Context::default(), "language", "en").unwrap();
-            app.open_bytes(&egui::Context::default(), "text.pdf", None, TEXT_FIXTURE.to_vec()).expect("opens");
-            app.set_option(&egui::Context::default(), "left", "closed").unwrap();
-            app.set_option(&egui::Context::default(), "author", "Tester").unwrap();
-            setup(&mut app);
-            app
-        }
-    });
-    h.run_steps(4);
-    crate::support::settle(&mut h);
-    (h, kept)
-}
-
 /// Like [`harness`], on a host whose file picker answers from `files`.
 fn harness_on_files(files: std::sync::Arc<ScriptedFiles>, setup: impl FnOnce(&mut MyAppApp) + 'static) -> Harness<'static, MyAppApp> {
     let mut h = Harness::builder().with_size(egui::vec2(1400.0, 900.0)).build_eframe(move |cc| {
@@ -109,11 +87,6 @@ fn harness_on_files(files: std::sync::Arc<ScriptedFiles>, setup: impl FnOnce(&mu
 fn undo(h: &mut Harness<'static, MyAppApp>) {
     let ctx = h.ctx.clone();
     h.state_mut().undo(&ctx);
-}
-
-fn redo(h: &mut Harness<'static, MyAppApp>) {
-    let ctx = h.ctx.clone();
-    h.state_mut().redo(&ctx);
 }
 
 /// Opens Comment Properties for the comment at (`page`, `index`), with the harness's context.
@@ -175,7 +148,12 @@ fn click_pt_with(h: &mut Harness<'static, MyAppApp>, p: (f32, f32), modifiers: e
     h.run_steps(2);
 }
 
-/// A text field by its placeholder ("Add a comment", "Add a reply").
+/// Whether the actions for the selected text show.
+fn selection_bar(h: &Harness<'static, MyAppApp>) -> bool {
+    h.query_by_role_and_label(Role::Group, "Selection").is_some()
+}
+
+/// A text field by its placeholder ("Type text").
 fn field<'a>(h: &'a Harness<'static, MyAppApp>, placeholder: &'a str) -> egui_kittest::Node<'a> {
     h.query_all_by(|n| n.placeholder() == Some(placeholder)).next().unwrap_or_else(|| panic!("no field {placeholder:?}"))
 }
@@ -183,58 +161,6 @@ fn field<'a>(h: &'a Harness<'static, MyAppApp>, placeholder: &'a str) -> egui_ki
 fn comments(h: &Harness<'static, MyAppApp>) -> Vec<Annotation> {
     let s = h.state();
     s.session.get(s.views[0].id).unwrap().info.annotations.clone()
-}
-
-/// #3418: choosing a sidebar comment must reveal the annotation, not just its page's top.
-#[test]
-fn sidebar_comment_centres_the_annotation_at_high_zoom() {
-    for (layout, rotation) in [("continuous", 0), ("single", 0), ("two-page", 0), ("continuous", 90), ("continuous", 180), ("continuous", 270)] {
-        let mut h = harness(move |app| {
-            app.set_option(&egui::Context::default(), "panel", "comments").unwrap();
-            app.set_option(&egui::Context::default(), "layout", layout).unwrap();
-            app.set_option(&egui::Context::default(), "zoom", "800").unwrap();
-            app.views[0].view.rotation = rotation;
-            let shape = myapp_engine::Shape::Note { at: [150.0, 90.0], icon: myapp_engine::NoteIcon::Comment };
-            assert!(app.apply_edit(
-                &egui::Context::default(),
-                myapp_engine::Edit::AddAnnotation(myapp_engine::NewAnnotation {
-                    page: 1,
-                    style: myapp_engine::Style::default_for(&shape),
-                    shape,
-                    contents: "Reveal this note".into(),
-                    author: "Tester".into(),
-                })
-            ));
-            app.views[0].session.comments.clear_selection();
-            app.set_option(&egui::Context::default(), "page", "1").unwrap();
-        });
-        // The panel names a card by its author, text and date.
-        h.get_by_label_contains("Reveal this note").click();
-        h.run_steps(8);
-        assert_eq!(h.state().views[0].session.comments.selection(), vec![(1, 0)], "the sidebar card was selected");
-        let a = &comments(&h)[0];
-        let view = &h.state().views[0];
-        let page = view.page_screen_rect(1).expect("the selected comment's page is drawn");
-        let (u, v) = ((a.rect[0] + a.rect[2]) / 600.0, 1.0 - (a.rect[1] + a.rect[3]) / 400.0);
-        let (u, v) = match rotation {
-            90 => (1.0 - v, u),
-            180 => (1.0 - u, 1.0 - v),
-            270 => (v, 1.0 - u),
-            _ => (u, v),
-        };
-        let centre = pos2(page.left() + u * page.width(), page.top() + v * page.height());
-        let viewport = view.viewport_rect();
-        assert!(centre.distance(viewport.center()) < 3.0, "{layout}, {rotation}°: comment at {centre:?}, viewport {viewport:?}");
-        assert!((view.zoom() - 8.0).abs() < 0.01, "revealing a comment preserves zoom");
-        if layout == "continuous"
-            && rotation == 0
-            && let Ok(dir) = std::env::var("MYAPP_SHOTS")
-        {
-            let _gpu = crate::gpu();
-            crate::support::settle(&mut h);
-            h.render().unwrap().save(format!("{dir}/comment-centred.png")).unwrap();
-        }
-    }
 }
 
 #[test]
@@ -247,11 +173,11 @@ fn dragging_over_text_with_the_highlighter_highlights_it() {
     drag(&mut h, a, b);
     let c = comments(&h);
     assert_eq!(c.len(), 1, "{c:?}");
-    assert_eq!((c[0].subtype.as_str(), c[0].author.as_deref(), c[0].quads.len()), ("Highlight", Some("Tester"), 1));
+    assert_eq!((c[0].subtype.as_str(), c[0].author.as_deref(), c[0].quads.len()), ("Highlight", None, 1));
     assert_eq!(h.state().views[0].session.comments.selection(), vec![(0, 0)], "the new comment is selected");
     assert_eq!(h.state().quick_tool, QuickTool::Comment(myapp_ui_egui::comments::CommentTool::Highlight), "the highlighter stays on");
     // The Comments panel opened with the tool and lists it.
-    h.get_by_role_and_label(Role::Button, "Comments");
+    h.get_by_role_and_label(Role::Button, "Drawing");
     assert_eq!(h.state().session.get(h.state().views[0].id).unwrap().can_undo(), Some("Add highlight"));
 }
 
@@ -275,7 +201,7 @@ fn the_quick_bar_colour_changes_the_selected_comment() {
     let state = h.state();
     let doc = state.session.get(state.views[0].id).expect("document");
     assert_eq!(doc.comment_props(0, 0).and_then(|props| props.color), Some([0.0, 0.47, 0.84]));
-    assert_eq!(doc.can_undo(), Some("Change comment properties"), "recoloring is one undo step");
+    assert_eq!(doc.can_undo(), Some("Change drawing properties"), "recoloring is one undo step");
     assert_eq!(state.comment_prefs.style(CommentTool::Highlight).color, [0.0, 0.47, 0.84]);
 }
 
@@ -298,7 +224,7 @@ fn the_quick_bar_colour_changes_the_selected_arrow() {
     let state = h.state();
     let doc = state.session.get(state.views[0].id).expect("document");
     assert_eq!(doc.comment_props(0, 0).and_then(|props| props.color), Some([0.0, 0.47, 0.84]));
-    assert_eq!(doc.can_undo(), Some("Change comment properties"));
+    assert_eq!(doc.can_undo(), Some("Change drawing properties"));
 }
 
 #[test]
@@ -332,6 +258,7 @@ trailer << /Root 1 0 R >>
     assert!(!h.state().session.get(id).expect("document").allows_annotation(), "commenting is forbidden");
     let index = h.state().views.iter().position(|v| v.id == id).expect("view");
     h.state_mut().views[index].session.comments.select_only((0, 0));
+    h.state_mut().choose_right_panel(None);
     h.run_steps(2);
 
     h.get_by_label("Colour").click();
@@ -346,149 +273,6 @@ trailer << /Root 1 0 R >>
     assert_eq!(doc.can_undo(), None, "no edit was made");
     assert_eq!(notice, None, "picking a colour is not reported as a failed edit");
     assert_eq!(state.comment_prefs.style(CommentTool::Highlight).color, [0.0, 0.47, 0.84], "the tool default still changes");
-}
-
-#[test]
-fn a_new_highlight_opens_its_note_for_typing() {
-    let mut h = harness(|app| {
-        app.set_option(&egui::Context::default(), "panel", "comments").unwrap();
-        app.set_option(&egui::Context::default(), "quick", "highlight").unwrap();
-    });
-    assert_eq!(note(&h), None);
-    let (a, b) = {
-        let v = &h.state().views[0];
-        (v.glyph_screen_pos(0, 4).expect("text layer"), v.glyph_screen_pos(0, 14).expect("glyph"))
-    };
-    drag(&mut h, a, b);
-    assert_eq!(comments(&h).len(), 1);
-    assert_eq!(note(&h), Some(String::new()), "the Comments panel edits the new highlight");
-    assert_eq!(h.state().views[0].session.comments.selection(), vec![(0, 0)]);
-    // An area highlight opens its note too, replacing the empty one.
-    drag_pt(&mut h, (40.0, 100.0), (140.0, 40.0));
-    assert_eq!(comments(&h).len(), 2);
-    assert_eq!(note(&h), Some(String::new()));
-    assert_eq!(h.state().views[0].session.comments.selection(), vec![(0, 1)], "the editor belongs to the second highlight");
-    // A note being typed is kept: the next highlight is only selected.
-    h.event(egui::Event::Text("typed".into()));
-    h.run_steps(2);
-    drag_pt(&mut h, (160.0, 100.0), (260.0, 40.0));
-    assert_eq!(comments(&h).len(), 3);
-    assert_eq!(h.state().views[0].session.comments.primary(), Some((0, 2)));
-    assert_eq!(note(&h).as_deref(), Some("typed"));
-}
-
-/// The Comments panel's editor for a comment's note (labelled "Edit", distinct from the panel's
-/// top "Add a comment" field and each card's "Add a reply" field).
-fn note_editor<'a>(h: &'a Harness<'static, MyAppApp>) -> egui_kittest::Node<'a> {
-    h.query_all_by(|n| n.role() == egui::accesskit::Role::MultilineTextInput && !n.is_hidden() && n.label().as_deref() == Some("Edit"))
-        .next()
-        .expect("note editor")
-}
-
-/// The text in the open note editor.
-fn note(h: &Harness<'static, MyAppApp>) -> Option<String> {
-    h.state().views[0].session.comments.panel.editing.as_ref().map(|(_, _, text)| text.clone())
-}
-
-/// The open pop-up windows on screen whose comment is by `author`: `NotePopup`'s access nodes,
-/// labelled with the title of the window's first message, the comment's kind and author
-/// ("Note – Tester").
-fn popup_windows<'a>(h: &'a Harness<'static, MyAppApp>, author: &str) -> Vec<egui_kittest::Node<'a>> {
-    // The window is `NoteWindow`, a `Role::GROUP` container labelled with the first message's title.
-    let tail = format!("– {author}");
-    h.query_all_by(move |n| n.role() == Role::Group && n.label().is_some_and(|l| l.ends_with(&tail))).collect()
-}
-
-/// The window rect of the only pop-up of `author`'s comment, in screen points.
-fn popup_rect(h: &Harness<'static, MyAppApp>, author: &str) -> egui::Rect {
-    let windows = popup_windows(h, author);
-    assert_eq!(windows.len(), 1, "one pop-up of {author}'s comment");
-    windows[0].rect()
-}
-
-/// A letter key as a keyboard sends it: the key goes down, types its letter and comes up.
-fn type_key(h: &mut Harness<'static, MyAppApp>, key: egui::Key, letter: &str) {
-    h.key_down(key);
-    h.event(egui::Event::Text(letter.into()));
-    h.key_up(key);
-    h.run_steps(2);
-}
-
-/// Highlight glyphs `from..to` of page 1's text with the highlighter.
-fn highlight_text(h: &mut Harness<'static, MyAppApp>, from: usize, to: usize) {
-    let (a, b) = {
-        let v = &h.state().views[0];
-        (v.glyph_screen_pos(0, from).expect("text layer"), v.glyph_screen_pos(0, to).expect("glyph"))
-    };
-    drag(h, a, b);
-    h.run_steps(2);
-}
-
-#[test]
-fn clicking_the_page_gives_the_keyboard_back_from_a_highlight_note() {
-    // #2669: the note editor took the keyboard back on every frame, so after a click on the
-    // page V and H were typed into the note instead of picking a tool.
-    let mut h = harness(|app| {
-        app.set_option(&egui::Context::default(), "quick", "highlight").unwrap();
-        app.set_option(&egui::Context::default(), "panel", "comments").unwrap();
-    });
-    highlight_text(&mut h, 4, 14);
-    assert!(note_editor(&h).is_focused(), "a new highlight's note takes the keyboard straight away");
-    h.event(egui::Event::Text("Note".into()));
-    h.run_steps(2);
-    assert_eq!(note(&h).as_deref(), Some("Note"), "typing goes into the note");
-    // A click on an empty part of the page gives the keyboard back to the page.
-    click_pt(&mut h, (250.0, 20.0));
-    type_key(&mut h, egui::Key::V, "v");
-    assert_eq!(note(&h).as_deref(), Some("Note"), "V is not typed into the note");
-    h.state_mut().quick_tool = QuickTool::Hand;
-    // Clicking back into the note types into it again, and the letters are text there.
-    note_editor(&h).click();
-    h.run_steps(2);
-    type_key(&mut h, egui::Key::V, "v");
-    assert_eq!(note(&h).as_deref(), Some("Notev"), "the note takes keys while the user types in it");
-    assert_eq!(h.state().quick_tool, QuickTool::Hand, "typed letters don't pick tools");
-}
-
-#[test]
-fn drawing_another_comment_takes_the_keyboard_from_a_highlight_note() {
-    // #2669: a highlight's note kept the keyboard while rectangles and ovals were drawn (a drag
-    // is not a click, so the editor never let go), and V and H were typed into it.
-    use myapp_ui_egui::comments::CommentTool;
-    let mut h = harness(|app| {
-        app.set_option(&egui::Context::default(), "quick", "highlight").unwrap();
-        app.set_option(&egui::Context::default(), "panel", "comments").unwrap();
-    });
-    highlight_text(&mut h, 4, 14);
-    assert!(note_editor(&h).is_focused());
-    // The tools are picked without a click, as a shortcut would: the drawing alone must take
-    // the keyboard back. An empty note closes.
-    h.state_mut().quick_tool = QuickTool::Comment(CommentTool::Rectangle);
-    drag_pt(&mut h, (40.0, 100.0), (140.0, 40.0));
-    assert_eq!(comments(&h).len(), 2);
-    assert_eq!(note(&h), None, "the empty note closed");
-    pick_hand(&mut h);
-    assert_eq!(h.state().quick_tool, QuickTool::Hand, "the page has the keyboard: its keys pick the Hand tool");
-    // A note with text in it stays open with its text, but lets the keyboard go.
-    h.state_mut().quick_tool = QuickTool::Comment(CommentTool::Highlight);
-    drag_pt(&mut h, (160.0, 100.0), (260.0, 40.0));
-    h.run_steps(2);
-    assert_eq!(note(&h), Some(String::new()), "the new area highlight's note opens");
-    assert!(note_editor(&h).is_focused());
-    h.event(egui::Event::Text("Note".into()));
-    h.run_steps(2);
-    h.state_mut().quick_tool = QuickTool::Comment(CommentTool::Rectangle);
-    drag_pt(&mut h, (40.0, 30.0), (260.0, 8.0));
-    assert_eq!(comments(&h).len(), 4);
-    assert_eq!(note(&h).as_deref(), Some("Note"), "a note with text stays open");
-    type_key(&mut h, egui::Key::H, "h");
-    assert_eq!(note(&h).as_deref(), Some("Note"), "H is not typed into the note");
-}
-
-/// Picks the Hand tool with its keys.
-fn pick_hand(h: &mut Harness<'static, MyAppApp>) {
-    h.key_press_modifiers(egui::Modifiers::COMMAND | egui::Modifiers::SHIFT, egui::Key::D);
-    h.run_steps(2);
 }
 
 #[test]
@@ -554,8 +338,7 @@ fn selected_text_shows_actions_and_underlines_without_changing_tools() {
     let mut h = harness(|_| {});
     h.state_mut().views[0].select_text(0, 4, 8);
     h.run_steps(3);
-    h.get_by_label("Add comment");
-    h.get_by_label("Replace text");
+    assert!(selection_bar(&h), "a new selection brings the bar back");
     h.get_by_label("Underline").click();
     h.run_steps(3);
     let c = comments(&h);
@@ -607,7 +390,7 @@ fn selected_text_menu_uses_compact_icon_buttons_for_actions() {
     h.state_mut().views[0].select_text(0, 4, 8);
     h.run_steps(3);
     let toolbar = h.get_by_role_and_label(Role::Group, "Selection");
-    for label in ["Add comment", "Highlight", "Underline", "Strikethrough", "Replace text", "Copy"] {
+    for label in ["Highlight", "Underline", "Strikethrough", "Copy"] {
         let btn = toolbar.get_by_label(label);
         let rect = btn.rect();
         assert!(rect.width() <= 32.0, "button '{label}' should be a compact icon button, got width {}", rect.width());
@@ -629,8 +412,8 @@ fn selected_text_menu_opens_at_the_end_of_selected_text() {
     let end_rect = h.state().views[0].glyph_screen_rect(0, 18).unwrap();
     let toolbar = h.get_by_role_and_label(Role::Group, "Selection");
     let bar_rect = toolbar.rect();
-    let add_comment_btn = toolbar.get_by_label("Add comment").rect();
-    assert!(add_comment_btn.left() > start_rect.left(), "bar should open towards the end of the text, not at the start");
+    let first = toolbar.get_by_label("Highlight").rect();
+    assert!(first.left() > start_rect.left(), "bar should open towards the end of the text, not at the start");
     assert!(
         (bar_rect.center().x - end_rect.right()).abs() < 16.0,
         "bar center x {} should be at the forward selection endpoint {}",
@@ -668,7 +451,7 @@ fn selected_text_menu_anchors_to_head_on_backward_same_page_multiline_selection(
     h.run_steps(3);
     let head_rect = h.state().views[0].glyph_screen_rect(0, head_glyph).unwrap();
     let anchor_rect = h.state().views[0].glyph_screen_rect(0, anchor_glyph).unwrap();
-    let bar_btn = h.get_by_label("Add comment").rect();
+    let bar_btn = h.get_by_role_and_label(Role::Group, "Selection").get_by_label("Highlight").rect();
     // The bar must be near the head (first line), above the anchor (second line).
     assert!(
         bar_btn.top() < anchor_rect.top(),
@@ -689,21 +472,19 @@ fn selected_text_menu_does_not_spawn_when_using_comment_box() {
     let mut h = harness(|_| {});
     h.state_mut().views[0].select_text(0, 4, 8);
     h.run_steps(3);
-    assert!(h.query_by_label("Replace text").is_some(), "selection bar appears on text select");
+    assert!(selection_bar(&h), "selection bar appears on text select");
 
-    // Click Add comment to open the comment composer
-    h.get_by_label("Add comment").click();
+    // Its text box opens over the page.
+    h.set_option("quick", "freetext").unwrap();
+    click_pt(&mut h, (250.0, 180.0));
     h.run_steps(3);
     assert!(h.state().views[0].session.comments.composer.is_some(), "composer is open");
-    assert!(h.query_by_label("Replace text").is_none(), "selection bar is hidden while composer is open");
-
-    // Type text into the composer and select text inside it
-    let composer_field = h.get_by_role_and_label(Role::MultilineTextInput, "Add a comment");
-    composer_field.type_text("Note text");
+    assert!(!selection_bar(&h), "selection bar is hidden while composer is open");
+    field(&h, "Type text").type_text("Note text");
     h.run_steps(2);
 
     assert!(h.ctx.text_edit_focused());
-    assert!(h.query_by_label("Replace text").is_none(), "selection bar must not spawn when using comment box");
+    assert!(!selection_bar(&h), "selection bar must not spawn when using the text box");
 }
 
 #[test]
@@ -711,30 +492,29 @@ fn focusing_selection_toolbar_button_does_not_hide_the_toolbar() {
     let mut h = harness(|_| {});
     h.state_mut().views[0].select_text(0, 4, 8);
     h.run_steps(3);
-    assert!(h.query_by_label("Replace text").is_some(), "selection bar appears on text select");
+    assert!(selection_bar(&h), "selection bar appears on text select");
 
-    let add_comment_btn = h.get_by_label("Add comment");
-    add_comment_btn.focus();
+    h.get_by_role_and_label(Role::Group, "Selection").get_by_role_and_label(Role::Button, "Copy").focus();
     h.run_steps(3);
 
     assert!(h.ctx.memory(|m| m.focused().is_some()), "a widget is focused");
-    assert!(h.query_by_label("Replace text").is_some(), "toolbar remains visible when toolbar buttons are focused");
+    assert!(selection_bar(&h), "toolbar remains visible when toolbar buttons are focused");
 }
 
 #[test]
 fn interacting_with_comment_box_does_not_select_page_text() {
     let mut h = harness(|_| {});
-    h.set_option("quick", "note").unwrap();
+    h.set_option("quick", "freetext").unwrap();
     click_pt(&mut h, (250.0, 180.0));
     h.run_steps(3);
     assert!(h.state().views[0].session.comments.composer.is_some());
     assert!(h.state().views[0].selected_text().is_none());
 
-    let composer_field = field(&h, "Add a comment");
+    let composer_field = field(&h, "Type text");
     composer_field.type_text("Hello comment world");
     h.run_steps(2);
 
-    assert!(h.query_by_label("Replace text").is_none(), "selection actions bar is not shown");
+    assert!(!selection_bar(&h), "selection actions bar is not shown");
     assert!(h.state().views[0].selected_text().is_none(), "no page text is selected underneath comment box");
 }
 
@@ -745,63 +525,11 @@ fn selected_text_copy_action_closes_the_bar_and_keeps_the_selection() {
     h.run_steps(3);
     h.get_by_label("Copy").click();
     h.run_steps(3);
-    assert!(h.query_by_label("Add comment").is_none(), "the action bar closes after Copy");
+    assert!(!selection_bar(&h), "the action bar closes after Copy");
     assert!(h.state().views[0].selected_text().is_some_and(|t| !t.is_empty()), "the words stay selected");
-    // A new selection brings the bar back.
     h.state_mut().views[0].select_text(0, 2, 6);
     h.run_steps(3);
-    h.get_by_label("Add comment");
-}
-
-#[test]
-fn selecting_text_after_a_highlight_reopens_actions_without_losing_the_comment_draft() {
-    for draft in ["", "A note still being edited"] {
-        let (mut h, clipboard) = harness_copying(|app| {
-            app.set_option(&egui::Context::default(), "panel", "comments").unwrap();
-        });
-        support::wait_until(&mut h, "page text", |app| app.views[0].has_page_text(0));
-        h.state_mut().views[0].select_text(0, 4, 8);
-        h.run_steps(3);
-        h.get_by_role_and_label(Role::Group, "Selection").get_by_role_and_label(Role::Button, "Highlight").click();
-        h.run_steps(3);
-        assert_eq!(comments(&h).len(), 1, "the selection action added the highlight");
-        assert!(h.state().views[0].session.comments.panel.editing.is_some(), "the highlight's note editor stays open");
-        let editor = h.get_by_role_and_label(Role::MultilineTextInput, "Edit");
-        editor.focus();
-        if !draft.is_empty() {
-            editor.type_text(draft);
-        }
-        h.run_steps(2);
-        assert!(h.ctx.text_edit_focused(), "the note editor owns keyboard input");
-
-        support::wait_until(&mut h, "page text after highlighting", |app| app.views[0].has_page_text(0));
-        let (from, to) = {
-            let view = &h.state().views[0];
-            (view.glyph_screen_pos(0, 10).unwrap(), view.glyph_screen_pos(0, 14).unwrap())
-        };
-        drag(&mut h, from, to);
-        let selected = h.state().views[0].selected_text().expect("a new drag selects page text");
-        assert!(!h.ctx.text_edit_focused(), "the page drag leaves the note editor");
-        assert_eq!(h.state().views[0].session.comments.panel.editing.as_ref().map(|(_, _, text)| text.as_str()), Some(draft));
-        let toolbar = h.get_by_role_and_label(Role::Group, "Selection");
-        toolbar.get_by_role_and_label(Role::Button, "Replace text");
-        h.get_by_role_and_label(Role::MultilineTextInput, "Edit").focus();
-        h.run_steps(3);
-        assert!(h.ctx.text_edit_focused(), "the note editor owns keyboard input again");
-        assert_eq!(h.state().views[0].selected_text(), Some(selected.clone()), "focusing the editor preserves the page selection");
-        assert!(h.query_by_label("Replace text").is_none(), "focused comment input hides actions for an active page selection");
-
-        drag(&mut h, from, to);
-        let toolbar = h.get_by_role_and_label(Role::Group, "Selection");
-        toolbar.get_by_role_and_label(Role::Button, "Copy").click();
-        h.run_steps(3);
-        support::wait_until(&mut h, "copied page selection", |_| clipboard.copied().is_some());
-        assert_eq!(clipboard.copied(), Some(selected), "Copy uses the new page selection, not the comment draft");
-
-        drag(&mut h, from, to);
-        h.get_by_role_and_label(Role::Group, "Selection").get_by_role_and_label(Role::Button, "Replace text");
-        assert_eq!(h.state().views[0].session.comments.panel.editing.as_ref().map(|(_, _, text)| text.as_str()), Some(draft));
-    }
+    assert!(selection_bar(&h), "a new selection brings the bar back");
 }
 
 #[test]
@@ -816,132 +544,30 @@ fn dragging_over_copied_text_again_brings_the_action_bar_back() {
     assert!(copied.is_some(), "the drag selects text");
     h.get_by_label("Copy").click();
     h.run_steps(3);
-    assert!(h.query_by_label("Add comment").is_none(), "the action bar closes after Copy");
+    assert!(!selection_bar(&h), "the action bar closes after Copy");
     // The same drag again selects the same words, which is a new selection: the bar is back.
     drag(&mut h, a, b);
     assert_eq!(h.state().views[0].selected_text(), copied, "the drag selects the same words");
-    assert!(h.query_by_label("Add comment").is_some(), "the action bar is back after a new drag");
+    assert!(selection_bar(&h), "the action bar is back after a new drag");
 }
 
-/// What a row of `a_selection_action_or_tool_makes_its_comment_kind` expects.
-enum Made {
-    /// The Replace action opens the replacement composer.
-    ReplaceComposer,
-    /// The Comment action opens the note composer anchored to the words.
-    NoteComposer,
-    /// The engine annotation of this subtype, with one quad.
-    Annotation(&'static str),
-}
-
+/// A markup tool picked with words selected marks them at once.
 #[test]
-fn a_selection_action_or_tool_makes_its_comment_kind() {
-    use myapp_ui_egui::comments::{CommentTool, ComposerKind};
+fn a_tool_picked_with_a_selection_marks_it() {
+    use myapp_ui_egui::comments::CommentTool;
 
-    // (the way in: a selection-bar button label, or a tool command; what it makes)
-    let rows: [(Result<&str, &str>, Made); 3] = [
-        (Ok("Replace text"), Made::ReplaceComposer),
-        (Ok("Add comment"), Made::NoteComposer),
-        (Err("comment.squiggly"), Made::Annotation("Squiggly")),
-    ];
-    for (way, made) in rows {
-        let mut h = harness(|_| {});
-        h.state_mut().views[0].select_text(0, 4, 8);
-        h.run_steps(3);
-        match way {
-            Ok(label) => {
-                h.get_by_label(label).click();
-                h.run_steps(2);
-            }
-            Err(command) => {
-                assert!(h.execute(command), "{command} runs");
-                h.run_steps(2);
-            }
-        }
-        let c = comments(&h);
-        match made {
-            Made::ReplaceComposer => {
-                h.get_by_role_and_label(Role::MultilineTextInput, "Replacement text");
-                assert!(c.is_empty(), "{way:?}: nothing is posted before the replacement is typed");
-            }
-            Made::NoteComposer => {
-                assert!(
-                    matches!(h.state().views[0].session.comments.composer.as_ref().map(|c| &c.kind), Some(ComposerKind::TextNote { .. })),
-                    "{way:?}: the note composer opens on the words"
-                );
-                assert!(h.query_by_label("Sticky note").is_none());
-                assert!(c.is_empty());
-            }
-            Made::Annotation(subtype) => {
-                assert_eq!(c.len(), 1, "{way:?}: {c:?}");
-                assert_eq!((c[0].subtype.as_str(), c[0].quads.len()), (subtype, 1));
-                // It sits with the other text markup in the Underline ▸ flyout, and edits as itself.
-                assert!(myapp_ui_egui::comments::GROUPS.iter().any(|g| g.contains(&CommentTool::Squiggly) && g.contains(&CommentTool::Underline)));
-                assert_eq!(myapp_ui_egui::comments::tool_for(&c[0]), Some(CommentTool::Squiggly));
-            }
-        }
-        assert!(h.state().views[0].selected_text().is_none(), "{way:?}: the selection is consumed");
-    }
-}
-
-#[test]
-fn selection_note_replaced_by_sticky_note_posts_at_the_new_anchor() {
     let mut h = harness(|_| {});
     h.state_mut().views[0].select_text(0, 4, 8);
     h.run_steps(3);
-    h.get_by_label("Add comment").click();
+    assert!(h.execute("comment.squiggly"));
     h.run_steps(2);
-    h.set_option("quick", "note").unwrap();
-    click_pt(&mut h, (250.0, 180.0));
-    let anchor = h.state().views[0].session.comments.composer.as_ref().unwrap().at;
-    field(&h, "Add a comment").click();
-    h.run_steps(1);
-    field(&h, "Add a comment").type_text("New sticky note");
-    h.run_steps(2);
-    h.get_by_label("Post").click();
-    h.run_steps(3);
     let c = comments(&h);
-    assert_eq!(c.len(), 1);
-    assert_eq!(c[0].subtype, "Text");
-    assert_eq!(c[0].contents.as_deref(), Some("New sticky note"));
-    assert!(c[0].quads.is_empty());
-    assert!((anchor[0] - 250.0).abs() < 1.0 && (anchor[1] - 180.0).abs() < 1.0);
-    assert!((f64::from(c[0].rect[0]) - anchor[0]).abs() < 1.0 && (f64::from(c[0].rect[3]) - anchor[1]).abs() < 1.0, "{:?}", c[0].rect);
-}
-
-#[test]
-fn selection_note_posts_highlight_and_hovers_author_and_comment() {
-    let _gpu = std::env::var_os("MYAPP_SHOTS").map(|_| crate::gpu());
-    let mut h = visible_page_harness(|_| {});
-    h.state_mut().views[0].select_text(0, 4, 8);
-    let selected = h.state().views[0].selected_text().unwrap();
-    h.run_steps(3);
-    h.get_by_label("Add comment").click();
-    h.run_steps(2);
-    field(&h, "Add a comment").type_text("Check these words");
-    h.run_steps(2);
-    h.get_by_label("Post").click();
-    h.run_steps(3);
-    crate::support::settle(&mut h);
-    let c = comments(&h);
-    assert_eq!(c.len(), 1);
-    assert_eq!(c[0].subtype, "Highlight");
-    assert_eq!(c[0].contents.as_deref(), Some("Check these words"));
-    assert!(!c[0].quads.is_empty());
-    let hover = format!("{}\nCheck these words", c[0].author.as_deref().expect("comment has an author"));
-    h.set_option("panel", "none").unwrap();
-    h.state_mut().views[0].session.comments.clear_selection();
-    h.hover_at(pos2(0.0, 0.0));
-    h.run_steps(3);
-    assert!(h.query_by_label(&hover).is_none());
-    let r = c[0].rect;
-    let p = at(&h, (r[0] + r[2]) / 2.0, (r[1] + r[3]) / 2.0);
-    h.hover_at(p);
-    h.run_steps(3);
-    h.get_by_label(&hover);
-    assert!(h.query_by_label_contains(&selected).is_none(), "hover omits the selected text");
-    if let Ok(dir) = std::env::var("MYAPP_SHOTS") {
-        h.render().unwrap().save(format!("{dir}/selection-comment-hover.png")).unwrap();
-    }
+    assert_eq!(c.len(), 1, "{c:?}");
+    assert_eq!((c[0].subtype.as_str(), c[0].quads.len()), ("Squiggly", 1));
+    // It sits with the other text markup in the Underline ▸ flyout, and edits as itself.
+    assert!(myapp_ui_egui::comments::GROUPS.iter().any(|g| g.contains(&CommentTool::Squiggly) && g.contains(&CommentTool::Underline)));
+    assert_eq!(myapp_ui_egui::comments::tool_for(&c[0]), Some(CommentTool::Squiggly));
+    assert!(h.state().views[0].selected_text().is_none(), "the selection is consumed");
 }
 
 #[test]
@@ -1079,68 +705,14 @@ fn pen_strokes_stay_unselected_so_writing_continues() {
     assert_eq!(h.state().views[0].session.comments.selection(), vec![(0, 2)]);
 }
 
-#[test]
-fn sticky_note_composer_posts_and_returns_to_select() {
-    let mut h = harness(|app| app.set_option(&egui::Context::default(), "quick", "note").unwrap());
-    click_pt(&mut h, (250.0, 180.0));
-    assert!(h.state().views[0].session.comments.composer.is_some(), "the composer opened");
-    field(&h, "Add a comment").type_text("Please check");
-    h.run_steps(2);
-    h.get_by_label("Post").click();
-    h.run_steps(3);
-    let c = comments(&h);
-    assert_eq!(c.len(), 1);
-    assert_eq!((c[0].subtype.as_str(), c[0].contents.as_deref()), ("Text", Some("Please check")));
-    assert!(h.state().views[0].session.comments.composer.is_none());
-    assert_eq!(h.state().quick_tool, QuickTool::Select, "one-shot tools return to Select");
-    // Cancelling another one creates nothing.
-    h.set_option("quick", "freetext").unwrap();
-    click_pt(&mut h, (50.0, 60.0));
-    h.get_by_label("Cancel").click();
-    h.run_steps(2);
-    assert_eq!(comments(&h).len(), 1);
-}
-
-/// #2583: a sticky note is saved NoRotate, so on a turned page its icon is drawn upright from
-/// where it was placed (right and down), not where its `/Rect` lies as displayed. The Select tool
-/// picks it where it is drawn.
-#[test]
-fn a_sticky_note_on_a_turned_page_is_picked_where_it_is_drawn() {
-    let mut h = harness(|app| {
-        app.apply_edit(&egui::Context::default(), myapp_engine::Edit::RotatePages { pages: vec![0], degrees: 90 });
-        app.set_option(&egui::Context::default(), "quick", "note").unwrap();
-    });
-    crate::support::settle(&mut h);
-    let page = h.state().views[0].page_screen_rect(0).expect("page 1 on screen");
-    // Screen pixels per point of the displayed page (300 × 200 pt turned to 200 × 300).
-    let k = page.width() / 200.0;
-    let placed = page.left_top() + egui::vec2(100.0 * k, 60.0 * k);
-    click(&mut h, placed);
-    field(&h, "Add a comment").type_text("Turned");
-    h.run_steps(2);
-    h.get_by_label("Post").click();
-    h.run_steps(3);
-    crate::support::settle(&mut h);
-    let c = comments(&h);
-    assert_eq!(c.len(), 1);
-    assert_eq!((c[0].subtype.as_str(), c[0].no_rotate), ("Text", true));
-    assert_eq!(h.state().quick_tool, QuickTool::Select);
-    // Where the note's /Rect lies as displayed, left of where it was placed: nothing.
-    click(&mut h, placed + egui::vec2(-10.0 * k, 10.0 * k));
-    assert!(h.state().views[0].session.comments.selection().is_empty());
-    // On the icon, drawn right and down from where it was placed.
-    click(&mut h, placed + egui::vec2(10.0 * k, 10.0 * k));
-    assert_eq!(h.state().views[0].session.comments.selection(), vec![(0, 0)]);
-}
-
 /// The composer leaves with its comment when the page scrolls it out of the document, and comes
 /// back with the draft (#4021). It used to be pushed back into the window, over the mode bar and
 /// the toolbar, while its comment was out of sight.
 #[test]
 fn the_composer_hides_while_its_comment_is_scrolled_away() {
-    let mut h = harness(|app| app.set_option(&egui::Context::default(), "quick", "note").unwrap());
+    let mut h = harness(|app| app.set_option(&egui::Context::default(), "quick", "freetext").unwrap());
     click_pt(&mut h, (250.0, 180.0));
-    field(&h, "Add a comment").type_text("Draft");
+    field(&h, "Type text").type_text("Draft");
     h.run_steps(2);
     let editors = |h: &Harness<'static, MyAppApp>| -> Vec<egui::Rect> {
         h.query_all_by(|n| n.role() == egui::accesskit::Role::MultilineTextInput && !n.is_hidden()).map(|n| n.rect()).collect()
@@ -1198,7 +770,7 @@ fn rect_of(h: &Harness<'static, MyAppApp>, text: &str) -> [f32; 4] {
 fn post_text(h: &mut Harness<'static, MyAppApp>, text: &str) {
     field(h, "Type text").type_text(text);
     h.run_steps(2);
-    h.get_by_label("Post").click();
+    h.get_by_label("Add to page").click();
     h.run_steps(3);
 }
 
@@ -1309,7 +881,7 @@ fn comments_are_selected_moved_and_deleted_with_the_select_tool() {
     drag_pt(&mut h, (90.0, 70.0), (140.0, 70.0));
     let r = comments(&h)[0].rect;
     assert!((r[0] - 90.0).abs() < 3.0 && (r[2] - 190.0).abs() < 3.0, "moved right by 50 pt: {r:?}");
-    assert_eq!(h.state().session.get(h.state().views[0].id).unwrap().can_undo(), Some("Move comment"));
+    assert_eq!(h.state().session.get(h.state().views[0].id).unwrap().can_undo(), Some("Move drawing"));
     h.key_press(egui::Key::Delete);
     h.run_steps(3);
     assert!(comments(&h).is_empty());
@@ -1343,7 +915,7 @@ fn line_ends_are_dragged_to_change_length_and_angle() {
     assert!((p[0][0] - 40.0).abs() < 1.0 && (p[0][1] - 100.0).abs() < 1.0, "the other end stays: {p:?}");
     assert!((p[1][0] - 200.0).abs() < 1.0 && (p[1][1] - 160.0).abs() < 1.0, "the dragged end follows: {p:?}");
     let id = h.state().views[0].id;
-    assert_eq!(h.state().session.get(id).unwrap().can_undo(), Some("Reshape comment"));
+    assert_eq!(h.state().session.get(id).unwrap().can_undo(), Some("Reshape drawing"));
     // Shift: held level or plumb with the other end, here level (110 pt across, 90 up).
     let a = at(&h, 200.0, 160.0);
     let b = at(&h, 150.0, 190.0);
@@ -1516,37 +1088,11 @@ fn a_shape_just_drawn_resizes_from_its_handles_without_the_select_tool() {
     let r = c[0].rect;
     assert!((r[2] - (before[2] + 40.0)).abs() < 3.0 && (r[1] - (before[1] - 20.0)).abs() < 3.0, "resized: {before:?} → {r:?}");
     assert!((r[0] - before[0]).abs() < 1.0 && (r[3] - before[3]).abs() < 1.0, "the opposite corner stays: {before:?} → {r:?}");
-    assert_eq!(h.state().session.get(h.state().views[0].id).unwrap().can_undo(), Some("Resize comment"));
+    assert_eq!(h.state().session.get(h.state().views[0].id).unwrap().can_undo(), Some("Resize drawing"));
     assert_eq!(h.state().quick_tool, square, "the rectangle tool stays on");
     // Away from the handles the tool still draws, over the shape too.
     drag_pt(&mut h, (60.0, 90.0), (120.0, 60.0));
     assert_eq!(comments(&h).len(), 2, "a drag inside the rectangle draws a second one");
-}
-
-/// Row of `panel_and_card_actions_become_engine_edits`: the panel's add box and a card's reply box
-/// give the engine an `Add` and a `Reply`.
-fn panel_posts_comment_and_reply_row() {
-    let mut h = harness(|app| app.set_option(&egui::Context::default(), "panel", "comments").unwrap());
-    field(&h, "Add a comment").click();
-    h.run_steps(2);
-    field(&h, "Add a comment").type_text("General remark");
-    h.run_steps(1);
-    h.key_press(egui::Key::Enter);
-    h.run_steps(3);
-    let c = comments(&h);
-    assert_eq!((c.len(), c[0].subtype.as_str(), c[0].contents.as_deref()), (1, "Text", Some("General remark")));
-    // The new comment is selected: reply to it.
-    field(&h, "Add a reply").click();
-    h.run_steps(2);
-    field(&h, "Add a reply").type_text("Agreed");
-    h.run_steps(1);
-    h.get_by_label("Post").click();
-    h.run_steps(3);
-    let c = comments(&h);
-    assert_eq!(c.len(), 2);
-    let reply = c.iter().find(|a| a.in_reply_to.is_some()).expect("a reply");
-    assert_eq!((reply.contents.as_deref(), reply.author.as_deref()), (Some("Agreed"), Some("Tester")));
-    h.get_by_label_contains("Agreed");
 }
 
 // PLAN: pdf-comments-w11 keeps these row keys private to `dialogs/comment_props.rs`; an integration test cannot import a
@@ -1591,7 +1137,7 @@ fn line_ending_properties_change_and_undo() {
     let endings = {
         let s = h.state();
         let doc = s.session.get(s.views[0].id).unwrap();
-        assert_eq!(doc.can_undo(), Some("Change comment properties"));
+        assert_eq!(doc.can_undo(), Some("Change drawing properties"));
         doc.comment_props(0, 0).unwrap().endings
     };
     assert_eq!(endings.as_deref(), Some(&[myapp_engine::LineEnding::None, myapp_engine::LineEnding::Diamond][..]));
@@ -1603,7 +1149,7 @@ fn line_ending_properties_change_and_undo() {
 }
 
 #[test]
-fn comment_properties_change_appearance_and_author() {
+fn comment_properties_change_the_appearance_in_one_step() {
     let mut h = harness(|app| app.set_option(&egui::Context::default(), "quick", "square").unwrap());
     drag_pt(&mut h, (40.0, 100.0), (140.0, 40.0));
     open_comment_props(&mut h, 0, 0);
@@ -1615,16 +1161,12 @@ fn comment_properties_change_appearance_and_author() {
     }
     set_prop(&mut h, PROP_COLOUR, FieldValue::Color([0.0, 0.0, 1.0]));
     set_prop(&mut h, "width", FieldValue::Number(5.0));
-    h.get_by_label("General").click();
-    h.run_steps(2);
-    h.get_by_label("Author");
-    set_prop(&mut h, "author", FieldValue::Text("Grace".into()));
     accept_props(&mut h);
     let s = h.state();
     let doc = s.session.get(s.views[0].id).unwrap();
     let p = doc.comment_props(0, 0).unwrap();
-    assert_eq!((p.color, p.width, p.author.as_str()), (Some([0.0, 0.0, 1.0]), Some(5.0), "Grace"));
-    assert_eq!(doc.can_undo(), Some("Change comment properties"), "one undo step");
+    assert_eq!((p.color, p.width), (Some([0.0, 0.0, 1.0]), Some(5.0)));
+    assert_eq!(doc.can_undo(), Some("Change drawing properties"), "one undo step");
 }
 
 /// #686: rectangles, ovals, polygons and clouds can be filled, from the quick bar for new ones
@@ -1670,7 +1212,7 @@ fn shapes_take_a_fill_colour_from_the_quick_bar_and_properties() {
     accept_props(&mut h);
     assert_eq!(fill_of(&h, 0), None);
     let undo = h.state().session.get(h.state().views[0].id).unwrap().can_undo().map(str::to_owned);
-    assert_eq!(undo.as_deref(), Some("Change comment properties"));
+    assert_eq!(undo.as_deref(), Some("Change drawing properties"));
     open_comment_props(&mut h, 0, 1);
     h.run_steps(2);
     set_prop(&mut h, PROP_FILL, FieldValue::Color([0.0, 0.0, 1.0]));
@@ -1710,7 +1252,7 @@ fn text_box_properties_choose_the_border_shape() {
     let s = h.state();
     let doc = s.session.get(s.views[0].id).unwrap();
     assert_eq!(doc.comment_props(0, 0).unwrap().border_shape, Some(BorderShape::Oval));
-    assert_eq!(doc.can_undo(), Some("Change comment properties"));
+    assert_eq!(doc.can_undo(), Some("Change drawing properties"));
     assert_eq!(s.comment_prefs.style(CommentTool::TextBox).border_shape, BorderShape::Oval, "the default for new text boxes");
 }
 
@@ -1746,7 +1288,7 @@ fn no_thickness_in_text_box_properties_takes_the_circle_away() {
     let doc = s.session.get(s.views[0].id).unwrap();
     let p = doc.comment_props(0, 0).unwrap();
     assert_eq!((p.width, p.border_shape), (Some(0.0), Some(BorderShape::Rectangle)));
-    assert_eq!(doc.can_undo(), Some("Change comment properties"));
+    assert_eq!(doc.can_undo(), Some("Change drawing properties"));
     assert_eq!(s.comment_prefs.style(CommentTool::TextBox).border_shape, BorderShape::Rectangle, "the default for new text boxes");
 }
 
@@ -1775,7 +1317,7 @@ fn comment_properties_set_each_parts_opacity() {
     set_prop(&mut h, "make_default", FieldValue::Bool(true));
     accept_props(&mut h);
     assert_eq!(props(&h, 0), (1.0, Some(0.3), None));
-    assert_eq!(h.state().session.get(h.state().views[0].id).unwrap().can_undo(), Some("Change comment properties"));
+    assert_eq!(h.state().session.get(h.state().views[0].id).unwrap().can_undo(), Some("Change drawing properties"));
     assert_eq!(h.state().comment_prefs.style(CommentTool::Rectangle).fill_opacity, Some(0.3));
     h.set_option("quick", "square").unwrap();
     h.run_steps(2);
@@ -1821,536 +1363,6 @@ fn comment_properties_set_each_parts_opacity() {
     assert_eq!(props(&h, 2), (0.4, Some(0.4), Some(0.4)));
 }
 
-// Contributor-original PDF. Two roots deliberately share /NM; the replies (on another page,
-// with dates opposite to source order) point at the first by reference. Nothing replies to the
-// unnamed root.
-const REVIEW_FIXTURE: &[u8] = b"%PDF-1.7
-1 0 obj << /Type /Catalog /Pages 2 0 R >> endobj
-2 0 obj << /Type /Pages /Kids [3 0 R 4 0 R] /Count 2 >> endobj
-3 0 obj << /Type /Page /Parent 2 0 R /MediaBox [0 0 300 200] /Annots [5 0 R 6 0 R 7 0 R] >> endobj
-4 0 obj << /Type /Page /Parent 2 0 R /MediaBox [0 0 300 200] /Annots [8 0 R 9 0 R 10 0 R 11 0 R 12 0 R 13 0 R 14 0 R 15 0 R] >> endobj
-5 0 obj << /Type /Annot /Subtype /Text /Rect [20 140 40 160] /NM (shared) /T (Alpha) /Contents (First root) >> endobj
-6 0 obj << /Type /Annot /Subtype /Text /Rect [60 140 80 160] /NM (shared) /T (Beta) /Contents (Duplicate root) >> endobj
-7 0 obj << /Type /Annot /Subtype /Text /Rect [100 140 120 160] /T (Gamma) /Contents (Unnamed root) >> endobj
-8 0 obj << /Type /Annot /Subtype /Text /Rect [20 140 40 160] /NM (late) /T (Delta) /Contents (Late root) >> endobj
-9 0 obj << /Type /Annot /Subtype /Text /Rect [20 100 40 120] /NM (first-reply) /IRT 5 0 R /T (Reader) /Contents (Needle first reply) /M (D:20260102000000) >> endobj
-10 0 obj << /Type /Annot /Subtype /Text /Rect [20 100 40 120] /IRT 5 0 R /StateModel /Review /State /Rejected /Contents (Old review) /M (D:20260102000000) >> endobj
-11 0 obj << /Type /Annot /Subtype /Text /Rect [20 100 40 120] /IRT 5 0 R /StateModel /Marked /State /Marked /M (D:20260102000000) >> endobj
-12 0 obj << /Type /Annot /Subtype /Text /Rect [20 100 40 120] /NM (second-reply) /IRT 5 0 R /T (Reader) /Contents (Second reply) /M (D:20260101000000) >> endobj
-13 0 obj << /Type /Annot /Subtype /Text /Rect [20 100 40 120] /IRT 5 0 R /StateModel /Review /State /Accepted /Contents (Status-only token) /M (D:20260101000000) >> endobj
-14 0 obj << /Type /Annot /Subtype /Text /Rect [20 100 40 120] /IRT 5 0 R /StateModel /Marked /State /Unmarked /M (D:20260101000000) >> endobj
-15 0 obj << /Type /Annot /Subtype /Text /Rect [20 100 40 120] /NM (late-reply) /IRT 8 0 R /T (Reader) /Contents (Late thread reply) >> endobj
-trailer << /Root 1 0 R >>
-%%EOF";
-
-#[test]
-fn the_panel_preserves_threads_source_order_and_unfiltered_page_counts() {
-    let mut h = harness_with_bytes(REVIEW_FIXTURE.to_vec(), |app| {
-        app.set_option(&egui::Context::default(), "panel", "comments").unwrap();
-        app.views[0].session.comments.panel.search = "needle".into();
-        app.views[0].session.comments.panel.search_open = true;
-        app.views[0].session.comments.panel.filter.hidden_authors.push("Beta".into());
-        app.views[0].session.comments.select_only((0, 0));
-    });
-    // The panel names a card or reply row by its author, text and date.
-    h.get_by_label_contains("First root");
-    // All three page roots count, including the two filtered out (F-86: heading count in its name).
-    h.get_by_label("Page 1, 3");
-    assert_eq!(h.query_all_by_label_contains("Duplicate root").count(), 0);
-    assert_eq!(h.query_all_by_label_contains("Unnamed root").count(), 0);
-    assert!(
-        h.get_by_label_contains("Needle first reply").rect().top() < h.get_by_label_contains("Second reply").rect().top(),
-        "replies follow source order, not dates"
-    );
-    h.get_by_label("Accepted");
-    h.get_by_label("Mark with checkmark"); // The later Unmarked reply wins independently.
-    assert_eq!(h.query_all_by_label_contains("Status-only token").count(), 0, "status text is searchable but is not a displayed reply");
-
-    h.state_mut().views[0].session.comments.panel.filter.hidden_authors.clear();
-    h.run_steps(2);
-    // The replies point at the first root: sharing its /NM doesn't give the other its thread
-    // (or a search match on that thread).
-    assert_eq!(h.query_all_by_label_contains("Duplicate root").count(), 0);
-    assert_eq!(h.query_all_by_label_contains("Needle first reply").count(), 1);
-    h.state_mut().views[0].session.comments.panel.search = "status-only token".into();
-    h.state_mut().views[0].session.comments.panel.filter.hidden_statuses.push(ReviewStatus::Rejected);
-    h.state_mut().views[0].session.comments.panel.filter.hidden_checks.push(true);
-    h.run_steps(2);
-    h.get_by_label_contains("First root");
-    assert_eq!(h.query_all_by_label_contains("Duplicate root").count(), 0);
-
-    h.state_mut().views[0].session.comments.panel.filter.hidden_statuses.push(ReviewStatus::Accepted);
-    h.run_steps(2);
-    h.get_by_label("No comments match.");
-    h.state_mut().views[0].session.comments.panel.filter.hidden_statuses.clear();
-    h.state_mut().views[0].session.comments.panel.filter.hidden_checks.push(false);
-    h.run_steps(2);
-    h.get_by_label("No comments match.");
-
-    h.state_mut().views[0].session.comments.panel.search = "unnamed root".into();
-    h.state_mut().views[0].session.comments.panel.filter.hidden_checks.clear();
-    h.run_steps(2);
-    h.get_by_label_contains("Unnamed root");
-    assert_eq!(h.query_all_by_label_contains("Needle first reply").count(), 0, "nothing replies to the unnamed root");
-}
-
-// Contributor-original PDF. A status is set on a reply (its /IRT names the reply, ISO 32000-2
-// §12.5.6.3), not on the comment; the status reply's text is found only there.
-const REPLY_STATUS_FIXTURE: &[u8] = b"%PDF-1.7
-1 0 obj << /Type /Catalog /Pages 2 0 R >> endobj
-2 0 obj << /Type /Pages /Kids [3 0 R] /Count 1 >> endobj
-3 0 obj << /Type /Page /Parent 2 0 R /MediaBox [0 0 300 200] /Annots [5 0 R 6 0 R 7 0 R 8 0 R] >> endobj
-5 0 obj << /Type /Annot /Subtype /Text /Rect [20 140 40 160] /T (Alpha) /Contents (Plain root) >> endobj
-6 0 obj << /Type /Annot /Subtype /Text /Rect [60 140 80 160] /T (Beta) /Contents (Other root) >> endobj
-7 0 obj << /Type /Annot /Subtype /Text /Rect [20 100 40 120] /IRT 5 0 R /T (Reader) /Contents (Ordinary reply) >> endobj
-8 0 obj << /Type /Annot /Subtype /Text /Rect [20 100 40 120] /IRT 7 0 R /T (Carol) /StateModel /Review /State /Accepted /Contents (Reply-status token) >> endobj
-trailer << /Root 1 0 R >>
-%%EOF";
-
-#[test]
-fn search_finds_a_comment_by_the_status_set_on_one_of_its_replies() {
-    let mut h = harness_with_bytes(REPLY_STATUS_FIXTURE.to_vec(), |app| {
-        app.set_option(&egui::Context::default(), "panel", "comments").unwrap();
-        app.views[0].session.comments.panel.search = "reply-status token".into();
-        app.views[0].session.comments.panel.search_open = true;
-    });
-    h.run_steps(2);
-    // The panel names a card or reply row by its author, text and date.
-    h.get_by_label_contains("Plain root");
-    h.get_by_label_contains("Ordinary reply");
-    assert_eq!(h.query_all_by_label_contains("Other root").count(), 0, "the other comment has no such status");
-    assert_eq!(h.query_all_by_label("No comments match.").count(), 0);
-}
-
-// Contributor-original PDF, shaped like PyMuPDF output: every page's first comment is named
-// `fitz-A0`, so only the `/IRT` reference tells which comment a reply belongs to.
-const PER_PAGE_NAMES: &[u8] = b"%PDF-1.7
-1 0 obj << /Type /Catalog /Pages 2 0 R >> endobj
-2 0 obj << /Type /Pages /Kids [3 0 R 4 0 R] /Count 2 >> endobj
-3 0 obj << /Type /Page /Parent 2 0 R /MediaBox [0 0 300 200] /Annots [5 0 R] >> endobj
-4 0 obj << /Type /Page /Parent 2 0 R /MediaBox [0 0 300 200] /Annots [6 0 R 7 0 R 8 0 R] >> endobj
-5 0 obj << /Type /Annot /Subtype /Text /Rect [20 140 40 160] /NM (fitz-A0) /T (Alpha) /Contents (Cover note) >> endobj
-6 0 obj << /Type /Annot /Subtype /Text /Rect [20 140 40 160] /NM (fitz-A0) /T (Beta) /Contents (Second page note) >> endobj
-7 0 obj << /Type /Annot /Subtype /Text /Rect [20 140 40 160] /NM (fitz-A1) /IRT 6 0 R /T (Gamma) /Contents (Reply on page two) >> endobj
-8 0 obj << /Type /Annot /Subtype /Text /Rect [20 140 40 160] /NM (fitz-A2) /IRT 6 0 R /T (Beta) /Contents (Answer on page two) >> endobj
-trailer << /Root 1 0 R >>
-%%EOF";
-
-#[test]
-fn replies_follow_irt_references_when_names_repeat_on_every_page() {
-    let h = harness_with_bytes(PER_PAGE_NAMES.to_vec(), |app| app.set_option(&egui::Context::default(), "panel", "comments").unwrap());
-    // The panel names a card or reply row by its author, text and date.
-    let reply = h.get_by_label_contains("Reply on page two");
-    assert!(reply.rect().top() > h.get_by_label_contains("Second page note").rect().top(), "the reply sits under page 2's comment");
-    assert!(h.get_by_label("Page 2, 1").rect().top() < reply.rect().top(), "not under page 1's comment, which shares the /NM");
-    h.get_by_label_contains("Answer on page two");
-    // The header counts the two comments, not their replies (Acrobat says 2, not 4), and gives
-    // the replies in small text under it (F-86).
-    assert!(h.query_all_by_label("Comments").count() >= 1, "the panel title shows");
-    assert!(h.query_all_by_label("2").count() >= 1, "the count shows");
-    assert_eq!(h.query_all_by_label("Comments, 4").count(), 0);
-    h.get_by_label("2 replies");
-}
-
-// Contributor-original PDF: a comment whose wrong reply (with a pop-up) comes before it in
-// `/Annots` and has an answer of its own, a locked right reply and an Accepted status. `/F 128`
-// is the Locked flag.
-const REPLY_THREAD: &[u8] = b"%PDF-1.7
-1 0 obj << /Type /Catalog /Pages 2 0 R >> endobj
-2 0 obj << /Type /Pages /Kids [3 0 R] /Count 1 >> endobj
-3 0 obj << /Type /Page /Parent 2 0 R /MediaBox [0 0 300 200] /Annots [5 0 R 9 0 R 4 0 R 6 0 R 7 0 R 8 0 R] >> endobj
-4 0 obj << /Type /Annot /Subtype /Text /Rect [20 140 40 160] /NM (note) /T (Ben) /Contents (The comment) >> endobj
-5 0 obj << /Type /Annot /Subtype /Text /Rect [20 140 40 160] /NM (wrong) /IRT 4 0 R /T (Cat) /Contents (Wrong reply) /Popup 9 0 R >> endobj
-6 0 obj << /Type /Annot /Subtype /Text /Rect [20 140 40 160] /NM (right) /IRT 4 0 R /T (Dan) /Contents (Right reply) /F 128 >> endobj
-7 0 obj << /Type /Annot /Subtype /Text /Rect [20 140 40 160] /NM (answer) /IRT 5 0 R /T (Eve) /Contents (Answer to the wrong reply) >> endobj
-8 0 obj << /Type /Annot /Subtype /Text /Rect [20 140 40 160] /IRT 4 0 R /StateModel /Review /State /Accepted /T (Ben) /Contents (Accepted set by Ben) >> endobj
-9 0 obj << /Type /Annot /Subtype /Popup /Rect [60 100 160 160] /Parent 5 0 R >> endobj
-trailer << /Root 1 0 R >>
-%%EOF";
-
-/// Whether `label` names a reply row showing `text`: replies are group nodes in their card, named
-/// "{author}: {text}" and the reply's age.
-fn names_reply(label: &str, text: &str) -> bool {
-    label.split_once(": ").is_some_and(|(_, rest)| rest == text || rest.strip_prefix(text).is_some_and(|age| age.starts_with(", ")))
-}
-
-/// The reply rows of the Comments panel.
-fn reply_rows<'a>(h: &'a Harness<'static, MyAppApp>) -> Vec<egui_kittest::Node<'a>> {
-    h.query_all_by(|n| n.role() == Role::Group && n.label().is_some_and(|l| l.contains(": "))).collect()
-}
-
-/// The reply row that shows `text`.
-fn reply_row<'a>(h: &'a Harness<'static, MyAppApp>, text: &str) -> egui_kittest::Node<'a> {
-    let wanted = text.to_owned();
-    h.query_all_by(move |n| n.role() == Role::Group && n.label().is_some_and(|l| names_reply(&l, &wanted)))
-        .next()
-        .unwrap_or_else(|| panic!("no reply row shows {text:?}"))
-}
-
-/// How many reply rows show `text`.
-fn reply_rows_showing(h: &Harness<'static, MyAppApp>, text: &str) -> usize {
-    let text = text.to_owned();
-    h.query_all_by(move |n| n.role() == Role::Group && n.label().is_some_and(|l| names_reply(&l, &text))).count()
-}
-
-/// The "…" (More) of the reply row that shows `text`: the one inside that row.
-fn reply_options<'a>(h: &'a Harness<'static, MyAppApp>, text: &str) -> egui_kittest::Node<'a> {
-    let row = reply_row(h, text).rect();
-    h.query_all_by_label("More").find(|b| row.contains(b.rect().center())).expect("a reply menu")
-}
-
-/// The "…" (More) of a card itself, outside every reply row.
-fn card_options<'a>(h: &'a Harness<'static, MyAppApp>) -> egui_kittest::Node<'a> {
-    let replies: Vec<egui::Rect> = reply_rows(h).iter().map(|r| r.rect()).collect();
-    h.query_all_by_label("More").find(|b| !replies.iter().any(|r| r.contains(b.rect().center()))).expect("a card menu")
-}
-
-/// How many reply rows have their own "…".
-fn reply_menus(h: &Harness<'static, MyAppApp>) -> usize {
-    let replies: Vec<egui::Rect> = reply_rows(h).iter().map(|r| r.rect()).collect();
-    h.query_all_by_label("More").filter(|b| replies.iter().any(|r| r.contains(b.rect().center()))).count()
-}
-
-/// Row of `panel_and_card_actions_become_engine_edits`: one reply is deleted from its own "…"
-/// menu, with the answer to it and its pop-up: the comment, its other reply and its status stay,
-/// and the card stays selected though the comment moved up in `/Annots`. One undo brings the reply
-/// back. A locked reply can't be deleted, and Edit changes the reply's text, not the comment's.
-fn delete_one_reply_row() {
-    let clipboard = support::RecordingClipboard::default();
-    let kept = clipboard.clone();
-    let mut h = Harness::builder().with_size(egui::vec2(1400.0, 900.0)).build_eframe(move |cc| {
-        crate::support::install_runtime(&cc.egui_ctx);
-        {
-            let mut app = crate::support::app_with_clipboard(clipboard);
-            app.set_option(&egui::Context::default(), "language", "en").unwrap();
-            app.open_bytes(&egui::Context::default(), "text.pdf", None, REPLY_THREAD.to_vec()).expect("opens");
-            app.set_option(&egui::Context::default(), "left", "closed").unwrap();
-            app.set_option(&egui::Context::default(), "author", "Tester").unwrap();
-            app.set_option(&egui::Context::default(), "panel", "comments").unwrap();
-            app.views[0].session.comments.select_only((0, 2));
-            app
-        }
-    });
-    h.run_steps(4);
-    crate::support::settle(&mut h);
-    let texts = |h: &Harness<'static, MyAppApp>| -> Vec<String> { comments(h).iter().filter_map(|a| a.contents.clone()).collect() };
-    let all = ["Wrong reply", "The comment", "Right reply", "Answer to the wrong reply", "Accepted set by Ben"];
-    assert_eq!(texts(&h), all);
-    assert_eq!(reply_menus(&h), 3, "each reply has one; the status is a badge");
-
-    reply_options(&h, "Wrong reply").click();
-    h.run_steps(2);
-    h.get_by_label("Delete").click();
-    h.run_steps(3);
-    assert_eq!(texts(&h), ["The comment", "Right reply", "Accepted set by Ben"], "the reply took its answer along");
-    let id = h.state().views[0].id;
-    assert_eq!(h.state().session.get(id).unwrap().info.annotations[0].index, 0, "its pop-up went too");
-    assert_eq!(h.state().views[0].session.comments.selection(), vec![(0, 0)], "the card stays selected where the comment now is");
-    assert_eq!(reply_rows_showing(&h, "Wrong reply"), 0);
-    assert_eq!(reply_rows_showing(&h, "Answer to the wrong reply"), 0);
-    reply_row(&h, "Right reply");
-    h.get_by_label("Ben: Accepted"); // One badge per reviewer.
-    assert_eq!(h.state().session.get(id).unwrap().can_undo(), Some("Delete comment"), "one undo step");
-
-    // Copy text copies the reply's text.
-    reply_options(&h, "Right reply").click();
-    h.run_steps(2);
-    h.get_by_label("Copy text").click();
-    h.run_steps(4);
-    assert_eq!(kept.copied().as_deref(), Some("Right reply"), "the reply's text is copied");
-    h.run_steps(2);
-
-    // The locked reply's Delete is greyed out; its text can still be edited (ISO 32000-2
-    // Table 167: Locked doesn't restrict the contents).
-    reply_options(&h, "Right reply").click();
-    h.run_steps(2);
-    assert!(h.get_by_label("Delete").accesskit_node().is_disabled(), "a locked reply isn't deleted");
-    h.query_all_by_label("Edit").last().expect("the reply menu's Edit, after the toolbar tab").click();
-    h.run_steps(2);
-    let editor = h
-        .query_all_by(|n| n.role() == Role::MultilineTextInput && !n.is_hidden() && n.label().as_deref() == Some("Edit"))
-        .next()
-        .expect("reply editor");
-    editor.click();
-    h.run_steps(1);
-    h.key_press_modifiers(egui::Modifiers::COMMAND, egui::Key::A);
-    h.event(egui::Event::Text("Right reply, reworded".into()));
-    h.run_steps(2);
-    // The document's own Save sits earlier in the tree than the editor's.
-    h.query_all_by_label("Save").rfind(|n| !n.accesskit_node().is_disabled()).expect("the editor's Save").click();
-    h.run_steps(3);
-    assert_eq!(texts(&h), ["The comment", "Right reply, reworded", "Accepted set by Ben"]);
-
-    // The locked reply keeps its comment too: deleting the comment would take it along.
-    card_options(&h).click();
-    h.run_steps(2);
-    assert!(h.get_by_label("Delete").accesskit_node().is_disabled(), "the comment of a locked reply isn't deleted");
-    h.key_press(egui::Key::Escape);
-    h.run_steps(2);
-
-    undo(&mut h);
-    h.run_steps(2);
-    undo(&mut h);
-    h.run_steps(3);
-    assert_eq!(texts(&h), all, "undo brings the reply and its answer back");
-    reply_row(&h, "Wrong reply");
-}
-
-// Contributor-original PDF: a comment and its replies A, B and C, in that `/Annots` order.
-const THREE_REPLIES: &[u8] = b"%PDF-1.7
-1 0 obj << /Type /Catalog /Pages 2 0 R >> endobj
-2 0 obj << /Type /Pages /Kids [3 0 R] /Count 1 >> endobj
-3 0 obj << /Type /Page /Parent 2 0 R /MediaBox [0 0 300 200] /Annots [4 0 R 5 0 R 6 0 R 7 0 R] >> endobj
-4 0 obj << /Type /Annot /Subtype /Text /Rect [20 140 40 160] /NM (note) /T (Ben) /Contents (The comment) >> endobj
-5 0 obj << /Type /Annot /Subtype /Text /Rect [20 140 40 160] /NM (a) /IRT 4 0 R /T (Cat) /Contents (Reply A) >> endobj
-6 0 obj << /Type /Annot /Subtype /Text /Rect [20 140 40 160] /NM (b) /IRT 4 0 R /T (Dan) /Contents (Reply B) >> endobj
-7 0 obj << /Type /Annot /Subtype /Text /Rect [20 140 40 160] /NM (c) /IRT 4 0 R /T (Eve) /Contents (Reply C) >> endobj
-trailer << /Root 1 0 R >>
-%%EOF";
-
-/// Opens the inline editor on the reply that shows `text`, from its "…" menu, and types `draft`
-/// into it without saving.
-fn draft_reply(h: &mut Harness<'static, MyAppApp>, text: &str, draft: &str) {
-    reply_options(h, text).click();
-    h.run_steps(2);
-    h.query_all_by_label("Edit").last().expect("the reply menu's Edit, after the toolbar tab").click();
-    h.run_steps(2);
-    let editor = h
-        .query_all_by(|n| n.role() == Role::MultilineTextInput && !n.is_hidden() && n.label().as_deref() == Some("Edit"))
-        .next()
-        .expect("reply editor");
-    editor.click();
-    h.run_steps(1);
-    h.key_press_modifiers(egui::Modifiers::COMMAND, egui::Key::A);
-    h.event(egui::Event::Text(draft.into()));
-    h.run_steps(2);
-}
-
-/// A reply's inline editor, left open with a draft, closes on Undo and on Redo. Either can put
-/// a reply back in its place or take one away, and the editor would have saved the draft over
-/// whichever reply took that place: reply A after delete → Undo, reply C after Redo.
-#[test]
-fn undo_and_redo_close_a_reply_editor_left_open() {
-    let mut h = harness_with_bytes(THREE_REPLIES.to_vec(), |app| {
-        app.set_option(&egui::Context::default(), "panel", "comments").unwrap();
-        app.views[0].session.comments.select_only((0, 0));
-    });
-    let texts = |h: &Harness<'static, MyAppApp>| -> Vec<String> { comments(h).iter().filter_map(|a| a.contents.clone()).collect() };
-    let all = ["The comment", "Reply A", "Reply B", "Reply C"];
-    assert_eq!(texts(&h), all);
-
-    draft_reply(&mut h, "Reply B", "B's draft");
-    reply_options(&h, "Reply A").click();
-    h.run_steps(2);
-    h.get_by_label("Delete").click();
-    h.run_steps(3);
-    assert_eq!(texts(&h), ["The comment", "Reply B", "Reply C"]);
-    assert_eq!(note(&h).as_deref(), Some("B's draft"), "the editor follows B up");
-    assert_eq!(h.state().views[0].session.comments.panel.editing.as_ref().map(|e| e.1), Some(1), "to the reply that took B's place");
-
-    undo(&mut h);
-    h.run_steps(3);
-    assert_eq!(texts(&h), all, "undo puts A back where B's editor now points");
-    assert_eq!(note(&h), None, "the editor closes on undo");
-    let edit_fields = |h: &Harness<'static, MyAppApp>| {
-        h.query_all_by(|n| n.role() == Role::MultilineTextInput && !n.is_hidden() && n.label().as_deref() == Some("Edit")).count()
-    };
-    assert_eq!(edit_fields(&h), 0, "no draft is left to save over A");
-    assert_eq!(h.query_all_by_label("Cancel").count(), 0, "the inline edit controls closed");
-
-    h.state_mut().views[0].session.comments.select_only((0, 0));
-    h.run_steps(2);
-    draft_reply(&mut h, "Reply B", "B's draft");
-    assert_eq!(note(&h).as_deref(), Some("B's draft"));
-    assert_eq!(h.state().views[0].session.comments.panel.editing.as_ref().map(|e| e.1), Some(2));
-    redo(&mut h);
-    h.run_steps(3);
-    assert_eq!(texts(&h), ["The comment", "Reply B", "Reply C"], "redo deletes A again, and C takes B's place");
-    assert_eq!(note(&h), None, "the editor closes on redo");
-    assert_eq!(edit_fields(&h), 0, "no draft is left to save over C");
-    assert_eq!(h.query_all_by_label("Cancel").count(), 0, "the inline edit controls closed");
-}
-
-// Contributor-original PDF. Page 1: an unnamed comment with a reply and a reply to that reply,
-// a Replace Text strikeout with its grouped caret, and a hidden status whose comment no page
-// lists. Page 2: an `/IRT` to the annotation itself, to an annotation no page lists (object 11),
-// to a pop-up, to a link and to a form field, and two annotations whose `/IRT`s point at each other.
-const THREAD_EDGES: &[u8] = b"%PDF-1.7
-1 0 obj << /Type /Catalog /Pages 2 0 R >> endobj
-2 0 obj << /Type /Pages /Kids [3 0 R 4 0 R] /Count 2 >> endobj
-3 0 obj << /Type /Page /Parent 2 0 R /MediaBox [0 0 300 200] /Annots [5 0 R 6 0 R 7 0 R 8 0 R 9 0 R 19 0 R] >> endobj
-4 0 obj << /Type /Page /Parent 2 0 R /MediaBox [0 0 300 200] /Annots [10 0 R 12 0 R 13 0 R 14 0 R 15 0 R 16 0 R 17 0 R 18 0 R 20 0 R 21 0 R] >> endobj
-5 0 obj << /Type /Annot /Subtype /Text /Rect [20 160 40 180] /T (Alpha) /Contents (Unnamed parent) >> endobj
-6 0 obj << /Type /Annot /Subtype /Text /Rect [20 160 40 180] /IRT 5 0 R /T (Beta) /Contents (Direct reply) >> endobj
-7 0 obj << /Type /Annot /Subtype /Text /Rect [20 160 40 180] /IRT 6 0 R /T (Gamma) /Contents (Reply to the reply) >> endobj
-8 0 obj << /Type /Annot /Subtype /StrikeOut /Rect [60 100 160 112] /IT /StrikeOutTextEdit /T (Alpha) /Contents (Struck words) >> endobj
-9 0 obj << /Type /Annot /Subtype /Caret /Rect [158 96 166 104] /IRT 8 0 R /RT /Group /T (Alpha) /Contents (Replacement words) >> endobj
-10 0 obj << /Type /Annot /Subtype /Text /Rect [20 160 40 180] /IRT 10 0 R /T (Delta) /Contents (Points at itself) >> endobj
-11 0 obj << /Type /Annot /Subtype /Text /Rect [20 120 40 140] /T (Nobody) /Contents (Listed on no page) >> endobj
-12 0 obj << /Type /Annot /Subtype /Text /Rect [20 120 40 140] /IRT 11 0 R /T (Delta) /Contents (Points at an unlisted note) >> endobj
-13 0 obj << /Type /Annot /Subtype /Popup /Rect [120 100 280 180] >> endobj
-14 0 obj << /Type /Annot /Subtype /Text /Rect [20 80 40 100] /IRT 13 0 R /T (Delta) /Contents (Points at a pop-up) >> endobj
-15 0 obj << /Type /Annot /Subtype /Link /Rect [200 20 260 40] /Border [0 0 0] /Dest [3 0 R /Fit] >> endobj
-16 0 obj << /Type /Annot /Subtype /Widget /FT /Tx /T (field) /Rect [200 60 260 80] >> endobj
-17 0 obj << /Type /Annot /Subtype /Text /Rect [20 50 40 70] /IRT 15 0 R /T (Delta) /Contents (Points at a link) >> endobj
-18 0 obj << /Type /Annot /Subtype /Text /Rect [20 20 40 40] /IRT 16 0 R /T (Delta) /Contents (Points at a form field) >> endobj
-19 0 obj << /Type /Annot /Subtype /Text /Rect [240 20 260 40] /F 30 /IRT 11 0 R /T (Delta) /StateModel /Review /State /Accepted /Contents (Stray status) >> endobj
-20 0 obj << /Type /Annot /Subtype /Text /Rect [60 20 80 40] /IRT 21 0 R /T (Delta) /Contents (Loop one) >> endobj
-21 0 obj << /Type /Annot /Subtype /Text /Rect [90 20 110 40] /IRT 20 0 R /T (Delta) /Contents (Loop two) >> endobj
-trailer << /Root 1 0 R >>
-%%EOF";
-
-#[test]
-fn replies_that_lead_nowhere_stay_comments_and_deeper_replies_join_their_thread() {
-    let mut h = harness_with_size(THREAD_EDGES.to_vec(), egui::vec2(1400.0, 2000.0), |app| {
-        app.set_option(&egui::Context::default(), "panel", "comments").unwrap();
-        app.set_option(&egui::Context::default(), "quick", "select").unwrap();
-    });
-    // An `/IRT` that reaches no listed comment leaves its annotation a comment of its own,
-    // rather than a reply shown nowhere.
-    // Links, form widgets and pop-ups are never parents: neither reader lists them as comments.
-    for orphan in
-        ["Points at itself", "Points at an unlisted note", "Points at a pop-up", "Points at a link", "Points at a form field", "Loop one", "Loop two"]
-    {
-        // The panel names a card or reply row by its author, text and date.
-        assert!(h.get_by_label_contains(orphan).rect().top() > h.get_by_label("Page 2, 7").rect().top(), "{orphan}");
-    }
-    // A reply to a reply joins the thread of the comment it starts from, also when that comment
-    // has no /NM.
-    let (parent, direct, deeper) =
-        (h.get_by_label_contains("Unnamed parent"), h.get_by_label_contains("Direct reply"), h.get_by_label_contains("Reply to the reply"));
-    assert!(parent.rect().top() < direct.rect().top() && direct.rect().top() < deeper.rect().top());
-    assert!(deeper.rect().top() < h.get_by_label_contains("Struck words").rect().top(), "under its own thread");
-    // Comments: the unnamed parent, the strikeout and the seven on page 2. Replies: the two
-    // replies, not the Replace Text caret grouped with its strikeout (F-86).
-    assert!(h.query_all_by_label("Comments").count() >= 1, "the panel title shows");
-    assert!(h.query_all_by_label("9").count() >= 1, "the count shows");
-    h.get_by_label("2 replies");
-    // A status whose comment no page lists is not a comment: no card, and nothing to pick on the
-    // page where it sits.
-    assert_eq!(h.query_all_by_label_contains("Stray status").count(), 0);
-    click_pt(&mut h, (250.0, 30.0));
-    assert!(h.state().views[0].session.comments.selection().is_empty());
-}
-
-/// The arrow keys move a comment, not a reply: also not a reply to a comment with no `/NM`.
-#[test]
-fn arrow_keys_leave_a_reply_to_an_unnamed_comment_where_it_is() {
-    let mut h = harness_with_bytes(THREAD_EDGES.to_vec(), |app| app.set_option(&egui::Context::default(), "quick", "select").unwrap());
-    let rect = |h: &Harness<'static, MyAppApp>, text: &str| comments(h).into_iter().find(|a| a.contents.as_deref() == Some(text)).unwrap().rect;
-    let (reply, parent) = (rect(&h, "Direct reply"), rect(&h, "Unnamed parent"));
-    h.state_mut().views[0].session.comments.select_only((0, 1));
-    h.key_press(egui::Key::ArrowRight);
-    h.run_steps(3);
-    assert_eq!(rect(&h, "Direct reply"), reply, "the reply stays");
-    h.state_mut().views[0].session.comments.select_only((0, 0));
-    h.key_press(egui::Key::ArrowRight);
-    h.run_steps(3);
-    assert_ne!(rect(&h, "Unnamed parent"), parent, "its comment moves");
-}
-
-// Contributor-original PDF: a comment, a reply, and a checkmark and a status set on the reply.
-const CHECKED_REPLY: &[u8] = b"%PDF-1.7
-1 0 obj << /Type /Catalog /Pages 2 0 R >> endobj
-2 0 obj << /Type /Pages /Kids [3 0 R] /Count 1 >> endobj
-3 0 obj << /Type /Page /Parent 2 0 R /MediaBox [0 0 300 200] /Annots [4 0 R 5 0 R 6 0 R 7 0 R] >> endobj
-4 0 obj << /Type /Annot /Subtype /Text /Rect [100 100 120 120] /T (Alpha) /Contents (Unchecked comment) >> endobj
-5 0 obj << /Type /Annot /Subtype /Text /Rect [100 60 120 80] /IRT 4 0 R /T (Beta) /Contents (Checked reply) >> endobj
-6 0 obj << /Type /Annot /Subtype /Text /Rect [100 60 120 80] /IRT 5 0 R /T (Beta) /StateModel /Marked /State /Marked >> endobj
-7 0 obj << /Type /Annot /Subtype /Text /Rect [100 60 120 80] /IRT 5 0 R /T (Beta) /StateModel /Review /State /Accepted >> endobj
-trailer << /Root 1 0 R >>
-%%EOF";
-
-/// A checkmark or status belongs to the annotation its `/IRT` names (ISO 32000-2 §12.5.6.2): one
-/// set on a reply doesn't mark the comment, on its card or in the page's menu.
-#[test]
-fn a_checkmark_on_a_reply_does_not_mark_its_comment() {
-    let mut h = harness_with_bytes(CHECKED_REPLY.to_vec(), |app| {
-        app.set_option(&egui::Context::default(), "panel", "comments").unwrap();
-        app.set_option(&egui::Context::default(), "quick", "select").unwrap();
-    });
-    click_pt(&mut h, (110.0, 110.0));
-    assert_eq!(h.state().views[0].session.comments.selection(), vec![(0, 0)], "the comment is selected");
-    reply_row(&h, "Checked reply");
-    h.get_by_label("Mark with checkmark"); // The card's checkmark.
-    assert_eq!(h.query_all_by_label("Accepted").count(), 0, "no status badge");
-    let p = at(&h, 110.0, 110.0);
-    h.hover_at(p);
-    h.run_steps(1);
-    h.event(egui::Event::PointerButton { pos: p, button: egui::PointerButton::Secondary, pressed: true, modifiers: Default::default() });
-    h.event(egui::Event::PointerButton { pos: p, button: egui::PointerButton::Secondary, pressed: false, modifiers: Default::default() });
-    h.run_steps(3);
-    h.get_by_label("Copy text"); // The page's menu is open.
-    assert_eq!(h.query_all_by_label("Remove checkmark").count(), 0);
-    assert_eq!(h.query_all_by_label("Mark with checkmark").count(), 2, "the card and the page's menu");
-}
-
-#[test]
-fn the_panel_reveals_edits_and_reopens_a_late_thread_without_changing_its_replies() {
-    let mut h = harness_with_bytes(REVIEW_FIXTURE.to_vec(), |app| {
-        app.set_option(&egui::Context::default(), "panel", "comments").unwrap();
-        app.views[0].session.comments.panel.collapsed_pages = vec![0, 1];
-    });
-    // The panel names a card or reply row by its author, text and date.
-    assert_eq!(h.query_all_by_label_contains("Late root").count(), 0);
-    h.state_mut().views[0].session.comments.select_only((1, 0));
-    h.state_mut().views[0].session.comments.reveal = true;
-    h.run_steps(4);
-    h.get_by_label_contains("Late root");
-    h.get_by_label_contains("Late thread reply");
-    assert_eq!(h.state().views[0].session.comments.panel.collapsed_pages, vec![0]);
-    card_options(&h).click();
-    h.run_steps(2);
-    h.query_all_by_label("Edit").last().expect("comment menu edit, after the toolbar tab").click();
-    h.run_steps(2);
-    let editor = h
-        .query_all_by(|n| n.role() == egui::accesskit::Role::MultilineTextInput && !n.is_hidden() && n.label().as_deref() == Some("Edit"))
-        .next()
-        .expect("note editor");
-    let editor_bottom = editor.rect().bottom();
-    editor.click();
-    h.run_steps(1);
-    h.key_press_modifiers(egui::Modifiers::COMMAND, egui::Key::A);
-    h.event(egui::Event::Text("Late root edited exactly".into()));
-    h.run_steps(2);
-    // The Comments panel's inline editor commits with its own Save button right beneath the Edit field.
-    h.query_all_by_role_and_label(Role::Button, "Save")
-        .filter(|n| n.rect().top() >= editor_bottom - 2.0)
-        .min_by(|a, b| a.rect().top().total_cmp(&b.rect().top()))
-        .expect("inline edit Post button")
-        .click();
-    h.run_steps(3);
-    assert_eq!(h.state().views[0].session.comments.selection(), vec![(1, 0)]);
-    let before = comments(&h);
-    let late = before.iter().find(|a| a.name.as_deref() == Some("late")).unwrap();
-    assert_eq!(late.contents.as_deref(), Some("Late root edited exactly"));
-    let id = h.state().views[0].id;
-    let saved = h.state().session.save_bytes(id).unwrap().as_ref().clone();
-    let mut reopened = harness_with_bytes(saved, |app| {
-        app.set_option(&egui::Context::default(), "panel", "comments").unwrap();
-        app.views[0].session.comments.panel.search = "late thread reply".into();
-        app.views[0].session.comments.panel.search_open = true;
-    });
-    // The panel names a card by its author, text and date.
-    h.get_by_label_contains("Late root edited exactly");
-    reopened.get_by_label_contains("Late root edited exactly");
-    reply_row(&reopened, "Late thread reply");
-    assert_eq!(reopened.query_all_by_label_contains("First root").count(), 0);
-    let after = comments(&reopened);
-    assert_eq!(after.len(), before.len());
-    for (original, saved) in before.iter().zip(&after) {
-        assert_eq!(
-            (&saved.name, &saved.contents, &saved.in_reply_to, &saved.state),
-            (&original.name, &original.contents, &original.in_reply_to, &original.state)
-        );
-    }
-    assert_eq!(after.iter().find(|a| a.name.as_deref() == Some("late-reply")).unwrap().in_reply_to.as_deref(), Some("late"));
-    reopened.state_mut().views[0].session.comments.panel.sort = CommentSort::Author;
-    reopened.run_steps(2);
-    reopened.get_by_label("Delta, 1"); // The author group (F-86: heading includes count).
-    reopened.get_by_label_contains("Delta: Late root edited exactly"); // And its card, still shown after sorting.
-}
-
 /// A page with one rectangle comment ("Reviewed"), the Comments panel open and nothing selected.
 fn flatten_harness() -> Harness<'static, MyAppApp> {
     let mut h = harness(|app| {
@@ -2385,13 +1397,13 @@ fn right_click_pt(h: &mut Harness<'static, MyAppApp>, p: (f32, f32)) {
     h.run_steps(3);
 }
 
-/// Row of `panel_and_card_actions_become_engine_edits`: the panel's "…" menu flattens the
-/// comments into the page, and one undo step brings them back.
-fn flatten_from_the_panel_menu_row() {
+/// The panel's "…" menu flattens the drawings into the page, and one undo step brings them back.
+#[test]
+fn flatten_from_the_panel_menu() {
     let mut h = flatten_harness();
-    h.get_by_label("More options").click();
+    h.get_by_label("Panel Menu").click();
     h.run_steps(2);
-    h.get_by_label("Flatten comments").click();
+    h.get_by_label("Flatten drawings").click();
     h.run_steps(4);
     assert!(comments(&h).is_empty(), "the panel's menu flattens the comments into the page");
     undo(&mut h);
@@ -2400,70 +1412,7 @@ fn flatten_from_the_panel_menu_row() {
 }
 
 #[test]
-fn comments_take_checkmarks_lock_hide_and_summarize() {
-    let (mut h, clipboard) = harness_copying(|app| {
-        app.set_option(&egui::Context::default(), "panel", "comments").unwrap();
-        app.set_option(&egui::Context::default(), "quick", "square").unwrap();
-    });
-    drag_pt(&mut h, (40.0, 100.0), (140.0, 40.0));
-    h.set_option("quick", "select").unwrap();
-    h.run_steps(2);
-    assert_eq!(h.state().views[0].session.comments.selection(), vec![(0, 0)], "the new comment is selected");
-    // The card's checkmark.
-    h.get_by_label("Mark with checkmark").click();
-    h.run_steps(3);
-    assert!(comments(&h).iter().any(|a| a.state.as_deref() == Some("Marked")));
-    h.get_by_role_and_label(Role::Button, "Remove checkmark");
-
-    // "…" ▸ Copy text puts the comment's text on the clipboard.
-    let ctx_h = h.ctx.clone();
-    h.state_mut().apply_edit(&ctx_h, myapp_engine::Edit::SetAnnotationContents { page: 0, index: 0, text: "Copy me".into() });
-    h.run_steps(2);
-    h.get_by_label("More").click();
-    h.run_steps(2);
-    h.get_by_label("Copy text").click();
-    h.run_steps(4);
-    assert_eq!(clipboard.copied().as_deref(), Some("Copy me"), "the text is copied");
-
-    // Properties ▸ Locked.
-    open_comment_props(&mut h, 0, 0);
-    h.run_steps(2);
-    set_prop(&mut h, "locked", FieldValue::Bool(true));
-    accept_props(&mut h);
-    assert!(comments(&h)[0].locked);
-    h.key_press(egui::Key::Delete);
-    h.run_steps(3);
-    assert!(comments(&h).iter().any(|a| a.in_reply_to.is_none()), "a locked comment isn't deleted");
-
-    // "…" ▸ Hide all comments, then Show all comments.
-    h.get_by_label("More options").click();
-    h.run_steps(2);
-    h.get_by_label("Hide all comments").click();
-    h.run_steps(2);
-    let s = h.state();
-    assert!(s.session.get(s.views[0].id).unwrap().comments_hidden());
-    h.get_by_label("More options").click();
-    h.run_steps(2);
-    h.get_by_label("Show all comments").click();
-    h.run_steps(2);
-    let s = h.state();
-    assert!(!s.session.get(s.views[0].id).unwrap().comments_hidden());
-
-    // "…" ▸ Create PDF comment summary.
-    h.get_by_label("More options").click();
-    h.run_steps(2);
-    h.get_by_label("Create PDF comment summary…").click();
-    h.run_steps(2);
-    h.get_by_role_and_label(Role::Dialog, "Summarize Options");
-    h.get_by_label("Create PDF Comment Summary").click();
-    h.run_steps(3);
-    let s = h.state();
-    assert_eq!(s.views.len(), 2);
-    assert!(s.session.get(s.views[1].id).unwrap().name.starts_with("Summary of comments on text"));
-}
-
-#[test]
-fn polygons_clouds_connected_lines_callouts_and_inserted_text() {
+fn polygons_clouds_connected_lines_and_callouts() {
     let mut h = visible_page_harness(|app| app.set_option(&egui::Context::default(), "quick", "polygon").unwrap());
     // Polygon: click the corners, Enter finishes.
     for p in [(40.0, 40.0), (120.0, 40.0), (80.0, 110.0)] {
@@ -2498,7 +1447,7 @@ fn polygons_clouds_connected_lines_callouts_and_inserted_text() {
     assert!(h.state().views[0].session.comments.composer.is_some(), "the composer opened");
     field(&h, "Type text").type_text("Why?");
     h.run_steps(2);
-    h.get_by_label("Post").click();
+    h.get_by_label("Add to page").click();
     h.run_steps(3);
     let callout = comments(&h).into_iter().find(|a| a.subtype == "FreeText").expect("a callout");
     assert_eq!(callout.contents.as_deref(), Some("Why?"));
@@ -2507,15 +1456,6 @@ fn polygons_clouds_connected_lines_callouts_and_inserted_text() {
     let (tb, knee) = (callout.text_box.expect("a text box"), callout.points[1]);
     assert!((knee[0] - (tb[0] - 12.0)).abs() < 0.01 && (knee[1] - (tb[1] + tb[3]) / 2.0).abs() < 0.01, "{tb:?} {knee:?}");
 
-    // Insert text at a click.
-    h.set_option("quick", "caret").unwrap();
-    click_pt(&mut h, (95.0, 150.0));
-    field(&h, "Text to insert").type_text("very ");
-    h.run_steps(2);
-    h.get_by_label("Post").click();
-    h.run_steps(3);
-    let caret = comments(&h).into_iter().find(|a| a.subtype == "Caret").expect("a caret");
-    assert_eq!(caret.contents.as_deref(), Some("very"));
     assert_eq!(h.state().quick_tool, QuickTool::Select);
 }
 
@@ -2557,107 +1497,6 @@ fn a_wrong_polygon_point_is_taken_back_with_backspace_or_undo() {
 }
 
 #[test]
-fn inserted_text_snaps_to_the_gap_between_characters_on_the_baseline() {
-    let mut h = harness(|app| app.set_option(&egui::Context::default(), "quick", "caret").unwrap());
-    // "The quick brown fox", Helvetica 14 pt from x = 20 on the baseline y = 150. With the
-    // standard-14 widths "The quick b" ends at 92.366 and "r" (333/1000 em) at 97.028, so a click
-    // in the right half of "r", above the baseline, puts the tip between "r" and "o".
-    click_pt(&mut h, (95.5, 155.0));
-    field(&h, "Text to insert").type_text("x");
-    h.run_steps(2);
-    h.get_by_label("Post").click();
-    h.run_steps(3);
-    let caret = comments(&h).into_iter().find(|a| a.subtype == "Caret").expect("a caret");
-    let [x0, y0, x1, y1] = caret.rect;
-    assert!(((x0 + x1) / 2.0 - 97.03).abs() < 0.3, "tip at the r|o gap: {:?}", caret.rect);
-    assert!((y1 - 150.0).abs() < 0.3, "tip on the baseline: {:?}", caret.rect);
-    assert!((y1 - y0 - 7.0).abs() < 0.3, "half the 14 pt em: {:?}", caret.rect);
-
-    // Away from the text the caret stays where the click was, at its default size.
-    h.set_option("quick", "caret").unwrap();
-    click_pt(&mut h, (200.0, 60.0));
-    field(&h, "Text to insert").type_text("y");
-    h.run_steps(2);
-    h.get_by_label("Post").click();
-    h.run_steps(3);
-    let away = comments(&h).into_iter().find(|a| a.subtype == "Caret" && a.contents.as_deref() == Some("y")).expect("a second caret");
-    let [x0, y0, x1, y1] = away.rect;
-    assert!(((x0 + x1) / 2.0 - 200.0).abs() < 1.0 && (y1 - 60.0).abs() < 1.0 && (y1 - y0 - 8.0).abs() < 0.3, "{:?}", away.rect);
-}
-
-/// ISO 32000-2 §12.5.6.3 and Table 174: a comment shows each reviewer's latest status, with
-/// their name, and a status set back to None stays shown; a checkmark shows only for the
-/// reviewer who set it.
-#[test]
-fn the_panel_shows_each_reviewers_status_and_only_my_checkmark() {
-    let mut h = harness(|app| {
-        app.set_option(&egui::Context::default(), "panel", "comments").unwrap();
-        app.set_option(&egui::Context::default(), "quick", "square").unwrap();
-    });
-    drag_pt(&mut h, (40.0, 100.0), (140.0, 40.0));
-    h.set_option("quick", "select").unwrap();
-    let me = h.state().comment_prefs.author.clone();
-    let other = format!("{me} (other)");
-    for (state, author) in [
-        (myapp_engine::ReviewState::Accepted, "Bob"),
-        (myapp_engine::ReviewState::Completed, "Carol"),
-        (myapp_engine::ReviewState::Rejected, "Bob"),
-        (myapp_engine::ReviewState::Completed, "Dan"),
-        (myapp_engine::ReviewState::None, "Dan"),
-    ] {
-        let ctx_h = h.ctx.clone();
-        h.state_mut().apply_edit(&ctx_h, myapp_engine::Edit::SetAnnotationStatus { page: 0, index: 0, state, author: author.into() });
-    }
-    let ctx_h = h.ctx.clone();
-    h.state_mut().apply_edit(&ctx_h, myapp_engine::Edit::MarkAnnotation { page: 0, index: 0, marked: true, author: other.clone() });
-    h.state_mut().views[0].session.comments.select_only((0, 0));
-    h.run_steps(2);
-    h.get_by_label("Bob: Rejected");
-    h.get_by_label("Carol: Completed");
-    h.get_by_label("Dan: None");
-    assert_eq!(h.query_all_by_label("Bob: Accepted").count(), 0, "only Bob's latest");
-    assert!(h.query_all_by_label("Remove checkmark").next().is_none(), "another reviewer's checkmark isn't mine");
-    h.get_by_label("Mark with checkmark");
-
-    // Filters: a comment stays while any reviewer's status is shown; one nobody set a status on
-    // counts as None; the checkmark filter goes by my checkmark only.
-    h.set_option("quick", "circle").unwrap();
-    drag_pt(&mut h, (160.0, 100.0), (260.0, 40.0));
-    h.set_option("quick", "select").unwrap();
-    h.state_mut().views[0].session.comments.clear_selection();
-    // The panel names a card by its author and text: each shape gets a text to tell its card by.
-    let oval = comments(&h).iter().find(|a| a.subtype == "Circle").map(|a| a.index).expect("the oval");
-    for (index, text) in [(0, "The rectangle"), (oval, "The oval")] {
-        let ctx_h = h.ctx.clone();
-        h.state_mut().apply_edit(&ctx_h, myapp_engine::Edit::SetAnnotationContents { page: 0, index, text: text.into() });
-    }
-    h.run_steps(2);
-    let cards =
-        |h: &Harness<'static, MyAppApp>| (h.query_all_by_label_contains("The rectangle").count(), h.query_all_by_label_contains("The oval").count());
-    assert_eq!(cards(&h), (1, 1), "both cards show");
-    let shown = cards(&h);
-    h.state_mut().views[0].session.comments.panel.filter.hidden_statuses = vec![ReviewStatus::Rejected];
-    h.run_steps(2);
-    assert_eq!(cards(&h), shown, "Carol's and Dan's statuses still show the rectangle");
-    h.state_mut().views[0].session.comments.panel.filter.hidden_statuses = vec![ReviewStatus::None];
-    h.run_steps(2);
-    assert_eq!(cards(&h), (shown.0, shown.1 - 1), "the oval has no status, so it counts as None");
-    h.state_mut().views[0].session.comments.panel.filter.hidden_statuses = vec![ReviewStatus::Rejected, ReviewStatus::Completed, ReviewStatus::None];
-    h.run_steps(2);
-    assert_eq!(cards(&h), (shown.0 - 1, shown.1 - 1), "every status hidden");
-    h.state_mut().views[0].session.comments.panel.filter.hidden_statuses.clear();
-    h.state_mut().views[0].session.comments.panel.filter.hidden_checks = vec![true];
-    h.run_steps(2);
-    assert_eq!(cards(&h), shown, "another reviewer's checkmark isn't mine");
-
-    h.state_mut().views[0].session.comments.panel.filter.hidden_checks.clear();
-    h.state_mut().views[0].session.comments.select_only((0, 0));
-    h.state_mut().comment_prefs.author = other;
-    h.run_steps(2);
-    h.get_by_label("Remove checkmark");
-}
-
-#[test]
 fn make_current_properties_default() {
     let mut h = harness(|app| {
         app.set_option(&egui::Context::default(), "panel", "comments").unwrap();
@@ -2678,9 +1517,9 @@ fn make_current_properties_default() {
         },
     );
     h.run_steps(2);
-    h.get_by_label("More").click();
+    h.get_by_role_and_label(Role::TreeItem, "Rectangle").click_secondary();
     h.run_steps(2);
-    h.get_by_label("Make Current Properties Default").click();
+    h.get_by_role_and_label(Role::MenuItem, "Make Current Properties Default").click();
     h.run_steps(3);
     let st = h.state().comment_prefs.style(myapp_ui_egui::comments::CommentTool::Rectangle);
     assert_eq!((st.color, st.opacity, st.width), ([0.0, 0.47, 0.84], 0.5, 5.0));
@@ -2864,9 +1703,9 @@ fn an_arrows_default_does_not_restyle_lines() {
         },
     );
     h.run_steps(2);
-    h.get_by_label("More").click();
+    h.get_by_role_and_label(Role::TreeItem, "Line").click_secondary();
     h.run_steps(2);
-    h.get_by_label("Make Current Properties Default").click();
+    h.get_by_role_and_label(Role::MenuItem, "Make Current Properties Default").click();
     h.run_steps(3);
     let arrow = h.state().comment_prefs.style(CommentTool::Arrow);
     let line = h.state().comment_prefs.style(CommentTool::Line);
@@ -2907,79 +1746,6 @@ fn highlighting_an_area_off_the_text() {
     };
     drag(&mut h, a, b);
     assert_eq!(comments(&h).len(), 2);
-}
-
-/// A Replace Text proposal is picked by its strikeout too, not only by its small caret: the
-/// strikeout is grouped under the caret (`/RT /Group`), and a click on it selects the caret, the
-/// proposal, so it can be deleted or restyled from either part.
-#[test]
-fn clicking_a_replace_text_strikeout_selects_the_proposal() {
-    let pdf = b"%PDF-1.7
-1 0 obj << /Type /Catalog /Pages 2 0 R >> endobj
-2 0 obj << /Type /Pages /Kids [3 0 R] /Count 1 >> endobj
-3 0 obj << /Type /Page /Parent 2 0 R /MediaBox [0 0 300 200] /Annots [5 0 R 4 0 R] >> endobj
-4 0 obj << /Type /Annot /Subtype /Caret /Rect [135 95 145 105] /C [0 0 1] /T (Bob) /IT /Replace /Contents (slow red) >> endobj
-5 0 obj << /Type /Annot /Subtype /StrikeOut /Rect [40 100 130 120] /QuadPoints [40 120 130 120 40 100 130 100] /C [1 0 0] /T (Bob) /IT /StrikeOutTextEdit /IRT 4 0 R /RT /Group >> endobj
-trailer << /Root 1 0 R >>
-%%EOF";
-    let mut h = harness(move |app| {
-        app.open_bytes(&egui::Context::default(), "replace.pdf", None, pdf.to_vec()).expect("opens");
-        app.close_tab(0);
-    });
-    h.run_steps(6);
-    let caret = comments(&h).into_iter().find(|a| a.subtype == "Caret").expect("the caret");
-    let p = at(&h, 70.0, 110.0);
-    click(&mut h, p);
-    assert_eq!(h.state().views[0].session.comments.selection(), vec![(caret.page, caret.index)], "the strikeout picks the proposal");
-    // Review on #5689 (CodeRabbit): a drag from the strikeout, or from the caret, moves neither:
-    // the proposal lies on the text it replaces, and the caret alone would leave the strikeout.
-    let caret_at = at(&h, 140.0, 100.0);
-    for from in [p, caret_at] {
-        drag(&mut h, from, from + egui::vec2(60.0, 40.0));
-        h.run_steps(3);
-        let now = comments(&h).into_iter().find(|a| a.subtype == "Caret").expect("the caret");
-        assert_eq!(now.rect, caret.rect, "the caret stays on the text");
-    }
-    assert_eq!(h.state().session.get(h.state().views[0].id).unwrap().can_undo(), None, "nothing was moved");
-}
-
-#[test]
-fn replacing_text_strikes_it_and_adds_a_caret() {
-    let mut h = harness(|app| app.set_option(&egui::Context::default(), "quick", "replace").unwrap());
-    // Review on #5689 (CodeRabbit): both parts take the Replace text tool's style.
-    h.state_mut().comment_prefs.set_color(myapp_ui_egui::comments::CommentTool::ReplaceText, [0.1, 0.6, 0.2]);
-    drag_pt(&mut h, (20.0, 155.0), (120.0, 155.0));
-    assert!(h.state().views[0].session.comments.composer.is_some(), "the composer asks for the replacement");
-    field(&h, "Replacement text").type_text("slow red");
-    h.run_steps(2);
-    h.get_by_label("Post").click();
-    h.run_steps(3);
-    let c = comments(&h);
-    let strike = c.iter().find(|a| a.subtype == "StrikeOut").expect("a strikeout");
-    let caret = c.iter().find(|a| a.subtype == "Caret").expect("a caret");
-    assert_eq!(caret.contents.as_deref(), Some("slow red"));
-    assert_eq!((strike.color, caret.color), (Some([0.1, 0.6, 0.2]), Some([0.1, 0.6, 0.2])), "one style for the proposal");
-    // The caret is the group's primary, the strikeout its `/RT /Group` subordinate (ISO 32000-2 §12.5.6.2).
-    assert_eq!(strike.in_reply_to, caret.name, "the strikeout is grouped with the caret");
-    assert!(strike.is_group_member() && !caret.grouped && !caret.is_reply());
-    assert_eq!(h.state().session.get(h.state().views[0].id).unwrap().can_undo(), Some("Replace text"));
-    assert_eq!(h.state().quick_tool, QuickTool::Select);
-    // Both members are the Replace text tool's, not Strikethrough's or Insert text's (#3947), so
-    // Make Current Properties Default updates the Replace text tool.
-    assert_eq!(myapp_ui_egui::comments::tool_for(strike), Some(myapp_ui_egui::comments::CommentTool::ReplaceText));
-    assert_eq!(myapp_ui_egui::comments::tool_for(caret), Some(myapp_ui_egui::comments::CommentTool::ReplaceText));
-    // The panel's card is the caret's, the group's primary: it shows the replacement, and
-    // nothing is named Strikethrough.
-    h.set_option("panel", "comments").unwrap();
-    h.run_steps(3);
-    // One card, the caret's, showing the replacement text; sorted by type, its group is named
-    // Replace text (not Insert text, and no Strikethrough).
-    assert_eq!(h.query_all_by_label_contains("slow red").count(), 1, "one comment with the replacement text");
-    h.state_mut().views[0].session.comments.panel.sort = CommentSort::Type;
-    h.run_steps(3);
-    assert!(h.query_by_label("Replace text, 1").is_some(), "the panel names the comment Replace text");
-    assert!(h.query_by_label_contains("Insert text").is_none(), "not Insert text");
-    assert!(h.query_by_label_contains("Strikethrough").is_none(), "not Strikethrough");
 }
 
 #[test]
@@ -3091,23 +1857,7 @@ fn attachment_page_menu_row() {
     click_pt(&mut h, (110.0, 112.0));
     assert_eq!(h.state().views[0].session.comments.selection(), vec![(0, 0)], "the attachment comment is selected");
     right_click_pt(&mut h, (110.0, 112.0));
-    h.get_by_label("Copy text");
     // The Attachments panel is closed, so these items can only come from the comment's menu.
-    h.get_by_label("Save attachment…");
-    h.get_by_label("Open in a new tab").click();
-    h.run_steps(4);
-    assert_eq!(open_tab_names(&h), ["annexed.pdf", "inner.pdf"]);
-}
-
-/// Row of `panel_and_card_actions_become_engine_edits`: a card's "…" menu on an attachment
-/// comment opens its file in a new tab.
-fn attachment_card_menu_row() {
-    let mut h = attachment_harness(|app| app.set_option(&egui::Context::default(), "panel", "comments").unwrap());
-    h.state_mut().views[0].session.comments.select_only((0, 0));
-    h.run_steps(2);
-    h.get_by_label("More").click();
-    h.run_steps(2);
-    h.get_by_label("Copy text");
     h.get_by_label("Save attachment…");
     h.get_by_label("Open in a new tab").click();
     h.run_steps(4);
@@ -3152,74 +1902,6 @@ fn the_eraser_rubs_as_wide_as_its_thickness_setting() {
     assert_eq!(stroke_near(12.0), 0, "the largest rubs the drawing out");
 }
 
-#[test]
-fn hovering_a_comment_shows_its_author_and_text() {
-    // A square comment by Ada over the first page's text.
-    let pdf = String::from_utf8_lossy(TEXT_FIXTURE).replace("/Contents 5 0 R /Resources", "/Contents 5 0 R /Annots [8 0 R] /Resources").replace(
-        "trailer",
-        "8 0 obj << /Type /Annot /Subtype /Square /Rect [50 50 150 120] /C [1 0 0] /T (Ada) /Contents (Check this figure) >> endobj\ntrailer",
-    );
-    let mut h = Harness::builder().with_size(egui::vec2(1400.0, 900.0)).build_eframe(move |cc| {
-        crate::support::install_runtime(&cc.egui_ctx);
-        {
-            let mut app = crate::control::new_app();
-            app.set_option(&egui::Context::default(), "language", "en").unwrap();
-            app.open_bytes(&egui::Context::default(), "hover.pdf", None, pdf.into_bytes()).expect("opens");
-            app.set_option(&egui::Context::default(), "left", "closed").unwrap();
-            // No Comments panel: the comment's text should only appear in the hover popup.
-            app.set_option(&egui::Context::default(), "panel", "none").unwrap();
-            app
-        }
-    });
-    h.run_steps(4);
-    crate::support::settle(&mut h);
-    assert!(h.query_by_label_contains("Check this figure").is_none(), "no popup before hovering");
-    let p = at(&h, 100.0, 85.0);
-    h.hover_at(p);
-    h.run_steps(3);
-    h.get_by_label_contains("Check this figure");
-    h.get_by_label_contains("Ada");
-    // The tip is drawn above every window. A dialog must hide it, or the author floats over the dialog.
-    h.set_option("dialog", "shortcuts").unwrap();
-    h.hover_at(p);
-    h.run_steps(3);
-    assert!(h.query_by_label_contains("Check this figure").is_none(), "a dialog covers the page hover");
-}
-
-#[test]
-fn preference_hides_author_only_highlight_hover_previews() {
-    // A highlight annotation with author Ada and empty contents over the first page.
-    let pdf = String::from_utf8_lossy(TEXT_FIXTURE).replace("/Contents 5 0 R /Resources", "/Contents 5 0 R /Annots [8 0 R] /Resources").replace(
-        "trailer",
-        "8 0 obj << /Type /Annot /Subtype /Highlight /Rect [50 50 150 120] /C [1 1 0] /T (Ada) /QuadPoints [50 120 150 120 50 50 150 50] >> endobj\ntrailer",
-    );
-    let mut h = Harness::builder().with_size(egui::vec2(1400.0, 900.0)).build_eframe(move |cc| {
-        crate::support::install_runtime(&cc.egui_ctx);
-        {
-            let mut app = crate::control::new_app();
-            app.set_option(&egui::Context::default(), "language", "en").unwrap();
-            app.open_bytes(&egui::Context::default(), "highlight_hover.pdf", None, pdf.into_bytes()).expect("opens");
-            app.set_option(&egui::Context::default(), "left", "closed").unwrap();
-            app.set_option(&egui::Context::default(), "panel", "none").unwrap();
-            app
-        }
-    });
-    h.run_steps(4);
-    crate::support::settle(&mut h);
-
-    let p = at(&h, 100.0, 85.0);
-    // By default, author-only hover is shown.
-    h.hover_at(p);
-    h.run_steps(3);
-    h.get_by_label("Ada");
-
-    // Enabling preference hides author-only highlight hover.
-    h.set_option("hide-empty-highlight-hover", "true").unwrap();
-    h.hover_at(p);
-    h.run_steps(3);
-    assert!(h.query_by_label("Ada").is_none(), "author-only hover must be suppressed");
-}
-
 /// Contributor-original synthetic markup, with the first highlight ending on the next line.
 fn markup_hover_fixture(subtype: &str, rotation: u16, extra: &str, refs: &str) -> Vec<u8> {
     let content = "BT /F1 14 Tf 20 150 Td (Before the marked words) Tj 0 -40 Td (Marked words then other words) Tj ET\n";
@@ -3262,8 +1944,9 @@ fn markup_hover_harness(pdf: Vec<u8>, view_rotation: u16) -> Harness<'static, My
     h
 }
 
-/// Includes the document's crop/rotation and the independent Rotate View transform.
-fn hover_markup_at(h: &mut Harness<'static, MyAppApp>, x: f32, y: f32) {
+/// The index of the drawing a click at this point of the page takes. Includes the document's crop/rotation and the
+/// independent Rotate View transform.
+fn pressed_at(h: &mut Harness<'static, MyAppApp>, x: f32, y: f32) -> Option<usize> {
     let p = {
         let app = h.state();
         let v = &app.views[0];
@@ -3279,42 +1962,13 @@ fn hover_markup_at(h: &mut Harness<'static, MyAppApp>, x: f32, y: f32) {
         assert!(v.viewport_rect().contains(p), "user point ({x}, {y}) is on screen, at {p:?}");
         p
     };
-    h.hover_at(p);
-    h.run_steps(3);
+    h.state_mut().views[0].session.comments.clear_selection();
+    click(h, p);
+    h.state().views[0].session.comments.primary().map(|(_, index)| index)
 }
 
 #[test]
-fn imported_commented_markup_keeps_author_at_rotated_zoomed_page_edges() {
-    let _gpu = std::env::var_os("MYAPP_SHOTS").map(|_| crate::gpu());
-    for subtype in ["Highlight", "Underline", "StrikeOut", "Squiggly"] {
-        for (page_rotation, view_rotation) in [(0, 0), (90, 0), (0, 90), (90, 90)] {
-            for zoom in ["50", "125"] {
-                let pdf = String::from_utf8(markup_hover_fixture(subtype, page_rotation, "", ""))
-                    .unwrap()
-                    .replace("/Rect [20 105 250 165]", "/Rect [270 180 300 200]")
-                    .replace(
-                        "/QuadPoints [120 165 250 165 120 145 250 145 20 125 100 125 20 105 100 105]",
-                        "/QuadPoints [270 200 300 200 270 180 300 180]",
-                    );
-                let mut h = markup_hover_harness(pdf.into_bytes(), view_rotation);
-                h.set_option("zoom", zoom).unwrap();
-                h.run_steps(4);
-                support::settle(&mut h);
-                hover_markup_at(&mut h, 285.0, 190.0);
-                h.get_by_label("Ada\nFirst multiline comment");
-                if subtype == "Highlight"
-                    && matches!((page_rotation, view_rotation, zoom), (0, 0, "50") | (90, 90, "125"))
-                    && let Ok(dir) = std::env::var("MYAPP_SHOTS")
-                {
-                    h.render().unwrap().save(format!("{dir}/edge-comment-{page_rotation}-{view_rotation}-{zoom}.png")).unwrap();
-                }
-            }
-        }
-    }
-}
-
-#[test]
-fn multiline_markup_hover_stays_on_marked_lines() {
+fn a_press_takes_multiline_markup_on_its_marked_lines() {
     // #3541: /Rect encloses both lines, including text before/after the selection and the gap.
     for subtype in ["Highlight", "Underline", "StrikeOut", "Squiggly"] {
         for (page_rotation, view_rotation) in [(0, 0), (90, 0), (180, 0), (270, 0), (0, 90), (0, 180), (0, 270), (90, 270)] {
@@ -3324,9 +1978,8 @@ fn multiline_markup_hover_stays_on_marked_lines() {
             for (x, y, marked) in
                 [(160.0, 155.0, true), (60.0, 115.0, true), (60.0, 155.0, false), (180.0, 115.0, false), (60.0, 135.0, false), (60.0, 75.0, false)]
             {
-                hover_markup_at(&mut h, x, y);
                 assert_eq!(
-                    h.query_by_label_contains("First multiline comment").is_some(),
+                    pressed_at(&mut h, x, y).is_some(),
                     marked,
                     "{subtype}, page/view rotation {page_rotation}/{view_rotation}, user point ({x}, {y})"
                 );
@@ -3334,7 +1987,7 @@ fn multiline_markup_hover_stays_on_marked_lines() {
             let app = h.state();
             let id = app.views[0].id;
             let doc = app.session.get(id).unwrap();
-            assert!(!doc.dirty, "hovering never edits the document");
+            assert!(!doc.dirty, "selecting never edits the document");
             assert_eq!(doc.can_undo(), None);
             assert_eq!(app.session.save_bytes(id).unwrap().as_slice(), original.as_slice());
         }
@@ -3342,21 +1995,17 @@ fn multiline_markup_hover_stays_on_marked_lines() {
 }
 
 #[test]
-fn overlapping_markup_hover_shows_the_topmost_comment() {
+fn a_press_takes_the_topmost_of_overlapping_markup() {
     // A later annotation can also cover a genuinely marked part of the older highlight.
     let other = "9 0 obj << /Type /Annot /Subtype /Highlight /Rect [150 145 200 165] \
                  /QuadPoints [150 165 200 165 150 145 200 145] /Contents (Topmost comment) >> endobj";
     let mut h = markup_hover_harness(markup_hover_fixture("Highlight", 0, other, "9 0 R"), 0);
-    hover_markup_at(&mut h, 170.0, 155.0);
-    h.get_by_label_contains("Topmost comment");
-    assert!(h.query_by_label_contains("First multiline comment").is_none());
-    hover_markup_at(&mut h, 230.0, 155.0);
-    h.get_by_label_contains("First multiline comment");
-    assert!(h.query_by_label_contains("Topmost comment").is_none());
+    assert_eq!(pressed_at(&mut h, 170.0, 155.0), Some(1), "the later one, over the older");
+    assert_eq!(pressed_at(&mut h, 230.0, 155.0), Some(0));
 }
 
 #[test]
-fn overlapping_markup_hover_uses_annotation_index_with_different_top_edges() {
+fn overlapping_markup_goes_by_annotation_index_with_different_top_edges() {
     // Inspection sorts by position, while /Annots determines paint order. The later
     // highlight wins the overlap whether its upper edge is above or below the first's.
     for top in [175, 160] {
@@ -3365,27 +2014,21 @@ fn overlapping_markup_hover_uses_annotation_index_with_different_top_edges() {
              /QuadPoints [150 {top} 200 {top} 150 145 200 145] /Contents (Topmost comment) >> endobj"
         );
         let mut h = markup_hover_harness(markup_hover_fixture("Highlight", 0, &other, "9 0 R"), 0);
-        hover_markup_at(&mut h, 170.0, 155.0);
-        h.get_by_label_contains("Topmost comment");
-        assert!(h.query_by_label_contains("First multiline comment").is_none(), "later annotation with top {top} owns the overlap");
-        hover_markup_at(&mut h, 230.0, 155.0);
-        h.get_by_label_contains("First multiline comment");
-        assert!(h.query_by_label_contains("Topmost comment").is_none());
+        assert_eq!(pressed_at(&mut h, 170.0, 155.0), Some(1), "later annotation with top {top} owns the overlap");
+        assert_eq!(pressed_at(&mut h, 230.0, 155.0), Some(0));
     }
 }
 
 #[test]
-fn markup_hover_skips_popup_containers() {
-    // /Popup holds the parent's comment window; it is not a second comment in paint order.
+fn a_press_skips_popup_containers() {
+    // /Popup holds the parent's comment window; it is not a second drawing in paint order.
     let popup = "9 0 obj << /Type /Annot /Subtype /Popup /Parent 8 0 R /Rect [150 145 200 165] >> endobj";
     let mut h = markup_hover_harness(markup_hover_fixture("Highlight", 0, popup, "9 0 R"), 0);
-    hover_markup_at(&mut h, 170.0, 155.0);
-    h.get_by_label_contains("First multiline comment");
-    assert!(h.query_by_label("Popup").is_none());
+    assert_eq!(pressed_at(&mut h, 170.0, 155.0), Some(0));
 }
 
 #[test]
-fn markup_hover_without_quads_keeps_the_rectangle_fallback() {
+fn a_press_on_markup_without_quads_keeps_the_rectangle_fallback() {
     for quads in ["", "/QuadPoints [20 105 250 165]"] {
         let pdf = markup_hover_fixture("Highlight", 0, "", "");
         let pdf = String::from_utf8(pdf)
@@ -3394,10 +2037,8 @@ fn markup_hover_without_quads_keeps_the_rectangle_fallback() {
             .into_bytes();
         let mut h = markup_hover_harness(pdf, 0);
         assert!(comments(&h)[0].quads.is_empty());
-        hover_markup_at(&mut h, 180.0, 115.0);
-        h.get_by_label_contains("First multiline comment");
-        hover_markup_at(&mut h, 270.0, 115.0);
-        assert!(h.query_by_label_contains("First multiline comment").is_none());
+        assert_eq!(pressed_at(&mut h, 180.0, 115.0), Some(0));
+        assert_eq!(pressed_at(&mut h, 270.0, 115.0), None);
     }
 }
 
@@ -3426,6 +2067,7 @@ fn the_opacity_set_for_a_tool_goes_into_its_new_comments() {
         .collect();
     assert_eq!(opacities, [0.5]);
     // The quick bar offers the control.
+    h.state_mut().choose_right_panel(None);
     h.set_option("quick", "strikeout").unwrap();
     h.run_steps(2);
     h.get_by_label("Opacity");
@@ -3442,10 +2084,10 @@ fn a_closed_comments_panel_stays_closed_when_picking_comment_tools() {
     h.run_steps(2);
     assert_eq!(crate::ui::right(h.state()), Some(RightPanel::Comments), "Acrobat opens Comments with the tools");
     // In IconicMode::Rail clicking the active Comments rail button toggles the panel closed.
-    h.get_by_role_and_label(Role::Button, "Comments").click();
+    h.get_by_role_and_label(Role::Button, "Drawing").click();
     h.run_steps(2);
     assert_eq!(crate::ui::right(h.state()), None);
-    for tool in ["select", "comment.underline", "comment.note", "comment.highlight"] {
+    for tool in ["select", "comment.underline", "comment.square", "comment.highlight"] {
         if tool == "select" {
             h.state_mut().quick_tool = QuickTool::Select;
         } else {
@@ -3458,7 +2100,7 @@ fn a_closed_comments_panel_stays_closed_when_picking_comment_tools() {
     again.apply_settings(&h.state().settings_snapshot());
     assert!(again.comments_panel_closed, "the choice survives a restart");
     // Opening it again from the rail lets the tools open it once more.
-    h.get_by_role_and_label(Role::Button, "Comments").click();
+    h.get_by_role_and_label(Role::Button, "Drawing").click();
     h.run_steps(2);
     assert_eq!(crate::ui::right(h.state()), Some(RightPanel::Comments));
     assert!(!h.state().comments_panel_closed);
@@ -3611,7 +2253,7 @@ fn a_moved_comment_is_drawn_where_it_goes_before_release() {
         h.drop_at(to);
         h.run_steps(3);
         let doc = h.state().session.get(id).unwrap();
-        assert_eq!(doc.can_undo(), Some("Move comment"));
+        assert_eq!(doc.can_undo(), Some("Move drawing"));
         crate::support::settle(&mut h);
         let pixels = h.render().unwrap();
         assert!(!red(px(&pixels, was)), "once applied it is gone from where it was");
@@ -3744,18 +2386,11 @@ const GROUP_FIXTURE: &[u8] = b"%PDF-1.7
 trailer << /Root 1 0 R >>
 %%EOF";
 
-/// ISO 32000-2 §12.5.6.2: a group is one comment, its primary's. The panel lists the Square
-/// with both replies (the one to the Circle joins its thread) and not the Circle's own author
-/// or text; clicking the Circle on the page selects the group, which is the Square's card.
+/// ISO 32000-2 §12.5.6.2: a group is one drawing, its primary's: clicking or right-clicking the
+/// Circle on the page selects the group, which is the Square's.
 #[test]
-fn a_group_is_one_comment_in_the_panel_and_on_the_page() {
-    let mut h = harness_with_bytes(GROUP_FIXTURE.to_vec(), |app| app.set_option(&egui::Context::default(), "panel", "comments").unwrap());
-    // The panel names a card or reply row by its author, text and date.
-    h.get_by_label_contains("Primary");
-    h.get_by_label_contains("Plain reply");
-    h.get_by_label_contains("Reply to the subordinate");
-    assert_eq!(h.query_all_by_label_contains("Subordinate").count(), 0, "the subordinate's own text is ignored");
-    assert_eq!(h.query_all_by_label_contains("Bob").count(), 0, "the subordinate's own author is ignored");
+fn a_group_is_one_drawing_on_the_page() {
+    let mut h = harness_with_bytes(GROUP_FIXTURE.to_vec(), |_| {});
     let p = at(&h, 220.0, 150.0);
     click(&mut h, p);
     assert_eq!(h.state().views[0].session.comments.selection(), vec![(0, 0)], "clicking the Circle selects its group");
@@ -3763,9 +2398,7 @@ fn a_group_is_one_comment_in_the_panel_and_on_the_page() {
     let p = at(&h, 60.0, 50.0);
     click(&mut h, p);
     assert_eq!(h.state().views[0].session.comments.selection(), vec![(0, 0)]);
-    // #4358 review: a right-click on the Circle selects the group too, so the menu is the
-    // comment's, and a double-click there opens the group's pop-up window, which is the Square's
-    // (comment.popups).
+    // #4358 review: a right-click on the Circle selects the group too.
     h.state_mut().views[0].session.comments.clear_selection();
     let p = at(&h, 220.0, 150.0);
     h.hover_at(p);
@@ -3774,15 +2407,6 @@ fn a_group_is_one_comment_in_the_panel_and_on_the_page() {
     h.event(egui::Event::PointerButton { pos: p, button: egui::PointerButton::Secondary, pressed: false, modifiers: Default::default() });
     h.run_steps(3);
     assert_eq!(h.state().views[0].session.comments.selection(), vec![(0, 0)], "a right-click on the Circle selects its group");
-    h.key_press(egui::Key::Escape);
-    h.run_steps(2);
-    h.state_mut().views[0].session.comments.clear_selection();
-    crate::support::input::double_click(&mut h, p);
-    h.run_steps(4);
-    let c = comments(&h);
-    let primary = c.iter().find(|a| a.contents.as_deref() == Some("Primary")).expect("the primary");
-    assert_eq!(primary.popup.map(|w| w.open), Some(true), "a double-click on the Circle opens its group's window");
-    assert_eq!(popup_windows(&h, "Alice").len(), 1, "one window, the Square's");
 }
 
 /// As in Acrobat desktop, Delete deletes the group member clicked and keeps the rest of its
@@ -3811,30 +2435,6 @@ fn delete_deletes_the_group_member_clicked() {
     h.key_press(egui::Key::Delete);
     h.run_steps(3);
     assert_eq!(shapes(&h), [("Circle".to_string(), true)], "the Square goes, the Circle stays as a comment of its own");
-}
-
-/// CodeRabbit on #4358: the member a click on the page picked is forgotten once the selection is
-/// made anywhere else. After clicking the Circle, choosing the group's card in the Comments panel
-/// selects the comment the card shows, the Square, so Delete deletes the Square, not the Circle
-/// the page click remembered.
-#[test]
-fn choosing_the_groups_card_makes_delete_act_on_the_card_not_the_member_clicked() {
-    let shapes = |h: &Harness<'static, MyAppApp>| -> Vec<String> {
-        let mut out: Vec<String> = comments(h).iter().filter(|a| a.subtype != "Text").map(|a| a.subtype.clone()).collect();
-        out.sort();
-        out
-    };
-    let mut h = harness_with_bytes(GROUP_FIXTURE.to_vec(), |app| app.set_option(&egui::Context::default(), "panel", "comments").unwrap());
-    click_pt(&mut h, (220.0, 150.0));
-    assert_eq!(h.state().views[0].session.comments.primary(), Some((0, 0)), "the Circle's click selects the group");
-    // The selected card, named by its author first.
-    h.get_by(|n| n.role() == Role::TreeItem && n.label().is_some_and(|l| l.starts_with("Alice:"))).click();
-    h.run_steps(3);
-    assert_eq!(h.state().views[0].session.comments.primary(), Some((0, 0)), "the card selects the same group");
-    assert_eq!(h.state().views[0].session.comments.selection().len(), 1, "only the group's card");
-    h.key_press(egui::Key::Delete);
-    h.run_steps(3);
-    assert_eq!(shapes(&h), ["Circle".to_string()], "the card's comment, the Square, goes; the Circle stays");
 }
 
 /// One 300×200 page with a callout: text box [150 100 250 140], knee (120, 120) on the box's
@@ -3876,7 +2476,7 @@ fn a_callouts_arrow_knee_and_text_box_are_dragged_on_their_own() {
     drag_pt(&mut h, (120.0, 120.0), (95.0, 160.0));
     let c = callout(&h);
     assert!(near_pt(c.points[1], 95.0, 120.0) && near_pt(c.points[0], 60.0, 60.0), "{:?}", c.points);
-    assert_eq!(last_edit(&h).as_deref(), Some("Reshape comment"));
+    assert_eq!(last_edit(&h).as_deref(), Some("Reshape drawing"));
     drag_pt(&mut h, (95.0, 120.0), (200.0, 120.0));
     assert!(near_pt(callout(&h).points[1], 138.0, 120.0), "stopped 12 pt short of the box: {:?}", callout(&h).points);
     drag_pt(&mut h, (138.0, 120.0), (110.0, 120.0));
@@ -3894,7 +2494,7 @@ fn a_callouts_arrow_knee_and_text_box_are_dragged_on_their_own() {
     let tb = c.text_box.expect("a text box");
     assert!((tb[0] - 150.0).abs() < 1.5 && (tb[1] - 80.0).abs() < 1.5 && (tb[2] - 270.0).abs() < 1.5 && (tb[3] - 140.0).abs() < 1.5, "{tb:?}");
     assert!(near_pt(c.points[0], 40.0, 30.0) && near_pt(c.points[1], 110.0, 120.0), "{:?}", c.points);
-    assert_eq!(last_edit(&h).as_deref(), Some("Resize comment"));
+    assert_eq!(last_edit(&h).as_deref(), Some("Resize drawing"));
 
     // Dragged from inside, the box moves alone: the arrow stays, the knee comes along.
     drag_pt(&mut h, (200.0, 120.0), (220.0, 130.0));
@@ -3907,598 +2507,12 @@ fn a_callouts_arrow_knee_and_text_box_are_dragged_on_their_own() {
     drag_pt(&mut h, (85.0, 80.0), (95.0, 80.0));
     let c = callout(&h);
     assert!(near_pt(c.points[0], 50.0, 30.0) && near_pt(c.points[1], 140.0, 130.0), "{:?}", c.points);
-    assert_eq!(last_edit(&h).as_deref(), Some("Move comment"));
+    assert_eq!(last_edit(&h).as_deref(), Some("Move drawing"));
 
     // Each drag was one undo step.
     undo(&mut h);
     h.run_steps(2);
     assert!(near_pt(callout(&h).points[0], 40.0, 30.0));
-}
-
-/// #2137 review: a pop-up is edited under comment permission, not change permission: in a
-/// document whose security allows comments but not changes, an open pop-up still takes typing
-/// and closes.
-#[test]
-fn a_pop_up_is_editable_where_comments_are_allowed_but_changes_are_not() {
-    let plain = b"%PDF-1.7
-1 0 obj << /Type /Catalog /Pages 2 0 R >> endobj
-2 0 obj << /Type /Pages /Kids [3 0 R] /Count 1 >> endobj
-3 0 obj << /Type /Page /Parent 2 0 R /MediaBox [0 0 300 200] /Annots [4 0 R 5 0 R] >> endobj
-4 0 obj << /Type /Annot /Subtype /Text /Rect [20 150 40 170] /T (Ada) /Popup 5 0 R >> endobj
-5 0 obj << /Type /Annot /Subtype /Popup /Parent 4 0 R /Rect [60 60 260 160] /Open true >> endobj
-trailer << /Root 1 0 R >>
-%%EOF";
-    let mut doc = myapp_cos::Document::open(std::sync::Arc::new(plain.to_vec())).unwrap();
-    doc.set_encryption(&myapp_cos::NewEncryption {
-        algorithm: myapp_cos::Algorithm::Aes256,
-        user_password: "",
-        owner_password: "owner",
-        // Everything but bit 4, modifying the document.
-        permissions: -1 ^ 8,
-        encrypt_metadata: true,
-        seed: [4; 32],
-    })
-    .unwrap();
-    let bytes = myapp_cos::write_full(&doc, &Default::default()).unwrap();
-    let mut h = harness(move |app| {
-        app.open_bytes(&egui::Context::default(), "restricted.pdf", None, bytes).expect("opens");
-        // Only the restricted document, so it is the first view.
-        app.close_tab(0);
-    });
-    h.run_steps(6);
-    let window = popup_rect(&h, "Ada");
-    // Changes are forbidden, comments are not: the window's text field takes typing.
-    let editable = h
-        .query_all_by(|n| n.role() == Role::MultilineTextInput)
-        .filter(|n| window.contains(n.rect().center()))
-        .any(|n| !NodeT::accesskit_node(&n).is_read_only());
-    assert!(editable, "the pop-up's text is editable under comment permission");
-    let close = h.query_all_by_label("Close").find(|n| window.contains(n.rect().center())).expect("the pop-up's ×");
-    close.click();
-    h.run_steps(4);
-    let note = comments(&h).into_iter().find(|a| a.subtype == "Text").expect("the note");
-    assert_eq!(note.popup.map(|p| p.open), Some(false), "closed");
-}
-
-/// #2137 review: a pop-up lists the comment's text replies only, as the Comments panel does. A
-/// review status (`/StateModel /Review`) and a checkmark (`/StateModel /Marked`, the private
-/// reply Mark writes) are replies too, but not ones to read in the thread.
-#[test]
-fn a_pop_up_lists_text_replies_but_not_status_or_checkmark_replies() {
-    let pdf = b"%PDF-1.7
-1 0 obj << /Type /Catalog /Pages 2 0 R >> endobj
-2 0 obj << /Type /Pages /Kids [3 0 R] /Count 1 >> endobj
-3 0 obj << /Type /Page /Parent 2 0 R /MediaBox [0 0 300 200] /Annots [4 0 R 5 0 R 6 0 R 7 0 R 8 0 R] >> endobj
-4 0 obj << /Type /Annot /Subtype /Text /Rect [20 150 40 170] /T (Ada) /NM (note-1) /Contents (Please check) /Popup 5 0 R >> endobj
-5 0 obj << /Type /Annot /Subtype /Popup /Parent 4 0 R /Rect [60 40 260 160] /Open true >> endobj
-6 0 obj << /Type /Annot /Subtype /Text /Rect [20 150 40 170] /F 32 /T (Bob) /NM (reply-1) /IRT 4 0 R /Contents (Agreed with this) >> endobj
-7 0 obj << /Type /Annot /Subtype /Text /Rect [20 150 40 170] /F 32 /T (Bob) /NM (reply-2) /IRT 4 0 R /State /Accepted /StateModel /Review /Contents (Accepted set by Bob) >> endobj
-8 0 obj << /Type /Annot /Subtype /Text /Rect [20 150 40 170] /F 32 /T (Ada) /NM (reply-3) /IRT 4 0 R /State /Marked /StateModel /Marked /Contents (Marked set by Ada) >> endobj
-trailer << /Root 1 0 R >>
-%%EOF";
-    let mut h = harness(move |app| {
-        app.open_bytes(&egui::Context::default(), "thread.pdf", None, pdf.to_vec()).expect("opens");
-        app.close_tab(0);
-    });
-    h.run_steps(6);
-    let window = popup_rect(&h, "Ada");
-    // Scroll the pop-up body so replies below the 120 pt initial height scroll into the window.
-    h.hover_at(window.center());
-    h.run_steps(1);
-    h.event(egui::Event::MouseWheel {
-        unit: egui::MouseWheelUnit::Point,
-        delta: egui::vec2(0.0, -120.0),
-        phase: egui::TouchPhase::Move,
-        modifiers: egui::Modifiers::NONE,
-        source: egui::MouseWheelSource::Unknown,
-    });
-    h.run_steps(3);
-    let in_window = |text: &str| h.query_all_by(|n| shows_text(n, text)).any(|n| window.contains(n.rect().center()));
-    assert!(in_window("Agreed with this"), "the text reply");
-    assert!(!in_window("Accepted set by Bob"), "not the review status");
-    assert!(!in_window("Marked set by Ada"), "not the checkmark");
-}
-
-/// A Replace Text proposal: a strikeout and a caret grouped by `/IRT` and `/RT /Group`, with the
-/// pop-up `open`. `caret_first` writes the caret as the group's primary, holding the replacement,
-/// with the strikeout grouped under it; otherwise the strikeout is the primary and the
-/// replacement is on the caret grouped under it, as MyApp used to write it.
-fn replace_text_pdf(caret_first: bool, open: bool) -> Vec<u8> {
-    let primary = if caret_first { 4 } else { 5 };
-    let strike = format!(
-        "<< /Type /Annot /Subtype /StrikeOut /Rect [40 100 140 120] /QuadPoints [40 120 140 120 40 100 140 100] /C [1 0 0] /T (Ada) /IT /StrikeOutTextEdit{} >>",
-        if caret_first { " /IRT 4 0 R /RT /Group" } else { " /Popup 6 0 R" }
-    );
-    let caret = format!(
-        "<< /Type /Annot /Subtype /Caret /Rect [135 95 145 105] /C [0 0 1] /T (Bob) /Contents (slow red){} >>",
-        if caret_first { " /IT /Replace /Popup 6 0 R" } else { " /IRT 5 0 R /RT /Group" }
-    );
-    format!(
-        "%PDF-1.7
-1 0 obj << /Type /Catalog /Pages 2 0 R >> endobj
-2 0 obj << /Type /Pages /Kids [3 0 R] /Count 1 >> endobj
-3 0 obj << /Type /Page /Parent 2 0 R /MediaBox [0 0 300 200] /Annots [5 0 R 4 0 R 6 0 R] >> endobj
-4 0 obj {caret} endobj
-5 0 obj {strike} endobj
-6 0 obj << /Type /Annot /Subtype /Popup /Parent {primary} 0 R /Rect [160 20 290 150] /Open {open} >> endobj
-trailer << /Root 1 0 R >>
-%%EOF",
-    )
-    .into_bytes()
-}
-
-/// A Replace Text proposal's window shows the replacement as the comment's text, and the other
-/// member of the group is part of the comment, not a reply panel (ISO 32000-2 §12.5.6.2: a group's
-/// members are one unit). Both layouts: the caret as the primary, and the strikeout as the primary
-/// with the replacement on the grouped caret, as `main` writes it (#5688).
-#[test]
-fn a_replace_text_window_shows_the_replacement_as_its_text_not_as_a_reply() {
-    for caret_first in [true, false] {
-        let pdf = replace_text_pdf(caret_first, true);
-        let mut h = harness(move |app| {
-            app.open_bytes(&egui::Context::default(), "replace.pdf", None, pdf).expect("opens");
-            app.close_tab(0);
-        });
-        h.run_steps(6);
-        // The window is titled with the author of the annotation that has the pop-up.
-        let window = popup_rect(&h, if caret_first { "Bob" } else { "Ada" });
-        let boxes: Vec<String> = h
-            .query_all_by(|n| n.role() == Role::MultilineTextInput && !n.is_hidden())
-            .filter(|n| window.contains(n.rect().center()))
-            .map(|n| n.value().unwrap_or_default())
-            .collect();
-        assert_eq!(boxes, ["slow red"], "caret first: {caret_first}: one box, the replacement");
-    }
-}
-
-/// A locked Replace Text proposal, as `main` writes it (the strikeout primary and locked, the
-/// replacement on the grouped caret), shows the replacement in its window read-only: locking the
-/// comment locks the text the window shows for it.
-#[test]
-fn a_locked_replace_text_window_shows_the_replacement_read_only() {
-    let pdf = String::from_utf8(replace_text_pdf(false, true))
-        .unwrap()
-        .replace("/IT /StrikeOutTextEdit /Popup", "/IT /StrikeOutTextEdit /F 128 /Popup")
-        .into_bytes();
-    let mut h = harness(move |app| {
-        app.open_bytes(&egui::Context::default(), "replace.pdf", None, pdf).expect("opens");
-        app.close_tab(0);
-    });
-    h.run_steps(6);
-    let window = popup_rect(&h, "Ada");
-    let inside = |n: &egui_kittest::Node<'_>| window.contains(n.rect().center());
-    let editable = h.query_all_by(|n| n.role() == Role::MultilineTextInput).filter(inside).any(|n| !NodeT::accesskit_node(&n).is_read_only());
-    assert!(!editable, "no box to type in while the comment is locked");
-    assert!(h.query_all_by_label("slow red").any(|n| inside(&n)), "the replacement is shown");
-}
-
-/// A double-click on a Replace Text proposal opens the group's one window, the primary's, in
-/// either layout. (A double-click on the member grouped under it opens the same
-/// window once members are picked on the page; main hit-tests only the primary.)
-#[ignore = "known gap of the egui-to-craft port: see docs/port-known-gaps.md"]
-#[test]
-fn a_double_click_on_a_replace_text_opens_its_one_window() {
-    for (caret_first, on_caret) in [(true, true), (false, false)] {
-        let pdf = replace_text_pdf(caret_first, false);
-        let mut h = Harness::builder().with_size(egui::vec2(1400.0, 900.0)).with_step_dt(1.0 / 60.0).build_eframe(move |cc| {
-            crate::support::install_runtime(&cc.egui_ctx);
-            {
-                let mut app = crate::control::new_app();
-                app.set_option(&egui::Context::default(), "language", "en").unwrap();
-                app.open_bytes(&egui::Context::default(), "replace.pdf", None, pdf.clone()).expect("opens");
-                app.set_option(&egui::Context::default(), "left", "closed").unwrap();
-                app
-            }
-        });
-        h.run_steps(4);
-        crate::support::settle(&mut h);
-        h.run_steps(45);
-        let target = if on_caret { (140.0, 98.0) } else { (60.0, 110.0) };
-        let p = at(&h, target.0, target.1);
-        h.hover_at(p);
-        h.run_steps(1);
-        for _ in 0..2 {
-            h.drag_at(p);
-            h.run_steps(1);
-            h.drop_at(p);
-            h.run_steps(1);
-        }
-        h.run_steps(4);
-        let primary_subtype = if caret_first { "Caret" } else { "StrikeOut" };
-        let c = comments(&h);
-        let primary = c.iter().find(|a| a.subtype == primary_subtype).expect("the primary");
-        assert_eq!(primary.popup.map(|w| w.open), Some(true), "caret first: {caret_first}, on the caret: {on_caret}: the group's window opened");
-        let author = if caret_first { "Bob" } else { "Ada" };
-        assert_eq!(popup_windows(&h, author).len(), 1, "one window");
-    }
-}
-
-/// A double-click on a sticky note opens its pop-up window on the page, where its text is read
-/// and edited; the title bar drags it (saved as the pop-up's place, one undo step); × closes it
-/// (comment.popups).
-#[test]
-fn a_double_click_opens_a_notes_pop_up_which_drags_and_closes() {
-    // Frames a sixtieth apart, so two clicks land within egui's double-click time.
-    let mut h = Harness::builder().with_size(egui::vec2(1400.0, 900.0)).with_step_dt(1.0 / 60.0).build_eframe(move |cc| {
-        crate::support::install_runtime(&cc.egui_ctx);
-        {
-            let mut app = crate::control::new_app();
-            app.set_option(&egui::Context::default(), "language", "en").unwrap();
-            app.open_bytes(&egui::Context::default(), "text.pdf", None, TEXT_FIXTURE.to_vec()).expect("opens");
-            app.set_option(&egui::Context::default(), "left", "closed").unwrap();
-            app.set_option(&egui::Context::default(), "author", "Tester").unwrap();
-            app.set_option(&egui::Context::default(), "quick", "note").unwrap();
-            app.set_option(&egui::Context::default(), "zoom", "150").unwrap();
-            app
-        }
-    });
-    h.run_steps(4);
-    crate::support::settle(&mut h);
-    click_pt(&mut h, (60.0, 160.0));
-    field(&h, "Add a comment").type_text("Please check");
-    h.run_steps(2);
-    h.get_by_label("Post").click();
-    h.run_steps(3);
-    let note = comments(&h).into_iter().find(|a| a.subtype == "Text").expect("the note");
-    assert_eq!(note.popup.map(|p| p.open), Some(false));
-    assert!(popup_windows(&h, "Tester").is_empty(), "closed pop-ups are not shown");
-    // Well after the Post click, so egui does not count the next clicks with it.
-    h.run_steps(45);
-
-    // Double-click the icon.
-    let icon = at(&h, (note.rect[0] + note.rect[2]) / 2.0, (note.rect[1] + note.rect[3]) / 2.0);
-    h.hover_at(icon);
-    h.run_steps(1);
-    for _ in 0..2 {
-        h.drag_at(icon);
-        h.run_steps(1);
-        h.drop_at(icon);
-        h.run_steps(1);
-    }
-    h.run_steps(4);
-    let note = comments(&h).into_iter().find(|a| a.subtype == "Text").expect("the note");
-    assert_eq!(note.popup.map(|p| p.open), Some(true), "the pop-up opened");
-    assert_eq!(h.state().session.get(h.state().views[0].id).unwrap().can_undo(), Some("Open comment pop-up"));
-    let window = popup_rect(&h, "Tester");
-    // Its title names the kind of comment and its author.
-    h.get_by_role_and_label(Role::Heading, "Note – Tester");
-
-    // Drag the title band 80 px right and 40 px down: the pop-up's place on the page moves, and
-    // is saved once, when the drag is released.
-    let before = note.popup.unwrap().rect;
-    let bar = pos2(window.left() + 30.0, window.top() + 12.0);
-    let (from, to) = (bar, bar + egui::vec2(80.0, 40.0));
-    h.hover_at(from);
-    h.run_steps(1);
-    h.drag_at(from);
-    h.run_steps(1);
-    for k in 1..=4 {
-        h.hover_at(from + (to - from) * (k as f32 / 4.0));
-        h.run_steps(1);
-    }
-    assert_eq!(comments(&h).into_iter().find(|a| a.subtype == "Text").unwrap().popup.unwrap().rect, before, "nothing is saved before the release");
-    h.drop_at(to);
-    h.run_steps(3);
-    let note = comments(&h).into_iter().find(|a| a.subtype == "Text").expect("the note");
-    let after = note.popup.unwrap().rect;
-    // 80 × 40 screen pixels is about 20 × 10 pt at this zoom.
-    assert!(after[0] > before[0] + 10.0 && after[1] < before[1] - 5.0, "moved right and down on the page: {before:?} -> {after:?}");
-    assert!(((after[2] - after[0]) - (before[2] - before[0])).abs() < 0.5, "the same width");
-    assert_eq!(h.state().session.get(h.state().views[0].id).unwrap().can_undo(), Some("Move comment pop-up"));
-
-    // Close it.
-    let window = popup_rect(&h, "Tester");
-    let close = h.query_all_by_label("Close").map(|n| n.rect().center()).find(|c| window.contains(*c)).expect("the window's ×");
-    click(&mut h, close);
-    h.run_steps(4);
-    let note = comments(&h).into_iter().find(|a| a.subtype == "Text").expect("the note");
-    assert_eq!(note.popup.map(|p| p.open), Some(false));
-    assert!(popup_windows(&h, "Tester").is_empty());
-    assert_eq!(h.state().session.get(h.state().views[0].id).unwrap().can_undo(), Some("Close comment pop-up"));
-}
-
-// Contributor-original PDF: two notes sharing one /NM (as PyMuPDF names them), both with an open
-// pop-up; the second has a reply by reference and a reply to that reply, which has no /NM.
-const POPUPS_SHARING_A_NAME: &[u8] = b"%PDF-1.7
-1 0 obj << /Type /Catalog /Pages 2 0 R >> endobj
-2 0 obj << /Type /Pages /Kids [3 0 R] /Count 1 >> endobj
-3 0 obj << /Type /Page /Parent 2 0 R /MediaBox [0 0 300 200] /Annots [4 0 R 5 0 R 6 0 R 7 0 R 8 0 R 9 0 R] >> endobj
-4 0 obj << /Type /Annot /Subtype /Text /Rect [20 160 40 180] /NM (fitz-A0) /T (Alpha) /Contents (First note) /Popup 5 0 R /Open true >> endobj
-5 0 obj << /Type /Annot /Subtype /Popup /Rect [60 110 160 190] /Parent 4 0 R /Open true >> endobj
-6 0 obj << /Type /Annot /Subtype /Text /Rect [20 40 40 60] /NM (fitz-A0) /T (Beta) /Contents (Second note) /Popup 7 0 R /Open true >> endobj
-7 0 obj << /Type /Annot /Subtype /Popup /Rect [180 -250 290 90] /Parent 6 0 R /Open true >> endobj
-8 0 obj << /Type /Annot /Subtype /Text /Rect [20 40 40 60] /NM (fitz-A1) /IRT 6 0 R /T (Gamma) /Contents (Reply by reference) >> endobj
-9 0 obj << /Type /Annot /Subtype /Text /Rect [20 40 40 60] /IRT 8 0 R /T (Delta) /Contents (Reply to the reply) >> endobj
-trailer << /Root 1 0 R >>
-%%EOF";
-
-/// A pop-up reads its comment's thread by `/IRT` reference, as the Comments panel does: the
-/// replies show once, in the second note's window only, at any depth, though both notes share
-/// one `/NM`.
-#[test]
-fn a_pop_up_lists_its_replies_by_reference_when_names_repeat() {
-    let h = harness_with_bytes(POPUPS_SHARING_A_NAME.to_vec(), |_| {});
-    let windows = [popup_rect(&h, "Alpha"), popup_rect(&h, "Beta")];
-    let second = windows[1];
-    for text in ["Reply by reference", "Reply to the reply"] {
-        // The Comments panel lists the thread too; count only what the windows show.
-        let shown: Vec<Pos2> =
-            h.query_all_by(|n| shows_text(n, text)).map(|n| n.rect().center()).filter(|c| windows.iter().any(|w| w.contains(*c))).collect();
-        assert_eq!(shown.len(), 1, "{text:?} shows in one window: {shown:?}");
-        assert!(shown.iter().all(|c| second.contains(*c)), "{text:?} is in the second note's window");
-    }
-}
-
-// Contributor-original PDF: one blue note with its pop-up open beside it.
-const BLUE_NOTE_WITH_OPEN_POP_UP: &[u8] = b"%PDF-1.7
-1 0 obj << /Type /Catalog /Pages 2 0 R >> endobj
-2 0 obj << /Type /Pages /Kids [3 0 R] /Count 1 >> endobj
-3 0 obj << /Type /Page /Parent 2 0 R /MediaBox [0 0 300 200] /Annots [4 0 R 5 0 R] >> endobj
-4 0 obj << /Type /Annot /Subtype /Text /Rect [20 160 40 180] /C [0 0 1] /T (Alpha) /Contents (A note) /Popup 5 0 R /Open true >> endobj
-5 0 obj << /Type /Annot /Subtype /Popup /Rect [120 20 260 120] /Parent 4 0 R /Open true >> endobj
-trailer << /Root 1 0 R >>
-%%EOF";
-
-#[test]
-fn an_uncoloured_notes_popup_uses_the_yellow_note_default() {
-    let _gpu = crate::gpu();
-    let pdf = String::from_utf8_lossy(BLUE_NOTE_WITH_OPEN_POP_UP).replace("/C [0 0 1]", "");
-    let mut h = harness_with_bytes(pdf.into_bytes(), |_| {});
-    let window = popup_rect(&h, "Alpha");
-    let pixels = h.render().unwrap();
-    let x0 = window.left().max(0.0) as u32;
-    let x1 = window.right().min(pixels.width() as f32) as u32;
-    let y0 = window.top().max(0.0) as u32;
-    let y1 = (window.top() + 16.0).min(pixels.height() as f32) as u32;
-    let yellow = (y0..y1).any(|y| {
-        (x0..x1).any(|x| {
-            let [r, g, b, _] = pixels.get_pixel(x, y).0;
-            r > 200 && g > 150 && b < 150
-        })
-    });
-    assert!(yellow, "a note without a colour has a yellow popup header");
-}
-
-/// A note with an open pop-up and a thread of replies: "Second" and "Third" answer the note,
-/// "Second, first answer" answers "Second" (`/IRT` to a reply).
-const NOTE_WITH_A_THREAD: &[u8] = b"%PDF-1.7
-1 0 obj << /Type /Catalog /Pages 2 0 R >> endobj
-2 0 obj << /Type /Pages /Kids [3 0 R] /Count 1 >> endobj
-3 0 obj << /Type /Page /Parent 2 0 R /MediaBox [0 0 300 200] /Annots [4 0 R 5 0 R 6 0 R 7 0 R 8 0 R] >> endobj
-4 0 obj << /Type /Annot /Subtype /Text /Rect [20 160 40 180] /C [1 0.85 0.2] /T (Alpha) /Contents (First) /Popup 5 0 R /Open true >> endobj
-5 0 obj << /Type /Annot /Subtype /Popup /Rect [60 -250 280 150] /Parent 4 0 R /Open true >> endobj
-6 0 obj << /Type /Annot /Subtype /Text /Rect [20 160 40 180] /T (Beta) /Contents (Second) /IRT 4 0 R /F 30 >> endobj
-7 0 obj << /Type /Annot /Subtype /Text /Rect [20 160 40 180] /T (Beta) /Contents (Second, first answer) /IRT 6 0 R /F 30 >> endobj
-8 0 obj << /Type /Annot /Subtype /Text /Rect [20 160 40 180] /T (Beta) /Contents (Third) /IRT 4 0 R /F 30 >> endobj
-trailer << /Root 1 0 R >>
-%%EOF";
-
-/// A pop-up window (comment.popup-windows) is laid out as the readers' are: a title bar with the
-/// comment's kind and author; the comment's text; its replies as panels in thread order, an
-/// answer to a reply inside that reply's panel; and a Reply button under each, which opens a box
-/// that posts an answer to that comment or reply.
-#[test]
-fn a_pop_up_threads_its_replies_and_takes_a_new_one() {
-    let mut h = harness_with_bytes(NOTE_WITH_A_THREAD.to_vec(), |_| {});
-    let window = popup_rect(&h, "Alpha");
-    h.get_by_role_and_label(Role::Heading, "Note – Alpha");
-    // Each reply's text box, inside the window.
-    let rect = |h: &Harness<'static, MyAppApp>, text: &str| {
-        let found: Vec<egui::Rect> = h.query_all_by(|n| shows_text(n, text)).map(|n| n.rect()).filter(|r| window.contains_rect(*r)).collect();
-        assert_eq!(found.len(), 1, "{text:?} once in the window: {found:?}");
-        found[0]
-    };
-    let (second, answer, third) = (rect(&h, "Second"), rect(&h, "Second, first answer"), rect(&h, "Third"));
-    assert!(second.bottom() < answer.top() && answer.bottom() < third.top(), "thread order: {second:?} {answer:?} {third:?}");
-    let reply_panel = |r: egui::Rect| {
-        h.query_all_by(|n| matches!(n.role(), Role::Group | Role::GenericContainer) && !n.is_hidden() && n.raw_bounds().is_some())
-            .map(|n| n.rect())
-            .filter(|&g| g.left() >= window.left() - 1.0 && g.right() <= window.right() + 1.0 && g != window && g.contains_rect(r))
-            .min_by(|a, b| (a.width() * a.height()).total_cmp(&(b.width() * b.height())))
-            .expect("the reply's panel")
-    };
-    let second_panel = reply_panel(second);
-    assert!(
-        answer.left() > second.left() + 4.0 && second_panel.contains_rect(answer),
-        "the answer sits inside its reply's panel: {second:?} {answer:?} panel={second_panel:?}"
-    );
-    assert!((third.left() - second.left()).abs() < 1.0, "replies to the note line up: {second:?} {third:?}");
-    // The Reply buttons, top to bottom: the note's, then each reply's.
-    let replies = |h: &Harness<'static, MyAppApp>| {
-        let mut b: Vec<egui::Rect> =
-            h.query_all_by(|n| n.role() == Role::Button && n.label().as_deref() == Some("Reply")).map(|n| n.rect()).collect();
-        b.sort_by(|x, y| x.top().total_cmp(&y.top()));
-        b
-    };
-    assert_eq!(replies(&h).len(), 4, "one under the note and each reply");
-
-    // The note's Reply: Enter starts a new line in the box, as in the readers' pop-ups; Post posts.
-    let before = comments(&h).len();
-    let at = replies(&h)[0].center();
-    click(&mut h, at);
-    field(&h, "Reply").click();
-    h.run_steps(1);
-    field(&h, "Reply").type_text("Fourth");
-    h.run_steps(2);
-    h.key_press(egui::Key::Enter);
-    h.run_steps(2);
-    assert_eq!(comments(&h).len(), before, "Enter does not post");
-    h.event(egui::Event::Text("line two".into()));
-    h.run_steps(2);
-    h.get_by_label("Post").click();
-    h.run_steps(3);
-    let all = comments(&h);
-    let note = all.iter().find(|a| a.contents.as_deref() == Some("First")).expect("the note");
-    let reply = all.iter().find(|a| a.contents.as_deref() == Some("Fourth\nline two")).expect("the reply was added, on two lines");
-    assert_eq!(reply.parent, Some((note.page, note.index)));
-    assert_eq!(reply.author.as_deref(), Some("Tester"));
-    assert!(h.query_all_by(|n| n.placeholder() == Some("Reply")).next().is_none(), "the box closes");
-
-    // A reply's own Reply answers that reply; Ctrl+Enter posts too, as in the comment composer.
-    let second_key = all.iter().find(|a| a.contents.as_deref() == Some("Second")).map(|a| (a.page, a.index)).expect("the reply");
-    let at = replies(&h)[1].center();
-    click(&mut h, at);
-    field(&h, "Reply").click();
-    h.run_steps(1);
-    field(&h, "Reply").type_text("Fifth");
-    h.run_steps(2);
-    h.key_press_modifiers(egui::Modifiers::CTRL, egui::Key::Enter);
-    h.run_steps(3);
-    let fifth = comments(&h).into_iter().find(|a| a.contents.as_deref() == Some("Fifth")).expect("Ctrl+Enter posts");
-    assert_eq!(fifth.parent, Some(second_key), "it answers the reply");
-
-    // Cancel closes the box without posting.
-    let before = comments(&h).len();
-    let at = replies(&h)[0].center();
-    click(&mut h, at);
-    field(&h, "Reply").click();
-    h.run_steps(1);
-    field(&h, "Reply").type_text("Never mind");
-    h.run_steps(2);
-    h.get_by_label("Cancel").click();
-    h.run_steps(3);
-    assert_eq!(comments(&h).len(), before);
-    assert!(h.query_all_by(|n| n.placeholder() == Some("Add a reply")).next().is_none(), "the box closes");
-}
-
-/// A pop-up window's text `text` (a comment's or a reply's): the comment's box, or a reply's read-only text.
-fn shows_text(n: &egui_kittest::kittest::AccessKitNode<'_>, text: &str) -> bool {
-    matches!(n.role(), Role::MultilineTextInput | Role::Label) && (n.value().as_deref() == Some(text) || n.label().as_deref() == Some(text))
-}
-
-/// On a page turned a quarter (View ▸ Rotate View), a resized pop-up window stays where it is on
-/// screen and shows the size it was dragged to. Rects are compared in screen points: a pop-up
-/// keeps its size on screen at any zoom, and the app maps the result back to user space.
-#[test]
-fn a_pop_up_resized_on_a_turned_page_stays_in_place() {
-    let mut h = harness_with_bytes(BLUE_NOTE_WITH_OPEN_POP_UP.to_vec(), |app| app.views[0].view.rotation = 90);
-    let window = popup_rect(&h, "Alpha");
-    let corner = window.right_bottom() - egui::vec2(3.0, 3.0);
-    drag(&mut h, corner, corner + egui::vec2(80.0, 60.0));
-    h.run_steps(3);
-    let resized = popup_rect(&h, "Alpha");
-    assert!((resized.left_top() - window.left_top()).length() < 1.0, "in the same place on screen: {window:?} -> {resized:?}");
-    assert!((resized.width() - window.width() - 80.0).abs() < 3.0, "80 px wider: {window:?} -> {resized:?}");
-    // Taller by the drag, less what its text had already stretched it.
-    assert!(resized.height() > window.height() + 50.0, "taller: {window:?} -> {resized:?}");
-}
-
-/// #2137 review: the composer's Post, clicked while a pop-up's box holds unsaved text, also
-/// saves that text as the box loses the focus. Both land in one frame and both are kept.
-#[test]
-fn posting_from_the_composer_keeps_a_pop_ups_unsaved_text() {
-    let mut h = harness_with_bytes(BLUE_NOTE_WITH_OPEN_POP_UP.to_vec(), |app| app.set_option(&egui::Context::default(), "quick", "note").unwrap());
-    // Low on the left, so the composer stays clear of the window.
-    click_pt(&mut h, (30.0, 40.0));
-    // The composer opens with its editor focused.
-    h.run_steps(2);
-    h.event(egui::Event::Text("New note".into()));
-    h.run_steps(2);
-    let box_at = h.query_all_by(|n| shows_text(n, "A note")).next().expect("the pop-up's box").rect().right_center() - egui::vec2(4.0, 0.0);
-    click(&mut h, box_at);
-    h.event(egui::Event::Text(" edited".into()));
-    h.run_steps(2);
-    assert!(h.state().views[0].session.comments.composer.is_some(), "the composer is still open");
-    let post = h.get_by_label("Post").rect().center();
-    click(&mut h, post);
-    h.run_steps(3);
-    let all = comments(&h);
-    assert!(
-        all.iter().any(|a| a.contents.as_deref() == Some("New note")),
-        "the composer's note: {:?}",
-        all.iter().map(|a| &a.contents).collect::<Vec<_>>()
-    );
-    assert!(
-        all.iter().any(|a| a.contents.as_deref() == Some("A note edited")),
-        "the pop-up's text: {:?}",
-        all.iter().map(|a| &a.contents).collect::<Vec<_>>()
-    );
-}
-
-/// #2137 review: what a pop-up holds for a comment (unsaved text) follows that comment when a
-/// deletion moves it, and is dropped when an undo or a page edit leaves its (page, index) naming
-/// another; other edits keep it. The drafts are held under the key of the comment whose window
-/// they belong to (`popup_drafts`); the typed text is what the window's box shows.
-#[test]
-fn a_pop_ups_unsaved_work_follows_its_comment_or_is_dropped() {
-    use myapp_engine::Edit;
-    // The note with the pop-up is the second comment on its page, after one without a pop-up.
-    let pdf = String::from_utf8_lossy(NOTE_WITH_A_THREAD)
-        .replace("/Annots [4 0 R", "/Annots [9 0 R 4 0 R")
-        .replace("trailer", "9 0 obj << /Type /Annot /Subtype /Text /Rect [200 20 220 40] /T (Zed) /Contents (Earlier) >> endobj\ntrailer")
-        .into_bytes();
-    let mut h = harness_with_bytes(pdf, |_| {});
-    let key = |h: &Harness<'static, MyAppApp>, text: &str| {
-        comments(h).into_iter().find(|a| a.contents.as_deref() == Some(text)).map(|a| (a.page, a.index)).expect(text)
-    };
-    let tag = |h: &Harness<'static, MyAppApp>| {
-        let drafts = &h.state().views[0].session.comments.popup_drafts;
-        if drafts.len() == 1 { drafts.keys().next().copied() } else { None }
-    };
-    let shows = |h: &Harness<'static, MyAppApp>, text: &str| h.query_all_by(|n| shows_text(n, text)).next().is_some();
-    let type_into_the_note = |h: &mut Harness<'static, MyAppApp>, current: &str, typed: &str| {
-        let box_at = h.query_all_by(|n| shows_text(n, current)).next().expect("the pop-up's box").rect().right_center() - egui::vec2(4.0, 0.0);
-        click(h, box_at);
-        h.event(egui::Event::Text(typed.into()));
-        h.run_steps(2);
-    };
-    let (earlier, second) = (key(&h, "Earlier"), key(&h, "Second"));
-    let note = key(&h, "First");
-    assert_eq!(tag(&h), Some(note), "the drafts belong to the open window's comment");
-    type_into_the_note(&mut h, "First", " more");
-    assert!(shows(&h, "First more"), "the typed text is in the box");
-
-    // Another edit, on another comment: the drafts stay.
-    let ctx_h = h.ctx.clone();
-    assert!(h.state_mut().apply_edit(&ctx_h, Edit::SetAnnotationContents { page: second.0, index: second.1, text: "Second!".into() }));
-    h.run_steps(2);
-    assert_eq!(tag(&h), Some(note));
-    assert!(shows(&h, "First more"), "the typed text stays");
-
-    // Deleting the comment before it moves it up: the drafts go with it.
-    let ctx_h = h.ctx.clone();
-    assert!(h.state_mut().apply_edit(&ctx_h, Edit::DeleteAnnotation { page: earlier.0, index: earlier.1 }));
-    h.run_steps(2);
-    let moved = key(&h, "First");
-    assert_ne!(moved, note, "the note moved up");
-    assert_eq!(tag(&h), Some(moved), "the drafts follow it");
-    assert!(shows(&h, "First more"), "with the text typed");
-
-    // Undo puts the comment back: the drafts are dropped rather than left on another comment.
-    undo(&mut h);
-    h.run_steps(3);
-    assert!(!shows(&h, "First more") && shows(&h, "First"), "the unsaved text is dropped");
-
-    // A page inserted before it: the comment's (page, index) now names nothing of it.
-    type_into_the_note(&mut h, "First", " again");
-    assert!(shows(&h, "First again"));
-    let ctx_h = h.ctx.clone();
-    assert!(h.state_mut().apply_edit(&ctx_h, Edit::InsertBlankPage { at: 0, width: 300.0, height: 200.0 }));
-    h.run_steps(3);
-    assert!(!shows(&h, "First again"), "the unsaved text is dropped");
-}
-
-/// #2137 review: text typed into a pop-up and not yet saved is saved when × closes the window:
-/// the click takes the focus from the box and closes it in one frame, one undo step for both.
-#[test]
-fn closing_a_pop_up_saves_its_typed_text() {
-    let mut h = harness_with_bytes(BLUE_NOTE_WITH_OPEN_POP_UP.to_vec(), |_| {});
-    let box_at = h.query_all_by(|n| shows_text(n, "A note")).next().expect("the pop-up's box").rect().right_center() - egui::vec2(4.0, 0.0);
-    click(&mut h, box_at);
-    h.event(egui::Event::Text(" for you".into()));
-    h.run_steps(2);
-    let window = popup_rect(&h, "Alpha");
-    let close = h.query_all_by_label("Close").map(|n| n.rect().center()).find(|c| window.contains(*c)).expect("the window's ×");
-    click(&mut h, close);
-    h.run_steps(3);
-    let note = comments(&h).into_iter().find(|a| a.subtype == "Text").expect("the note");
-    assert_eq!(note.contents.as_deref(), Some("A note for you"), "the typed text is saved");
-    assert_eq!(note.popup.map(|p| p.open), Some(false), "and the window closed");
-    assert!(popup_windows(&h, "Alpha").is_empty());
-    undo(&mut h);
-    h.run_steps(2);
-    let note = comments(&h).into_iter().find(|a| a.subtype == "Text").expect("the note");
-    assert_eq!((note.contents.as_deref(), note.popup.map(|p| p.open)), (Some("A note"), Some(true)), "one undo step for both");
 }
 
 #[test]
@@ -4575,7 +2589,7 @@ fn the_toolbar_editor_adds_and_removes_tools() {
 fn edit_composer_preserves_only_typewriter_whitespace(kind: u8) {
     let shots = std::env::var_os("MYAPP_COMPOSER_SHOTS").is_some();
     let _gpu = shots.then(crate::gpu);
-    use myapp_engine::{Edit, NewAnnotation, NoteIcon, Shape, Style};
+    use myapp_engine::{Edit, NewAnnotation, Shape, Style};
     let mut h = harness(move |app| {
         app.set_option(&egui::Context::default(), "layout", "single").unwrap();
         app.set_option(&egui::Context::default(), "panel", "comments").unwrap();
@@ -4585,8 +2599,6 @@ fn edit_composer_preserves_only_typewriter_whitespace(kind: u8) {
             let typewriter = if page == 0 { kind != 0 } else { kind == 0 };
             let shape = if typewriter {
                 Shape::Typewriter { rect: [40.0, 40.0, 180.0, 90.0], font_size: 10.0 }
-            } else if kind == 2 {
-                Shape::Note { at: [80.0, 80.0], icon: NoteIcon::Comment }
             } else {
                 Shape::TextBox { rect: [40.0, 40.0, 180.0, 90.0], font_size: 10.0 }
             };
@@ -4612,24 +2624,6 @@ fn edit_composer_preserves_only_typewriter_whitespace(kind: u8) {
     };
     support::input::double_click(&mut h, point);
     h.run_steps(3);
-    if kind == 2 {
-        // A double-click on a sticky note opens its pop-up window, as in Acrobat; its edit
-        // composer is the page menu's "Edit text…".
-        let popup_open = |h: &Harness<'static, MyAppApp>| {
-            let s = h.state();
-            let doc = s.session.get(s.views[0].id).unwrap();
-            doc.info.annotations.iter().find(|a| a.page == 1 && a.index == 0).unwrap().popup.is_some_and(|p| p.open)
-        };
-        assert!(h.state().views[0].session.comments.composer.is_none(), "a note's double-click opens no composer");
-        assert!(popup_open(&h), "a note's double-click opens its pop-up");
-        h.hover_at(point);
-        h.run_steps(1);
-        h.event(egui::Event::PointerButton { pos: point, button: egui::PointerButton::Secondary, pressed: true, modifiers: Default::default() });
-        h.event(egui::Event::PointerButton { pos: point, button: egui::PointerButton::Secondary, pressed: false, modifiers: Default::default() });
-        h.run_steps(3);
-        h.get_all_by_label("Edit text…").last().unwrap().click();
-        h.run_steps(3);
-    }
     let c = h.state().views[0].session.comments.composer.as_ref().expect("the edit composer is open");
     assert_eq!(c.page, 1);
     assert_eq!(c.kind, myapp_ui_egui::comments::ComposerKind::Edit(0));
@@ -4666,9 +2660,7 @@ fn typewriter_edit_composer_keeps_trailing_blank_lines() {
 
 #[test]
 fn other_edit_composers_keep_trimming_trailing_whitespace() {
-    for kind in [1, 2] {
-        edit_composer_preserves_only_typewriter_whitespace(kind);
-    }
+    edit_composer_preserves_only_typewriter_whitespace(1);
 }
 
 /// ⌘-click (Ctrl on Linux and Windows) adds comments to the selection and takes one out again;
@@ -4699,7 +2691,7 @@ fn ctrl_click_selects_several_comments_and_delete_removes_them_all() {
     assert!((left[0].rect[0] - 20.0).abs() < 1.0, "the unselected first rectangle stays: {:?}", left[0].rect);
     assert!(h.state().views[0].session.comments.selection().is_empty());
     let id = h.state().views[0].id;
-    assert_eq!(h.state().session.get(id).unwrap().can_undo(), Some("Delete comments"));
+    assert_eq!(h.state().session.get(id).unwrap().can_undo(), Some("Delete drawings"));
     undo(&mut h);
     assert_eq!(comments(&h).len(), 3);
     // A plain click selects one alone again.
@@ -4738,7 +2730,7 @@ fn dragging_any_selected_comment_moves_the_whole_selection() {
     assert_eq!(selection.len(), 3, "all three stay selected: {selection:?}");
     assert_eq!(selection[0], (0, 0), "the grabbed one has the handles");
     let id = h.state().views[0].id;
-    assert_eq!(h.state().session.get(id).unwrap().can_undo(), Some("Move comments"));
+    assert_eq!(h.state().session.get(id).unwrap().can_undo(), Some("Move drawings"));
     // A locked one in the selection stays where it is; the others still move (it would refuse
     // the whole step otherwise, and nothing would move).
     let ctx_h = h.ctx.clone();
@@ -4758,7 +2750,7 @@ fn dragging_any_selected_comment_moves_the_whole_selection() {
             assert!((moved - 20.0).abs() < 1.5, "rectangle {i} moved up 20 pt: moved {moved}");
         }
     }
-    assert_eq!(h.state().session.get(id).unwrap().can_undo(), Some("Move comments"));
+    assert_eq!(h.state().session.get(id).unwrap().can_undo(), Some("Move drawings"));
 }
 
 /// Copied comments on the pointer take the click whatever tool is on: with Fill & Sign's Text
@@ -4856,7 +2848,7 @@ fn copied_comments_paste_into_another_document() {
     assert_eq!(pasted.iter().find(|a| a.in_reply_to.is_some()).and_then(|r| r.in_reply_to.clone()), parent.name, "the reply follows its copy");
     assert_eq!(h.state().views[1].session.comments.selection().len(), 2, "the copies are selected");
     assert!(h.state().views[1].session.comments.paste.is_none());
-    assert_eq!(h.state().session.get(target).unwrap().can_undo(), Some("Paste comments"));
+    assert_eq!(h.state().session.get(target).unwrap().can_undo(), Some("Paste drawings"));
     assert_eq!(h.state().session.get(source).unwrap().info.annotations.len(), 3, "the source is untouched");
     // The page menu's Paste comments places the bundle where the menu was opened: page 2 here.
     h.state_mut().views[1].session.comments.paste_request = Some((1, [100.0, 100.0]));
@@ -4934,7 +2926,7 @@ fn copied_comments_paste_onto_another_page_where_they_were() {
     assert!(annots.iter().any(|a| a.page == 1 && a.in_reply_to.is_some()), "the reply comes along");
     let selection = h.state().views[0].session.comments.selection();
     assert!(selection.len() == 2 && selection.iter().all(|(page, _)| *page == 1), "the copies are selected: {selection:?}");
-    assert_eq!(h.state().session.get(id).unwrap().can_undo(), Some("Paste comments"));
+    assert_eq!(h.state().session.get(id).unwrap().can_undo(), Some("Paste drawings"));
     let count = annots.len();
     h.state_mut().views[0].go_to_page(0);
     h.run_steps(2);
@@ -5058,7 +3050,7 @@ fn properties_change_every_selected_comment_where_it_applies() {
     // The dialog says the changes go to every selected comment.
     h.get_by(|node| {
         node.role() == Role::Heading
-            && node.description().is_some_and(|description| description.contains("Changes here apply to all 4 selected comments"))
+            && node.description().is_some_and(|description| description.contains("Changes here apply to all 4 selected drawings"))
     });
     set_prop(&mut h, PROP_COLOUR, FieldValue::Color([0.0, 0.0, 1.0]));
     set_prop(&mut h, "width", FieldValue::Number(4.0));
@@ -5075,7 +3067,7 @@ fn properties_change_every_selected_comment_where_it_applies() {
     let locked = props(&h, 3);
     assert_ne!(locked.color, Some([0.0, 0.0, 1.0]), "the locked rectangle stays as it was");
     let s = h.state();
-    assert_eq!(s.session.get(s.views[0].id).unwrap().can_undo(), Some("Change comment properties"), "one undo step");
+    assert_eq!(s.session.get(s.views[0].id).unwrap().can_undo(), Some("Change drawing properties"), "one undo step");
     // From the text box: its font size changes, and the shapes, which have none, keep their look.
     h.state_mut().views[0].session.comments.select_only((0, 2));
     for key in [(0, 0), (0, 1)] {
@@ -5174,44 +3166,20 @@ fn selected_square() -> Harness<'static, MyAppApp> {
     h
 }
 
-/// How the Edit ▸ Delete row of `edit_delete_removes_the_selected_comment_with_or_without_a_popup`
-/// starts.
-#[derive(Clone, Copy, Debug)]
-enum DeleteWith {
-    /// Nothing open over the comment.
-    Nothing,
-    /// The comment's own page menu is open: the native menu's click never reaches the window, so
-    /// Edit ▸ Delete closes the popup, as a click anywhere else would, before its key joins the
-    /// pages'.
-    PageMenu,
-    /// The comment's pop-up window is open; it goes with the comment.
-    PopupWindow,
-}
-
-/// Edit ▸ Delete removes the selected comment (the key a menu click stands for is not under the
-/// menu it came from), with nothing open, with the comment's page menu open, and with its pop-up
-/// window open, which goes with it.
+/// Edit ▸ Delete removes the selected drawing (the key a menu click stands for is not under the menu it came from), with
+/// nothing open and with the drawing's page menu open: the native menu's click never reaches the window, so Edit ▸ Delete
+/// closes the popup, as a click anywhere else would, before its key joins the pages'.
 #[test]
-fn edit_delete_removes_the_selected_comment_with_or_without_a_popup() {
-    for row in [DeleteWith::Nothing, DeleteWith::PageMenu, DeleteWith::PopupWindow] {
-        let mut h = match row {
-            DeleteWith::PopupWindow => {
-                let mut h = harness_with_bytes(BLUE_NOTE_WITH_OPEN_POP_UP.to_vec(), |_| {});
-                assert_eq!(popup_windows(&h, "Alpha").len(), 1, "{row:?}: the pop-up is open");
-                h.state_mut().views[0].session.comments.select_only((0, 0));
-                h.run_steps(2);
-                h
-            }
-            _ => selected_square(),
-        };
-        if matches!(row, DeleteWith::PageMenu) {
+fn edit_delete_removes_the_selected_drawing_with_or_without_its_menu_open() {
+    for menu in [false, true] {
+        let mut h = selected_square();
+        if menu {
             right_click_pt(&mut h, (90.0, 70.0));
-            assert!(h.query_by_label("Delete").is_some(), "{row:?}: the comment's menu is open");
+            assert!(h.query_by_label("Delete").is_some(), "the drawing's menu is open");
         }
         support::fire_menu(&mut h, "edit.delete");
         h.run_steps(4);
-        assert!(comments(&h).is_empty(), "{row:?}: Edit ▸ Delete removed the comment");
-        assert!(popup_windows(&h, "Alpha").is_empty(), "{row:?}: no pop-up window is left");
+        assert!(comments(&h).is_empty(), "menu open: {menu}: Edit ▸ Delete removed the drawing");
     }
 }
 
@@ -5401,44 +3369,6 @@ fn ctrl_selected_lines_nudge_together_and_undo() {
     assert_eq!(comments(&h).iter().map(|a| a.rect).collect::<Vec<_>>(), before);
 }
 
-/// Row of `panel_and_card_actions_become_engine_edits`: a card's "Set status" gives the engine a
-/// status reply of the chosen state.
-fn set_status_row() {
-    let mut h = harness(|app| {
-        app.set_option(&egui::Context::default(), "panel", "comments").unwrap();
-        app.set_option(&egui::Context::default(), "quick", "square").unwrap();
-    });
-    drag_pt(&mut h, (40.0, 100.0), (140.0, 40.0));
-    h.set_option("quick", "select").unwrap();
-    h.state_mut().views[0].session.comments.select_only((0, 0));
-    h.run_steps(2);
-    h.get_by_label("More").click();
-    h.run_steps(2);
-    h.get_by_label("Set status").click();
-    h.run_steps(2);
-    h.get_by_label("Accepted").click();
-    h.run_steps(3);
-    assert!(comments(&h).iter().any(|a| a.state.as_deref() == Some("Accepted")), "the card's status reached the engine");
-}
-
-/// What the Comments panel's cards and menus give the engine: an `Add` and a `Reply` from the
-/// boxes, a `SetStatus` from the card menu, a `Delete` of one reply (with its locked gates), the
-/// attachment's open request and the panel's Flatten comments. Each row drives the framework
-/// panel by label on its own document.
-#[test]
-fn panel_and_card_actions_become_engine_edits() {
-    let rows: [(&str, fn()); 5] = [
-        ("add a comment and a reply", panel_posts_comment_and_reply_row),
-        ("set a status", set_status_row),
-        ("delete one reply", delete_one_reply_row),
-        ("open an attachment", attachment_card_menu_row),
-        ("flatten from the panel menu", flatten_from_the_panel_menu_row),
-    ];
-    for (_name, row) in rows {
-        row();
-    }
-}
-
 /// A one-page PDF with one yellow highlight at (20, 140)–(120, 165), encrypted so that only the
 /// `permissions` bits are allowed.
 fn encrypted_highlight(permissions: i32) -> Vec<u8> {
@@ -5485,7 +3415,7 @@ enum MenuAt {
 /// What the row does when it is clicked.
 #[derive(Clone, Copy, Debug)]
 enum Does {
-    Marks,
+    Hides,
     OpensProperties,
     Deletes,
     Flattens,
@@ -5494,20 +3424,20 @@ enum Does {
 }
 
 /// The page menu's rows follow what the document allows, and each enabled row runs its action:
-/// checkmark, properties, delete and flatten for a document with every right; delete still works
+/// hide, properties, delete and flatten for a document with every right; delete still works
 /// where changes are forbidden but flatten does not; with comments forbidden the comment rows are
 /// greyed out. The attachment's "Open in a new tab" is the last row.
 #[test]
 fn comment_menu_rows_follow_permissions_and_run_their_action() {
     let rows = [
-        (Rights::Everything, MenuAt::Comment, "Mark with checkmark", Does::Marks),
+        (Rights::Everything, MenuAt::Comment, "Hide", Does::Hides),
         (Rights::Everything, MenuAt::Comment, "Properties…", Does::OpensProperties),
         (Rights::Everything, MenuAt::Comment, "Delete", Does::Deletes),
-        (Rights::Everything, MenuAt::Page, "Flatten comments", Does::Flattens),
+        (Rights::Everything, MenuAt::Page, "Flatten drawings", Does::Flattens),
         (Rights::NoChanges, MenuAt::Comment, "Delete", Does::Deletes),
-        (Rights::NoChanges, MenuAt::Page, "Flatten comments", Does::Disabled),
+        (Rights::NoChanges, MenuAt::Page, "Flatten drawings", Does::Disabled),
         (Rights::NoComments, MenuAt::Comment, "Delete", Does::Disabled),
-        (Rights::NoComments, MenuAt::Comment, "Mark with checkmark", Does::Disabled),
+        (Rights::NoComments, MenuAt::Comment, "Hide", Does::Disabled),
         (Rights::NoComments, MenuAt::Comment, "Properties…", Does::Disabled),
     ];
     for (rights, at, label, does) in rows {
@@ -5543,7 +3473,7 @@ fn comment_menu_rows_follow_permissions_and_run_their_action() {
         h.get_by_role_and_label(Role::MenuItem, label).click();
         h.run_steps(4);
         match does {
-            Does::Marks => assert!(comments(&h).iter().any(|a| a.state.as_deref() == Some("Marked")), "{what}"),
+            Does::Hides => assert!(comments(&h).iter().all(|a| a.hidden), "{what}"),
             Does::OpensProperties => {
                 assert!(h.state().comment_props.is_some(), "{what}: the hosted Comment Properties dialog is open");
             }

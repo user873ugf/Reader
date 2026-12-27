@@ -11,12 +11,12 @@ use craft::ui::primitives::Draw;
 use egui::Pos2;
 
 use super::bridge::{self, PageMap};
-use super::state::{Composer, ComposerKind, PageCx};
+use super::state::PageCx;
 use super::{CommentPrefs, CommentTool, CommentView, DocInfo, Edit, MAX_LINE_WIDTH, QuickTool};
 use crate::canvas::page_parts::{Owner, PagePress};
 use crate::canvas::{PageGeometry, PageSession};
 
-/// Copied comments hanging on the pointer, waiting for a click to place them.
+/// Copied drawings hanging on the pointer, waiting for a click to place them.
 pub struct PastePlacement {
     /// The copied comments as XFDF.
     pub xfdf: String,
@@ -27,9 +27,6 @@ pub struct PastePlacement {
     /// Each copied comment's shape, for the outline that follows the pointer.
     pub outlines: Vec<myapp_engine::CommentOutline>,
 }
-
-/// The caret's snap for the page under the pointer: the snapped tip and the caret's side, in page units.
-type CaretSnap = Box<dyn Fn(Point) -> Option<(Point, f64)> + Send>;
 
 /// The comment tools on the pages as a canvas tool: the annotation tool for the comment gestures, the paste
 /// placement, and the tool beneath them that takes what no comment takes: the text selection under Select or a
@@ -50,7 +47,6 @@ pub(crate) struct CommentsTool<'a> {
     prefs: Option<&'a CommentPrefs>,
     allowed: bool,
     hidden: bool,
-    caret: Option<CaretSnap>,
     image_aspect: Option<(craft::review::AnnotationId, f64)>,
 }
 
@@ -78,7 +74,6 @@ impl<'a> CommentsTool<'a> {
             prefs: None,
             allowed: false,
             hidden: false,
-            caret: None,
             image_aspect: None,
         }
     }
@@ -127,13 +122,6 @@ impl<'a> CommentsTool<'a> {
         self
     }
 
-    /// The caret tool's snap to the text under the pointer.
-    // PLAN: assumed pdf-comments-w7 supplies the snap over `geometry::snapped_caret` and the page's text.
-    pub(crate) fn caret_snap(mut self, snap: impl Fn(Point) -> Option<(Point, f64)> + Send + 'static) -> Self {
-        self.caret = Some(Box::new(snap));
-        self
-    }
-
     fn page_under(&self, at: Pos2) -> Option<usize> {
         self.map.page_at(Point::new(f64::from(at.x), f64::from(at.y)))
     }
@@ -157,7 +145,7 @@ impl<'a> CommentsTool<'a> {
             if (w > info.width + 1.0 || h > info.height + 1.0)
                 && let Some(notice) = self.notice.as_deref_mut()
             {
-                *notice = Some("The copied comments are larger than this page; they were placed as they are");
+                *notice = Some("The copied drawings are larger than this page; they were placed as they are");
             }
         }
         if let Some(placed) = self.placed.as_deref_mut() {
@@ -228,14 +216,7 @@ impl CanvasTool for CommentsTool<'_> {
         draw.erase = EraseMode::Path;
         draw.eraser_radius = eraser_radius(eraser_width);
         // The options are builders over the owned tool: rebuilt from the tool taken out, its gesture kept.
-        let mut built = std::mem::take(self.annotate).select_options(select).draw_options(draw);
-        // The snap reads the page's displayed units; the tool asks in document space.
-        if self.quick == QuickTool::Comment(CommentTool::Caret)
-            && let Some(snap) = self.caret.take()
-            && let Some(frame) = self.map.frame(page)
-        {
-            built = built.caret_snap(move |at| snap(frame.shown(at)).map(|(tip, side)| (frame.doc(tip), frame.doc_len(side))));
-        }
+        let built = std::mem::take(self.annotate).select_options(select).draw_options(draw);
         *self.annotate = built;
         self.annotate.each_pass(cx);
         if let Some(beneath) = self.beneath.as_mut() {
@@ -257,7 +238,7 @@ impl CanvasTool for CommentsTool<'_> {
             }
             return ToolAction::Done;
         }
-        // A markup tool or Replace Text marks the text its drag selects (`page_after_text`): the text takes the press
+        // A markup tool marks the text its drag selects (`page_after_text`): the text takes the press
         // first. Under Select the comments come first, and a press no comment takes goes on to the text.
         if matches!(self.quick, QuickTool::Comment(_))
             && let Some(text) = self.beneath.as_mut()
@@ -486,7 +467,7 @@ pub(crate) fn take_edits(view: &mut CommentView, map: &PageMap<'_>, info: &DocIn
     match edits.len() {
         0 => None,
         1 => edits.pop(),
-        _ => Some(Edit::Batch { label: tl!("Comments").to_owned(), edits }),
+        _ => Some(Edit::Batch { label: tl!("Drawings").to_owned(), edits }),
     }
 }
 
@@ -501,26 +482,11 @@ fn settled_points(a: &Marked, map: &PageMap<'_>) -> Vec<[f64; 2]> {
     }
 }
 
-/// After text selection ran: a markup tool turns a finished selection into a comment; Replace Text asks for the
-/// replacement. `finished` is true in the pass the selection's release came (a drag release or a double click); the
+/// After text selection ran: a markup tool turns a finished selection into a mark. `finished` is true in the pass the selection's release came (a drag release or a double click); the
 /// call runs on every pass a markup tool is active, since a selection on pages still being read is marked later.
 /// `geo` places the pages of the pass.
 pub(crate) fn page_after_text(cx: &PageCx<'_>, tool: QuickTool, finished: bool, session: &mut PageSession, geo: PageGeometry<'_>) {
     let QuickTool::Comment(tool) = tool else { return };
-    if tool == CommentTool::ReplaceText && cx.allowed && finished {
-        // A replacement sits on one page: a selection across pages stays selected for the bar's
-        // markup or Copy.
-        if let Ok([(page, quads)]) = <[_; 1]>::try_from(session.selection_quads(cx.info, geo.rotation))
-            && page == cx.page
-        {
-            session.clear_selection();
-            let last = quads.last().copied().unwrap_or_default();
-            let at = [last[2].max(last[6]), last[1].max(last[3])];
-            session.comments.replace = Some(quads);
-            session.comments.composer = Some(Composer { page, at, kind: ComposerKind::Replace, text: String::new(), focus: true });
-        }
-        return;
-    }
     let Some(kind) = tool.markup().filter(|_| cx.allowed) else { return };
     // Once, from whichever of the selection's pages is drawn: after an edge scroll its first page
     // may be out of view. Every page it covers gets its own markup, in one undo step, once all
@@ -533,7 +499,7 @@ pub(crate) fn page_after_text(cx: &PageCx<'_>, tool: QuickTool, finished: bool, 
                 shape: super::Shape::TextMarkup { kind, quads },
                 style: cx.prefs.style(tool),
                 contents: String::new(),
-                author: cx.prefs.author.clone(),
+                author: String::new(),
             })
         });
         session.pending_edit = session.selection_marks_edit(edits.collect(), head);

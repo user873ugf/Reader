@@ -218,15 +218,10 @@ fn reading_colours_seed_on_open() {
     assert_ne!(signed, id);
     assert_eq!(h.state().session.reading_colors(signed), Some(ReadingColors::YELLOW_ON_BLACK));
 
-    // Created documents open through their own session calls too — a comment summary via
-    // `open_created`, an image import via `open_new_document` — and seed the same way.
-    h.state_mut().summarize_comments();
-    let summary = h.state().views.last().unwrap().id;
-    assert_ne!(summary, signed);
-    assert_eq!(h.state().session.reading_colors(summary), Some(ReadingColors::YELLOW_ON_BLACK));
+    // Created documents open through their own session call too, and seed the same way.
     h.state_mut().create_from_images(vec![("scan.png".into(), png())]);
     let created = h.state().views.last().unwrap().id;
-    assert_ne!(created, summary);
+    assert_ne!(created, signed);
     assert_eq!(h.state().session.reading_colors(created), Some(ReadingColors::YELLOW_ON_BLACK));
 
     // And back off, for every open document.

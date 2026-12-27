@@ -26,6 +26,9 @@ Layer L4. Create a PDF (Acrobat's Create a PDF tool), execution plan M10.2:
   (comment summaries, compare reports): text Inter draws is set in it; otherwise the characters
   Helvetica can't draw are written as `[U+XXXX]` and the first line says so (`ESCAPED_NOTE`).
 
+- `from_sheets(sheets)` (`sheets.rs`): pages already laid out by the caller, with words in their typefaces, boxes, lines and
+  pictures at given places: the PDF of a note.
+
 Every function returns a `myapp_cos::Document`; the caller writes it.
 
 Office documents (`office.rs`) are the exception: MyApp doesn't read Word, Excel, PowerPoint,

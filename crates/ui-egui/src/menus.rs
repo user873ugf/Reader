@@ -68,6 +68,7 @@ pub(crate) const EXTRA: &[(&str, &str, Option<Shortcut>)] = &[
     (TEMPLATES, "Paper templates…", None),
     (PREVIEW, "Preview the Paper themes…", None),
     (PAPER_COPY, "Save a Paper copy…", None),
+    (NOTES_LOOK, "Look of notes…", None),
 ];
 
 /// View ▸ Reflow text: the active tab's text in one flowing column, or its pages again (`crate::reflow`).
@@ -76,6 +77,8 @@ pub(crate) const REFLOW: &str = "view.reflow";
 pub(crate) const TEMPLATES: &str = "view.paper.templates";
 /// The Paper menu ▸ Preview the Paper themes: a page of the book in each, one at a time.
 pub(crate) const PREVIEW: &str = "view.paper.preview";
+/// View ▸ Look of notes: the type, the colours and the exported page of notes (`crate::dialogs::notes_look`).
+pub(crate) const NOTES_LOOK: &str = "view.notes.look";
 /// View ▸ Paper ▸ Save a Paper copy: the document as the Paper view sets it, as a PDF of its own.
 pub(crate) const PAPER_COPY: &str = "view.paper.save_copy";
 /// View ▸ Library folders: hides or shows the places beside the library's shelf.
@@ -103,7 +106,7 @@ pub(crate) const PAGE_BAR: &str = "view.page_bar";
 
 /// View ▸ Side panels: the panel, its id in [`PANEL`] commands and its English label.
 pub(crate) const PANELS: &[(RightPanel, &str, &str)] = &[
-    (RightPanel::Comments, "comments", "Comments"),
+    (RightPanel::Comments, "comments", "Drawing"),
     (RightPanel::Bookmarks, "bookmarks", "Bookmarks"),
     (RightPanel::Pages, "pages", "Pages"),
     (RightPanel::Fields, "fields", "Fields"),
@@ -282,7 +285,7 @@ const SETTINGS_TABS: &[(&str, &str)] = &[
     ("columns", "Columns and toolbar"),
     ("reading", "Paper"),
     ("notes", "Notes"),
-    ("marks", "Highlights and comments"),
+    ("marks", "Highlights and drawings"),
     ("documents", "Documents"),
     ("library", "Library"),
     ("fill", "Fill & Sign"),
@@ -492,6 +495,7 @@ impl MyAppApp {
         profiles.push(Node::Separator);
         profiles.extend(list(&[NEXT_PROFILE, PREVIEW, TEMPLATES, PAPER_COPY], &mut used));
         view.push(Node::submenu(tl!("Paper"), profiles));
+        view.extend(list(&[NOTES_LOOK], &mut used));
         view.push(Node::submenu(tl!("Display theme"), list(THEMES, &mut used)));
         view.push(Node::submenu(tl!("Interface size"), list(INTERFACE, &mut used)));
         view.push(Node::Separator);

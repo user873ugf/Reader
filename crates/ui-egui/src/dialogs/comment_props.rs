@@ -242,7 +242,7 @@ fn comment_props_dialog<'b>(
     selected: usize,
     recent: &RecentColours,
 ) -> ParamDialog<'b> {
-    let kind = tl!(crate::comments_panel::subtype_label(&o.subtype)).to_string();
+    let kind = tl!(crate::comments::subtype_label(&o.subtype)).to_string();
     let title = crate::i18n::fmt(tl!("{kind} Properties"), &[("kind", &kind)]);
     let mut rows = Vec::new();
     if o.icon.is_some() {
@@ -293,7 +293,7 @@ fn comment_props_dialog<'b>(
     }
     let appearance = PropertiesTab::new(tl!("Appearance"), rows);
     let appearance =
-        if o.restylable { appearance } else { appearance.read_only(Some(tl!("This comment's appearance can't be changed yet.").into())) };
+        if o.restylable { appearance } else { appearance.read_only(Some(tl!("This drawing's appearance can't be changed yet.").into())) };
 
     let modified = o.modified.as_deref().map(myapp_render::pretty_date).unwrap_or_else(|| "—".into());
     let general = PropertiesTab::new(
@@ -322,7 +322,7 @@ fn comment_props_dialog<'b>(
         .into_param_dialog();
     if selected > 1 {
         let n = selected.to_string();
-        dialog.title_note(crate::i18n::fmt(tl!("Changes here apply to all {n} selected comments"), &[("n", &n)]))
+        dialog.title_note(crate::i18n::fmt(tl!("Changes here apply to all {n} selected drawings"), &[("n", &n)]))
     } else {
         dialog
     }
@@ -361,7 +361,7 @@ impl MyAppApp {
             shape,
             style: self.comment_prefs.style(tool),
             contents: String::new(),
-            author: self.comment_prefs.author.clone(),
+            author: String::new(),
         });
         // A one-shot tool: back to Select unless pinned (apply_edit acts on this).
         if let Some((i, _)) = self.active_ids() {
@@ -386,7 +386,7 @@ impl MyAppApp {
         // Typed text has no comment tool: Fill & Sign gives new text its size, colour and border,
         // kept across launches.
         if crate::comments::typed_text(a) {
-            let kind = crate::i18n::in_sentence(tl!(crate::comments_panel::kind_label(a))).to_string();
+            let kind = crate::i18n::in_sentence(tl!(crate::comments::kind_label(a))).to_string();
             if let Some(size) = p.font_size.and_then(crate::fill_sign::valid_text_size) {
                 self.fill_text_size = size;
             }
@@ -397,10 +397,10 @@ impl MyAppApp {
             let border = crate::fill_sign::TextBorder { width, color: p.border_color, shape: drawn_border_shape(p).unwrap_or_default() };
             self.fill_text_default = border;
             (self.fill_text_border, self.fill_text_border_color, self.fill_text_border_shape) = (border.width, border.color, border.shape);
-            self.notify_fmt("New {tool} comments will look like this one", &[("tool", &kind)]);
+            self.notify_fmt("New {tool} drawings will look like this one", &[("tool", &kind)]);
             return;
         }
-        let Some(tool) = crate::comments::tool_for_default(&doc.info.annotations, a, p.endings.as_deref()) else { return };
+        let Some(tool) = crate::comments::tool_for_default(a, p.endings.as_deref()) else { return };
         let mut style = self.comment_prefs.style(tool);
         if let Some(c) = p.color {
             style.color = c;
@@ -427,7 +427,7 @@ impl MyAppApp {
         if let Some(size) = p.font_size {
             self.comment_prefs.set_font_size(tool, size);
         }
-        self.notify_fmt("New {tool} comments will look like this one", &[("tool", &crate::i18n::in_sentence(tl!(tool.label())))]);
+        self.notify_fmt("New {tool} drawings will look like this one", &[("tool", &crate::i18n::in_sentence(tl!(tool.label())))]);
     }
 
     /// Give every selected comment of the active document `color`, as one undo step.
@@ -461,7 +461,7 @@ impl MyAppApp {
                 self.apply_edit(ctx, edits.remove(0));
             }
             _ => {
-                self.apply_edit(ctx, Edit::Batch { label: "Change comment properties".into(), edits });
+                self.apply_edit(ctx, Edit::Batch { label: "Change drawing properties".into(), edits });
             }
         }
     }
@@ -488,9 +488,7 @@ impl MyAppApp {
                 (r.state.clone().unwrap_or_default(), format!("{}  {}", r.author.clone().unwrap_or_default(), r.modified.clone().unwrap_or_default()))
             })
             .collect();
-        let has_default = me.is_some_and(|a| {
-            crate::comments::tool_for_default(&doc.info.annotations, a, p.endings.as_deref()).is_some() || crate::comments::typed_text(a)
-        });
+        let has_default = me.is_some_and(|a| crate::comments::tool_for_default(a, p.endings.as_deref()).is_some() || crate::comments::typed_text(a));
         let selected = others.len() + 1;
         let original = p.clone();
         let recent = self.recent_colours.clone();
@@ -528,7 +526,7 @@ impl MyAppApp {
                         self.apply_edit(ctx, edits.remove(0));
                     }
                     _ => {
-                        self.apply_edit(ctx, Edit::Batch { label: "Change comment properties".into(), edits });
+                        self.apply_edit(ctx, Edit::Batch { label: "Change drawing properties".into(), edits });
                     }
                 }
                 // Make Properties Default: the look chosen here, even when it was already the comment's.

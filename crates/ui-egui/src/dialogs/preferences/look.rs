@@ -67,7 +67,7 @@ fn percentage(ui: &mut Ui, key: &str, label: &str, now: f32, range: std::ops::Ra
 }
 
 /// Chooses a typeface among those installed; `own` names the app's own.
-pub(super) fn typeface_select(ui: &mut Ui, key: &str, label: &str, own: &str, now: Typeface) -> Option<Typeface> {
+pub(crate) fn typeface_select(ui: &mut Ui, key: &str, label: &str, own: &str, now: Typeface) -> Option<Typeface> {
     let mut entries = vec![Entry::new(String::new(), own.to_owned())];
     let listed = typeface::installed(ui.ctx());
     entries.extend(listed.iter().flat_map(|names| names.iter()).map(|name| Entry::new(name.clone(), name.clone())));
@@ -318,6 +318,9 @@ impl Prefs<'_> {
                 [paper, words, heading]
             });
             crate::notes::panel::sample(ui, &style, page);
+            if Button::new(tl!("Colours, type and page…")).show(ui).clicks > 0 {
+                self.asked = Some(crate::menus::NOTES_LOOK);
+            }
         }
         changed
     }

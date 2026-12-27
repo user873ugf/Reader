@@ -103,6 +103,7 @@ pub use myapp_organize::check_custom_key;
 pub use myapp_organize::view::{InitialView, Layout as InitialLayout, Magnification, Navigation};
 
 pub use myapp_cos::{Algorithm, civil_from_days};
+pub use myapp_create::sheets;
 pub use myapp_create::{
     CONVERTIBLE, CreateError, IMAGE_EXTENSIONS, ImagePage, ImageResolution, OFFICE_EXTENSIONS, SourceKind, TEXT_EXTENSIONS, decode_text, source_kind,
 };
@@ -136,9 +137,9 @@ pub use myapp_fonts::{MAX_SIGNATURE_CHARS, ScriptOutline, script_missing, script
 pub use myapp_annot::appearance as annot_text;
 pub use myapp_annot::links::{Highlight as LinkHighlight, LinkAction, LinkItem, LinkStyle, LinkZoom};
 pub use myapp_annot::{
-    Activation3d, AppearanceCache, AttachIcon, BorderShape, CALLOUT_KNEE_LINE, FillMark, LineEnding, Markup, NOTE_SIZE, NewAnnotation, NoteIcon,
-    OverlayFont, OverlayLook, Props as CommentProps, ReviewState, Rgb, Shape, Side as CalloutSide, StampGroup, StampKind, Style, callout_attach,
-    callout_knee, callout_side, rect_quad,
+    Activation3d, AppearanceCache, AttachIcon, BorderShape, CALLOUT_KNEE_LINE, FillMark, LayerChange, LineEnding, Markup, NOTE_SIZE, NewAnnotation,
+    NoteIcon, OverlayFont, OverlayLook, Props as CommentProps, ReviewState, Rgb, Shape, Side as CalloutSide, StampGroup, StampKind, Style,
+    callout_attach, callout_knee, callout_side, rect_quad,
 };
 pub use myapp_annot::{MAX_MODEL_BYTES as MAX_3D_MODEL_BYTES, ModelFormat as Model3dFormat};
 pub use myapp_forms::detect;
@@ -208,6 +209,12 @@ use doc_state::{LOW_RESOLUTION_PRINT_DPI, editor_signatures, render_threads, ren
 /// installed font is saved or printed (licences.md; docs/development.md "Fonts and attribution").
 fn display_config(config: &myapp_render::RenderConfig) -> myapp_render::RenderConfig {
     config.clone().on_screen()
+}
+
+/// The notes on the pages of `doc` a viewer without notes (`off`) leaves undrawn (`RenderConfig::undrawn`).
+fn undrawn_notes(off: bool, doc: Option<&myapp_cos::Document>) -> std::sync::Arc<Vec<(i32, i32, bool)>> {
+    let notes = doc.filter(|_| off).map(myapp_annot::note_objects).unwrap_or_default();
+    std::sync::Arc::new(notes.into_iter().filter_map(|r| Some((i32::try_from(r.num).ok()?, i32::from(r.generation), false))).collect())
 }
 
 /// How long a custom stamp's text line may be, in characters (#1741).

@@ -73,6 +73,9 @@ pub(crate) fn check_permission(edit: &Edit, p: &myapp_cos::Permissions) -> Resul
         | Edit::FontSizeAnnotation { .. }
         | Edit::BorderColorAnnotation { .. }
         | Edit::BorderShapeAnnotation { .. }
+        | Edit::OrderAnnotations { .. }
+        | Edit::DuplicateAnnotation { .. }
+        | Edit::SetAnnotationLayer { .. }
         | Edit::SetAnnotationInfo { .. }
         | Edit::SetMeasurementScale { .. } => {
             if p.annotate() {
@@ -767,6 +770,11 @@ pub(crate) fn run_edit(doc: &mut myapp_cos::Document, edit: &Edit, cx: &mut Edit
         Edit::FontSizeAnnotation { page, index, size } => myapp_annot::set_font_size(doc, *page, *index, *size, &cx.meta())?,
         Edit::BorderColorAnnotation { page, index, color } => myapp_annot::set_border_color(doc, *page, *index, *color, &cx.meta())?,
         Edit::BorderShapeAnnotation { page, index, shape } => myapp_annot::set_border_shape(doc, *page, *index, *shape, &cx.meta())?,
+        Edit::OrderAnnotations { page, order } => myapp_annot::set_order(doc, *page, order)?,
+        Edit::DuplicateAnnotation { page, index, by } => {
+            myapp_annot::duplicate_annotation(doc, *page, *index, *by, &cx.meta())?;
+        }
+        Edit::SetAnnotationLayer { page, index, change } => myapp_annot::set_layer(doc, *page, *index, change)?,
         Edit::SetAnnotationInfo { page, index, author, subject, icon } => {
             myapp_annot::set_info(doc, *page, *index, author.as_deref(), subject.as_deref(), *icon, &cx.meta())?;
         }

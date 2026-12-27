@@ -1,5 +1,5 @@
-//! The Paper view of an open document: a copy of it, in memory only, whose pages are set again in the reader's own
-//! typefaces, sizes, spacing, margins and colours ([`myapp_paper`]). The viewer draws the copy, so what is selected, found
+//! The Paper view of an open document: a copy of it, in memory only, whose pages are restyled in the reader's own
+//! typefaces, sizes, spacing, margins and colours ([`myapp_paper`]), every line where the book has it. The viewer draws the copy, so what is selected, found
 //! and read aloud is what shows; comments and links keep the places the file gives them, and are carried over to where
 //! their words went.
 //!
@@ -9,7 +9,7 @@ use std::collections::BTreeSet;
 use std::sync::Arc;
 
 use myapp_cos::{SaveOptions, write_full, write_incremental};
-use myapp_paper::{Book, Faces, Fix, MONO, PaperText, Reason, Rect, SetPage, Sheet, Squeeze};
+use myapp_paper::{BOOK, Book, Faces, Fix, MONO, PaperText, Reason, Rect, SetPage, Setting, Sheet};
 use myapp_render::{DocInfo, PageInfo, ReadingColors};
 
 use crate::{DocId, Document, Session};
@@ -20,6 +20,28 @@ pub struct Paper {
     pub text: PaperText,
     /// The parts the reader corrected.
     pub fixes: Vec<Fix>,
+}
+
+/// What a book is called and where its chapters start, for headers that say so.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Naming {
+    pub title: String,
+    /// The page each chapter starts on, from 0, and its name, in the order of the pages.
+    pub chapters: Vec<(usize, String)>,
+}
+
+impl Naming {
+    pub fn of(info: &DocInfo, name: &str) -> Self {
+        let title = info.title.as_deref().map(str::trim).filter(|t| !t.is_empty()).unwrap_or(name.trim_end_matches(".pdf"));
+        let mut chapters: Vec<(usize, String)> = info.outline.iter().filter_map(|item| Some((item.page?, item.title.trim().to_owned()))).collect();
+        chapters.sort_by_key(|(page, _)| *page);
+        Naming { title: title.to_owned(), chapters }
+    }
+
+    fn setting(&self, page: usize, pages: usize) -> Setting<'_> {
+        let chapter = self.chapters.iter().rev().find(|(start, _)| *start <= page).map_or("", |(_, name)| name.as_str());
+        Setting { page, pages, title: &self.title, chapter }
+    }
 }
 
 /// A page as the view has it: set again, or why it stays as it is.
@@ -68,11 +90,9 @@ impl PaperCopy {
         self.partial
     }
 
-    /// How many pages are set tighter than asked, to keep their text; and how many stay as they are though they have text.
-    pub fn tight_and_kept(&self) -> (usize, usize) {
-        let tight = self.pages.iter().filter(|p| p.as_ref().is_ok_and(|p| matches!(p.squeeze, Squeeze::Margins | Squeeze::Type(_)))).count();
-        let kept = self.pages.iter().filter(|p| p.as_ref().is_err_and(|r| *r != Reason::NoText)).count();
-        (tight, kept)
+    /// How many pages stay as they are though they have text.
+    pub fn kept(&self) -> usize {
+        self.pages.iter().filter(|p| p.as_ref().is_err_and(|r| *r != Reason::NoText)).count()
     }
 
     /// `info` with the links and the marks on text where they show.
@@ -82,8 +102,20 @@ impl PaperCopy {
             carry(self, &info.pages, link.page, &mut link.rect, &mut link.quads);
         }
         let marks = ["Highlight", "Underline", "StrikeOut", "Squiggly"];
-        for mark in out.annotations.iter_mut().filter(|a| marks.contains(&a.subtype.as_str())) {
-            carry(self, &info.pages, mark.page, &mut mark.rect, &mut mark.quads);
+        for mark in &mut out.annotations {
+            if marks.contains(&mark.subtype.as_str()) {
+                carry(self, &info.pages, mark.page, &mut mark.rect, &mut mark.quads);
+            } else if let (Some(page), Some(Ok(set))) = (info.pages.get(mark.page), self.pages.get(mark.page))
+                && !set.map.is_still()
+            {
+                mark.rect = to_page(page, set.drawn(to_sheet(page, mark.rect)));
+            }
+        }
+        for (page, set) in out.pages.iter_mut().zip(&self.pages) {
+            if let Ok(set) = set {
+                [page.width, page.height] = set.size;
+                page.crop = [page.crop[0], page.crop[3] - set.size[1], page.crop[0] + set.size[0], page.crop[3]];
+            }
         }
         out
     }
@@ -154,10 +186,15 @@ const MONOS: [&str; 5] = ["Consolas", "Menlo", "DejaVu Sans Mono", "Liberation M
 /// The faces of the families `text` uses, read from this computer, and the families that could not be used. With
 /// `open_only`, a family without an open licence counts as one of those: a file that leaves the app may only hold fonts
 /// that may be shared.
-pub fn faces(text: &PaperText, open_only: bool) -> (Faces, Vec<String>) {
+pub fn faces(paper: &Paper, book: &Book, open_only: bool) -> (Faces, Vec<String>) {
     let mut faces = Faces::own();
     let mut missing = Vec::new();
-    for family in text.families().into_iter().filter(|f| !f.is_empty()) {
+    for family in paper.text.families(&paper.fixes).into_iter().filter(|f| !f.is_empty()) {
+        if family == BOOK {
+            // Any computer has one near enough, so none is missing.
+            _ = like(&book.font).iter().any(|real| add_family(&mut faces, BOOK, real, open_only));
+            continue;
+        }
         let found = match STANDS_FOR.iter().find(|(name, _)| *name == family) {
             Some((_, real)) => real.iter().any(|real| add_family(&mut faces, family, real, open_only)),
             None => add_family(&mut faces, family, family, open_only),
@@ -171,25 +208,56 @@ pub fn faces(text: &PaperText, open_only: bool) -> (Faces, Vec<String>) {
     (faces, missing)
 }
 
+/// The families nearest to the font named `font`: its own first, then those of its kind.
+fn like(font: &str) -> Vec<String> {
+    let name = font.rsplit('+').next().unwrap_or(font);
+    let name = name.split(['-', ',']).next().unwrap_or(name).trim_end_matches("PSMT").trim_end_matches("MT").trim_end_matches("PS");
+    // `TimesNewRoman` is the family `Times New Roman`.
+    let mut spaced = String::new();
+    for (at, c) in name.char_indices() {
+        if at > 0 && c.is_uppercase() && spaced.ends_with(char::is_lowercase) {
+            spaced.push(' ');
+        }
+        spaced.push(c);
+    }
+    let low = name.to_ascii_lowercase();
+    let is = |names: &[&str]| names.iter().any(|n| low.contains(n));
+    let kind = if is(&["courier", "mono", "consol", "typewriter", "cmtt"]) {
+        TYPEWRITER
+    } else if is(&["sans", "arial", "helvet", "calibri", "verdana", "segoe", "inter", "roboto", "gothic", "futura", "myriad", "univers", "cmss"]) {
+        HUMANIST
+    } else if is(&["garamond", "palat", "caslon", "minion", "sabon", "bembo"]) {
+        OLD_STYLE
+    } else {
+        NEWS
+    };
+    let of_kind = STANDS_FOR.iter().find(|(name, _)| *name == kind).map_or(&[][..], |(_, real)| real);
+    [name.to_owned(), spaced].into_iter().filter(|n| !n.is_empty()).chain(of_kind.iter().map(|n| (*n).to_owned())).collect()
+}
+
 #[cfg(target_arch = "wasm32")]
 fn add_family(_faces: &mut Faces, _name: &str, _family: &str, _open_only: bool) -> bool {
     false
 }
+
+/// The weights a typeface can come in, as it is asked for them.
+const WEIGHTS: [u16; 7] = [300, 400, 500, 600, 700, 800, 900];
 
 /// Adds the styles of `family` under `name`.
 #[cfg(not(target_arch = "wasm32"))]
 fn add_family(faces: &mut Faces, name: &str, family: &str, open_only: bool) -> bool {
     let loaded = craft_font_catalog::Catalog::global().load_family(family);
     let usable: Vec<_> = loaded.iter().filter(|f| (90.0..=110.0).contains(&f.info.width) && f.info.variations.is_empty()).collect();
-    for (bold, italic) in [(false, false), (true, false), (false, true), (true, true)] {
-        let weight = if bold { 700.0 } else { 400.0 };
-        let near = usable.iter().filter(|f| f.info.italic == italic && (f.info.weight - weight).abs() < 160.0);
-        let Some(face) = near.min_by(|a, b| (a.info.weight - weight).abs().total_cmp(&(b.info.weight - weight).abs())) else { continue };
+    for (weight, italic) in WEIGHTS.into_iter().flat_map(|w| [(w, false), (w, true)]) {
+        let near = usable.iter().filter(|f| f.info.italic == italic && (f.info.weight - f32::from(weight)).abs() < 51.0);
+        let Some(face) = near.min_by(|a, b| (a.info.weight - f32::from(weight)).abs().total_cmp(&(b.info.weight - f32::from(weight)).abs())) else {
+            continue;
+        };
         let Some(bytes) = myapp_paper::alone(&face.data.bytes, face.data.index) else { continue };
         if open_only && myapp_fonts::embedding::validate_document_input(&bytes).is_err() {
             continue;
         }
-        faces.add(name, bold, italic, Arc::new(bytes));
+        faces.add(name, weight, italic, Arc::new(bytes));
     }
     faces.has(name)
 }
@@ -208,6 +276,7 @@ pub struct PaperJob {
     before: Option<Arc<PaperCopy>>,
     /// Only the pages around this one.
     near: Option<usize>,
+    naming: Naming,
     serial: u64,
 }
 
@@ -236,11 +305,12 @@ impl PaperJob {
 
     fn make(&self, open_only: bool, cancelled: &dyn Fn() -> bool) -> Result<PaperCopy, String> {
         let mut doc = myapp_cos::Document::open_with_password(self.bytes.clone(), self.password.as_deref()).map_err(|e| e.to_string())?;
-        let (faces, missing) = faces(&self.paper.text, open_only);
         let count = myapp_model::pages(&doc).len();
         // What was set in the same way before is good for the pages that didn't change.
-        let before = self.before.as_deref().filter(|b| b.paper == self.paper && b.missing == missing);
+        let before = self.before.as_deref().filter(|b| b.paper == self.paper && !open_only);
         let book = before.map_or_else(|| Book::learn(&doc, 0), |b| b.book.clone());
+        let (faces, missing) = faces(&self.paper, &book, open_only);
+        let before = before.filter(|b| b.missing == missing);
         let (mut pages, mut looks) = (Vec::with_capacity(count), Vec::with_capacity(count));
         for page in 0..count {
             if cancelled() {
@@ -255,7 +325,7 @@ impl PaperJob {
             let same = before.filter(|b| look.is_some() && b.looks.get(page) == Some(&look)).and_then(|b| b.pages.get(page));
             pages.push(same.cloned().unwrap_or_else(|| {
                 let sheet = Sheet::read(&doc, page, &book, &self.paper.fixes)?;
-                myapp_paper::set(&sheet, &self.paper.text, &faces).map(Arc::new)
+                myapp_paper::set(&sheet, &self.paper.text, &faces, self.naming.setting(page, count)).map(Arc::new)
             }));
             looks.push(look);
         }
@@ -300,14 +370,15 @@ pub struct PaperSource {
     doc: myapp_cos::Document,
     bytes: Arc<Vec<u8>>,
     book: Book,
+    naming: Naming,
 }
 
 impl PaperSource {
-    pub fn read(bytes: Arc<Vec<u8>>, password: Option<&str>) -> Result<Self, String> {
+    pub fn read(bytes: Arc<Vec<u8>>, password: Option<&str>, naming: Naming) -> Result<Self, String> {
         crate::guard(|| {
             let doc = myapp_cos::Document::open_with_password(bytes.clone(), password).map_err(|e| e.to_string())?;
             let book = Book::learn(&doc, 0);
-            Ok(PaperSource { doc, bytes, book })
+            Ok(PaperSource { doc, bytes, book, naming })
         })
         .unwrap_or_else(|_| Err("the pages could not be read".into()))
     }
@@ -315,9 +386,10 @@ impl PaperSource {
     /// Page `page` set as `paper` says in `colors`.
     pub fn preview(&self, page: usize, paper: &Paper, colors: ReadingColors) -> Result<PaperPreview, String> {
         crate::guard(|| {
-            let (faces, missing) = faces(&paper.text, false);
+            let (faces, missing) = faces(paper, &self.book, false);
+            let setting = self.naming.setting(page, myapp_model::pages(&self.doc).len());
             let sheet = Sheet::read(&self.doc, page, &self.book, &paper.fixes);
-            let set = sheet.as_ref().map_err(|r| *r).and_then(|s| myapp_paper::set(s, &paper.text, &faces)).map(Arc::new);
+            let set = sheet.as_ref().map_err(|r| *r).and_then(|s| myapp_paper::set(s, &paper.text, &faces, setting)).map(Arc::new);
             let bytes = match &set {
                 Ok(set) => {
                     let mut doc = self.doc.clone();
@@ -354,6 +426,11 @@ impl Document {
         (built.pages.len() == self.info.pages.len()).then_some(built)
     }
 
+    /// Whether page `page` was restyled so that its places moved, whether or not that shows.
+    pub fn paper_moves(&self, page: usize) -> bool {
+        self.paper.built.as_ref().and_then(|b| b.pages.get(page)).is_some_and(|p| p.as_ref().is_ok_and(|p| !p.map.is_still()))
+    }
+
     /// How its pages are set, whether or not that shows yet.
     pub fn paper_wanted(&self) -> Option<&Arc<Paper>> {
         self.paper.wanted.as_ref()
@@ -386,10 +463,15 @@ impl Document {
         self.job(self.bytes.clone(), Arc::new(paper))
     }
 
+    /// What its headers can say.
+    pub fn naming(&self) -> Naming {
+        Naming::of(&self.info, &self.name)
+    }
+
     fn job(&self, bytes: Arc<Vec<u8>>, paper: Arc<Paper>) -> PaperJob {
         let view = &self.paper;
         let (password, colors, before) = (self.config.password.clone(), self.config.reading_colors, view.built.clone());
-        PaperJob { bytes, password, paper, colors, before, near: None, serial: view.serial }
+        PaperJob { bytes, password, paper, colors, before, near: None, naming: self.naming(), serial: view.serial }
     }
 }
 

@@ -47,7 +47,6 @@ pub(crate) fn show(
     let map = PageMap::new(info, body.pages, rotation, body.view);
     let all = bridge::annotations(info, &map, QuickTool::Select, hover.allowed);
     let reached = bridge::annotations(info, &map, tool, hover.allowed);
-    let markers = bridge::markers(info, &map, hover.pick.1);
     let in_flight = session.comments.tool.in_flight();
     let selected: Vec<AnnotationId> = session
         .comments
@@ -73,7 +72,7 @@ pub(crate) fn show(
                 on_page.push(a);
             }
         }
-        let mut overlay = AnnotationOverlay::new(tl!("Comments"), &on_page, &selected).bodies(BodyPaint::Only(&settling_ids));
+        let mut overlay = AnnotationOverlay::new(tl!("Drawings"), &on_page, &selected).bodies(BodyPaint::Only(&settling_ids));
         if let Some(edit) = &in_flight {
             overlay = overlay.live(edit);
         }
@@ -81,7 +80,7 @@ pub(crate) fn show(
         let Some(at) = hover.pointer.filter(|p| idle && page.rect.contains(*p)) else { continue };
         let at = body.view.to_doc(at);
         let (tolerance, icon_side) = hover.pick;
-        let under = pick_at(&on_page, at, tolerance, icon_side, &markers).and_then(|id| on_page.iter().find(|a| a.id == id));
+        let under = pick_at(&on_page, at, tolerance, icon_side, &[]).and_then(|id| on_page.iter().find(|a| a.id == id));
         if let Some(a) = under
             && let (page_of, index) = bridge::key_of(a.id)
             && info.annotations.iter().any(|e| e.page == page_of && e.index == index && e.subtype == "Redact")
@@ -90,14 +89,14 @@ pub(crate) fn show(
         }
         let shape = under
             .filter(|a| !selected.contains(&a.id) && matches!(tool, QuickTool::Select | QuickTool::Fill(_)) && reached.iter().any(|r| r.id == a.id))
-            .map(|a| hover_shape(a, &markers, icon_side));
-        HoverOutline::new(tl!("Comment under the pointer"), shape).show(ui);
+            .map(|a| hover_shape(a, icon_side));
+        HoverOutline::new(tl!("Drawing under the pointer"), shape).show(ui);
     }
 }
 
-/// The outline of `a`: the lines of a text markup, else its extent, with the marker of a commented markup.
+/// The outline of `a`: the lines of a text markup, else its extent.
 // PLAN: the same shape `bridge::parts` gives its page part, which it does not expose; pdf-comments-w7 to share one.
-fn hover_shape(a: &Marked, markers: &[(AnnotationId, DocRect)], icon_side: f64) -> HoverShape {
+fn hover_shape(a: &Marked, icon_side: f64) -> HoverShape {
     if !a.kind.is_markup() {
         return HoverShape::Rect(a.extent(icon_side));
     }
@@ -107,9 +106,6 @@ fn hover_shape(a: &Marked, markers: &[(AnnotationId, DocRect)], icon_side: f64) 
             (Point::new(lo.x.min(p.x), lo.y.min(p.y)), Point::new(hi.x.max(p.x), hi.y.max(p.y)))
         });
         path.extend(DocRect::new(min.x, min.y, max.x, max.y).path_elements(0.1));
-    }
-    for (_, r) in markers.iter().filter(|(m, _)| *m == a.id) {
-        path.extend(r.path_elements(0.1));
     }
     HoverShape::Path(path)
 }
@@ -259,7 +255,7 @@ pub(crate) fn paste_outline(draw: &Draw<'_>, cx: &ToolContext<'_>, paste: &Paste
     for outline in &paste.outlines {
         paint_outline(draw, outline, &on_screen, line);
     }
-    let label = crate::i18n::fmt(tl!("Comments: {n}"), &[("n", &paste.count.to_string())]);
+    let label = crate::i18n::fmt(tl!("Drawings: {n}"), &[("n", &paste.count.to_string())]);
     let mut run = TextRun::new(label);
     run.color = Some(line);
     let height = style.tokens.size.icon.md;

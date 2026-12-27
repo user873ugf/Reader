@@ -279,6 +279,9 @@ impl Automation {
                 let mut v = view(c);
                 states(c, &mut v);
                 v["locked"] = json!(c.locked);
+                v["hidden"] = json!(c.hidden);
+                v["layer"] = json!(c.layer);
+                v["layer_group"] = json!(c.layer_group);
                 let thread = threads.get(&(c.page, c.index)).map(Vec::as_slice).unwrap_or(&[]);
                 v["replies"] = thread
                     .iter()
@@ -745,6 +748,41 @@ impl Automation {
         self.apply(a, Edit::LockAnnotation { page, index, locked })
     }
 
+    pub(crate) fn drawing_layer(&mut self, a: &Args) -> Result<Value> {
+        let (page, index) = self.comment_target(a)?;
+        let text = |key: &str| a.opt_str(key).map(|v| v.map(str::to_owned));
+        let change = myapp_engine::LayerChange { hidden: a.opt_bool("hidden")?, name: text("name")?, group: text("group")? };
+        if change == myapp_engine::LayerChange::default() {
+            return Err(ToolError::InvalidArgs("nothing to change: pass hidden, name and/or group".into()));
+        }
+        self.apply(a, Edit::SetAnnotationLayer { page, index, change })
+    }
+
+    pub(crate) fn drawing_order(&mut self, a: &Args) -> Result<Value> {
+        let page = self.page(a)?;
+        let on_page: Vec<usize> = self.comments(a)?.iter().filter(|c| c.page == page).map(|c| c.index).collect();
+        let order = a
+            .ints("order")?
+            .into_iter()
+            .map(|i| {
+                usize::try_from(i)
+                    .ok()
+                    .and_then(|i| i.checked_sub(1))
+                    .filter(|i| on_page.contains(i))
+                    .ok_or_else(|| ToolError::InvalidArgs(format!("page {} has no drawing {i}: use the indexes comment_list gives", page + 1)))
+            })
+            .collect::<Result<Vec<_>>>()?;
+        self.apply(a, Edit::OrderAnnotations { page, order })
+    }
+
+    pub(crate) fn drawing_duplicate(&mut self, a: &Args) -> Result<Value> {
+        let (page, index) = self.comment_target(a)?;
+        let info = self.doc(a)?.info.pages[page].clone();
+        let by = a.nums::<2>("by")?.unwrap_or([10.0, 10.0]);
+        let (from, to) = (to_user(&info, 0.0, 0.0), to_user(&info, by[0], by[1]));
+        self.apply(a, Edit::DuplicateAnnotation { page, index, by: [to[0] - from[0], to[1] - from[1]] })
+    }
+
     pub(crate) fn comments_hide(&mut self, a: &Args) -> Result<Value> {
         let id = self.doc(a)?.id;
         let hidden = a.opt_bool("hidden")?.unwrap_or(true);
@@ -838,7 +876,7 @@ impl Automation {
                 "nothing to change: pass contents, color, opacity, fill_opacity, text_opacity, width, fill, border_color, border_shape, font_size, rect, move, points, find or quads".into(),
             ));
         }
-        let edit = if edits.len() == 1 { edits.remove(0) } else { Edit::Batch { label: "Edit comment".into(), edits } };
+        let edit = if edits.len() == 1 { edits.remove(0) } else { Edit::Batch { label: "Edit drawing".into(), edits } };
         self.apply(a, edit)
     }
 

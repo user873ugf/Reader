@@ -99,6 +99,8 @@ pub struct Library {
     pub folded: BTreeSet<String>,
     /// The column of places beside the shelf is hidden.
     pub side_hidden: bool,
+    /// The width of that column, in points.
+    pub side_width: f32,
     /// The covers the person chose.
     pub own: own_covers::OwnCovers,
     /// The book the Rename dialog is open for.
@@ -138,6 +140,7 @@ impl Library {
             unsaved: false,
             folded: BTreeSet::new(),
             side_hidden: false,
+            side_width: crate::home::side::WIDTH,
             own: own_covers::OwnCovers::default(),
             #[cfg(not(target_arch = "wasm32"))]
             renaming: None,
@@ -182,6 +185,11 @@ impl Library {
     /// The sections of the last scan.
     pub fn sections(&self) -> &[Section] {
         self.shelf.as_ref().map_or(&[], |s| s.sections.as_slice())
+    }
+
+    /// The sections that have subfolders, by `rel`.
+    pub fn parents(&self) -> BTreeSet<String> {
+        self.sections().windows(2).filter(|pair| pair[1].depth > pair[0].depth).map(|pair| pair[0].rel.clone()).collect()
     }
 
     /// A book's title and author: what its file says, or its file name until that has been read.
@@ -268,6 +276,20 @@ impl MyAppApp {
     /// View › Library folders: hides the places beside the shelf, or shows them.
     pub(crate) fn toggle_library_side(&mut self) {
         self.library.side_hidden = !self.library.side_hidden;
+    }
+
+    /// Folds the subfolders of every folder of the library away, or shows them all. A shelf that goes out of sight hands over
+    /// to its topmost folder.
+    pub(crate) fn fold_all_sections(&mut self, folded: bool) {
+        if !folded {
+            self.library.folded.clear();
+            return;
+        }
+        self.library.folded = self.library.parents();
+        let top = self.library.section.split('/').next().unwrap_or_default().to_owned();
+        if self.library.folded.contains(&top) {
+            self.library.section = top;
+        }
     }
 
     /// Settings › Library › Choose folder…: picks the library folder.
@@ -540,6 +562,7 @@ impl MyAppApp {
             "search": self.library.search,
             "scanned": self.library.shelf.is_some(),
             "side_hidden": self.library.side_hidden,
+            "side_width": self.library.side_width,
             "folded": self.library.folded,
             "unavailable": self.library.shelf.as_ref().is_some_and(|s| s.unavailable),
             "sections": self.library.sections().iter().map(|s| serde_json::json!({ "section": s.rel, "name": s.name, "books": s.books })).collect::<Vec<_>>(),
@@ -549,7 +572,8 @@ impl MyAppApp {
 
     /// `ui.set`'s library keys: `library_root` (a folder, or empty for none), `library_section`, `library_sort`
     /// (title, author, added or read), `library_search`, `library_zoom`, `library_side` (shown or hidden),
-    /// `library_folded` (a JSON list of sections whose subfolders are folded away), and on one book
+    /// `library_side_width` (points), `library_folded` (a JSON list of sections whose subfolders are folded away, or `all` or
+    /// `none`), and on one book
     /// `library_rename` (`{"book": path, "name": title}`) and `library_cover` (`{"book": path, "picture": path}`, or
     /// no picture for the book's own first page).
     pub(crate) fn set_library_option(&mut self, ctx: &egui::Context, key: &str, value: &str) -> Result<(), String> {
@@ -573,6 +597,12 @@ impl MyAppApp {
                     _ => return Err("library_side must be shown or hidden".into()),
                 };
             }
+            "library_side_width" => {
+                let width = value.parse::<f32>().ok().filter(|w| crate::home::side::WIDTHS.contains(w));
+                let known = crate::home::side::WIDTHS;
+                self.library.side_width = width.ok_or_else(|| format!("library_side_width must be {} to {}", known.start(), known.end()))?;
+            }
+            "library_folded" if matches!(value, "all" | "none") => self.fold_all_sections(value == "all"),
             "library_folded" => {
                 self.library.folded = serde_json::from_str(value).map_err(|_| "library_folded must be a JSON list of sections")?;
             }

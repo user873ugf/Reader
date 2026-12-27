@@ -42,6 +42,8 @@ pub struct Layout {
     pub library_folded: Option<Vec<String>>,
     /// The column of places beside the library's shelf is hidden.
     pub library_side_hidden: Option<bool>,
+    /// The width of that column, in points.
+    pub library_side_width: Option<f32>,
     pub theme: Option<ModeChoice>,
     /// The light theme's id (`crate::themes`).
     pub light_theme: Option<String>,
@@ -150,6 +152,12 @@ pub struct View {
     pub reflow_style: Option<crate::reflow::ReflowStyle>,
     /// How the notes editor shows text (Settings › Notes).
     pub notes_style: Option<crate::notes::NotesStyle>,
+    /// The looks of notes the person saved.
+    pub note_templates: Option<Vec<crate::notes::style::NoteTemplate>>,
+    /// How large notes show.
+    pub notes_zoom: Option<f64>,
+    /// The colour of what is chosen in a note; an empty list for the theme's.
+    pub notes_selection: Option<Vec<u8>>,
     /// The folder new notes go to; empty for the usual one.
     pub notes_folder: Option<String>,
     /// The Notes panel shows the reading view.
@@ -159,7 +167,6 @@ pub struct View {
     pub date_format: Option<String>,
     pub date_language: Option<String>,
     pub author: Option<String>,
-    pub hide_empty_highlight_hover: Option<bool>,
     pub comment_tool_pinned: Option<bool>,
 }
 
@@ -683,6 +690,7 @@ pub fn import_json(text: &str) -> (MyAppSettings, Vec<SectionError>) {
             library_zoom: r.typed("library_zoom"),
             library_folded: r.list("library_folded"),
             library_side_hidden: r.bool("library_side_hidden"),
+            library_side_width: r.typed("library_side_width"),
             theme,
             light_theme: r.string("light_theme"),
             dark_theme: r.string("dark_theme"),
@@ -764,13 +772,15 @@ pub fn import_json(text: &str) -> (MyAppSettings, Vec<SectionError>) {
             reading_text: r.typed("reading_text"),
             reflow_style: r.typed("reflow_style"),
             notes_style: r.typed("notes_style"),
+            note_templates: r.typed("note_templates"),
+            notes_zoom: r.f64("notes_zoom"),
+            notes_selection: r.typed("notes_selection"),
             notes_folder: r.string("notes_folder"),
             notes_reading: r.bool("notes_reading"),
             ui_scale: r.f64("ui_scale"),
             date_format: r.string("date_format"),
             date_language: r.string("date_language"),
             author: r.string("author"),
-            hide_empty_highlight_hover: r.bool("hide_empty_highlight_hover"),
             comment_tool_pinned: r.bool("comment_tool_pinned"),
         }
     };

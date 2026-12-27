@@ -304,6 +304,13 @@ impl Session {
         changed
     }
 
+    /// This session shows and prints the drawings on a page without its notes: sticky notes, inserted text and proposed
+    /// replacements. They stay in the file.
+    pub fn without_notes(mut self) -> Self {
+        self.no_notes = true;
+        self
+    }
+
     /// Hide or show every comment on the page (Acrobat's Comments ▸ Hide all comments). Form
     /// fields and links still draw. Returns whether anything changed.
     pub fn set_hide_comments(&mut self, id: DocId, hide: bool) -> bool {

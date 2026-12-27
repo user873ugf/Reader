@@ -128,8 +128,8 @@ fn cases() -> Vec<Case> {
         },
         Case {
             name: "comment author",
-            page: "Comments",
-            edit: |h| type_into(h, "Name on new comments", "Ada"),
+            page: "Fill & Sign",
+            edit: |h| type_into(h, "Name on stamps and signatures", "Ada"),
             applied: |a| a.comment_prefs.author == "Ada",
         },
         Case {
@@ -149,7 +149,6 @@ fn edited(case: &Case) -> H {
     let tab = match case.page {
         "General & Interface" => "General",
         "Documents and view" => "Documents",
-        "Comments" => "Highlights and comments",
         "Fill & Sign" => "Fill & Sign",
         _ => "Advanced",
     };

@@ -366,3 +366,125 @@ fn the_title_of_a_note_is_its_files_name() {
     again.settle();
     assert_eq!(again.notes()["text"], "What Plato says", "the book finds its note under the new name");
 }
+
+/// Clicks at `at` with the mouse.
+fn click_at(h: &mut Harness<'static, MyAppApp>, at: egui::Pos2) {
+    h.hover_at(at);
+    h.run_steps(1);
+    h.drag_at(at);
+    h.run_steps(1);
+    h.drop_at(at);
+    h.run_steps(1);
+}
+
+/// Ctrl+A takes the words of the block first and, pressed again, the whole note.
+#[test]
+fn select_all_takes_the_block_and_then_the_note() {
+    let shelf = Shelf::new("all");
+    let typed_over = |times: usize| {
+        let mut s = session(&shelf);
+        s.h.set_option("note_text", "First words\n\n## Second").unwrap();
+        s.h.run_steps(3);
+        let note = s.h.get_by_role_and_label(Role::MultilineTextInput, "Note").rect();
+        click_at(&mut s.h, note.left_top() + egui::vec2(30.0, 8.0));
+        s.h.run_steps(3);
+        for _ in 0..times {
+            s.h.key_press_modifiers(egui::Modifiers::COMMAND, egui::Key::A);
+            s.h.run_steps(3);
+        }
+        s.h.event(egui::Event::Text("New".into()));
+        s.h.run_steps(3);
+        s.notes()["text"].as_str().unwrap().to_owned()
+    };
+    assert_eq!(typed_over(1), "New\n\n## Second");
+    assert_eq!(typed_over(2), "New");
+}
+
+/// A drag that starts in the margin chooses the blocks it goes over, which the keys then act on together.
+#[test]
+fn a_drag_in_the_margin_chooses_whole_blocks() {
+    let shelf = Shelf::new("marquee");
+    let mut s = session(&shelf);
+    s.h.set_option("note_text", "one\ntwo\nthree\nfour").unwrap();
+    s.h.run_steps(4);
+    let note = s.h.get_by_role_and_label(Role::MultilineTextInput, "Note").rect();
+    let from = egui::pos2(note.right() + 20.0, note.top() + 2.0);
+    let row = 15.0 * 1.35 * 1.1;
+    s.h.hover_at(from);
+    s.h.run_steps(1);
+    s.h.drag_at(from);
+    s.h.run_steps(1);
+    for step in 1..=4 {
+        s.h.hover_at(from + egui::vec2(-20.0 * step as f32, row * 0.4 * step as f32));
+        s.h.run_steps(1);
+    }
+    s.h.drop_at(from + egui::vec2(-80.0, row * 1.6));
+    s.h.run_steps(3);
+    assert!(s.h.query_by_label("2 blocks chosen").is_some(), "the first two are chosen");
+    s.h.key_press_modifiers(egui::Modifiers::ALT | egui::Modifiers::SHIFT, egui::Key::ArrowDown);
+    s.h.run_steps(3);
+    assert_eq!(s.notes()["text"], "three\none\ntwo\nfour", "they move together and stay chosen");
+    s.h.key_press(egui::Key::Delete);
+    s.h.run_steps(3);
+    assert_eq!(s.notes()["text"], "three\nfour");
+}
+
+/// The marks in the note say where the pages of the exported PDF start, page breaks put in by hand included.
+#[test]
+fn the_marked_pages_are_those_of_the_exported_pdf() {
+    let shelf = Shelf::new("pages");
+    let mut s = session(&shelf);
+    let long = "Words of a note that fill its page. ".repeat(12);
+    let text = format!("# First\n\n{long}\n\n<div style=\"page-break-after: always;\"></div>\n\n# Second\n\n{}", format!("{long}\n\n").repeat(30));
+    s.h.set_option("note_text", &text).unwrap();
+    for _ in 0..12 {
+        s.h.run_steps(6);
+        s.jobs.run_all();
+    }
+    let starts: Vec<usize> = s.notes()["pages"].as_array().unwrap().iter().map(|at| at.as_u64().unwrap() as usize).collect();
+    let second = text.find("# Second").unwrap();
+    assert_eq!(starts.get(1), Some(&second), "the page break starts the second page");
+    let out = shelf.0.join("out.pdf");
+    s.h.set_option("note_export", &out.to_string_lossy()).unwrap();
+    let mut read = myapp_engine::Session::new();
+    let id = read.open("out.pdf", None, std::fs::read(&out).unwrap().into(), None).unwrap();
+    let doc = read.get(id).unwrap();
+    assert_eq!(doc.info.pages.len(), starts.len());
+    assert!(starts.len() > 2, "the rest fills more than a page");
+}
+
+/// The notes open at half the room, and the line between them and the book is dragged past it, to a note larger than
+/// the book.
+#[test]
+fn the_notes_open_at_half_and_can_be_made_larger_than_the_book() {
+    let shelf = Shelf::new("half");
+    let mut s = session(&shelf);
+    let book = |s: &Session| s.h.state().views[0].viewport_rect();
+    let window = 1400.0;
+    let share = |s: &Session| {
+        let book = book(s);
+        (window - book.right()) / (window - book.left())
+    };
+    assert!((share(&s) - 0.5).abs() < 0.05, "half each: {}", share(&s));
+    let line = s.h.get_all_by_label("Resize panels").map(|n| n.rect().center()).min_by(|a, b| {
+        let right = book(&s).right();
+        (a.x - right).abs().total_cmp(&(b.x - right).abs())
+    });
+    let from = line.expect("a line between the book and the note");
+    s.h.hover_at(from);
+    s.h.run_steps(1);
+    s.h.drag_at(from);
+    s.h.run_steps(1);
+    for step in 1..=5 {
+        s.h.hover_at(from - egui::vec2(80.0 * step as f32, 0.0));
+        s.h.run_steps(1);
+    }
+    s.h.drop_at(from - egui::vec2(400.0, 0.0));
+    s.h.run_steps(3);
+    assert!(share(&s) > 0.7, "the note is the larger: {}", share(&s));
+    s.h.set_option("panel", "none").unwrap();
+    s.settle();
+    s.h.set_option("panel", "notes").unwrap();
+    s.settle();
+    assert!((share(&s) - 0.5).abs() < 0.05, "it opens at half again: {}", share(&s));
+}

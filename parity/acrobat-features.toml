@@ -45,7 +45,7 @@ milestone = "M1"
 status = "shipped"
 commands = ["file.open"]
 tools = ["doc_open"]
-evidence = ["crates/automation/tests/it/automation.rs::open_inspect_render_and_find", "crates/ui-egui/tests/it/ui.rs::opening_a_pdf_shows_comments_and_bookmarks", "crates/ui-egui/tests/it/ui.rs::files_and_quit_from_the_operating_system", "crates/ui-egui/src/platform/open_worker/tests.rs::a_chosen_tool_runs_on_its_file_only_after_native_preparation_commits", "crates/ui-egui/tests/it/editing.rs::opening_the_same_path_again_focuses_its_tab", "crates/ui-egui/tests/it/editing.rs::opening_a_file_whose_copy_vanished_from_disk_focuses_its_tab", "crates/ui-egui/tests/it/open_action.rs::a_file_named_with_open_parameters_opens_at_their_destination", "crates/ui-egui/tests/it/open_action.rs::open_parameters_handed_to_the_running_app_show_their_destination", "crates/engine/src/open_parameters.rs::several_parameters_apply_in_turn_and_unknown_ones_are_ignored", "crates/automation/tests/it/automation.rs::doc_open_reads_open_parameters_after_the_file_name"]
+evidence = ["crates/automation/tests/it/automation.rs::open_inspect_render_and_find", "crates/ui-egui/tests/it/ui.rs::opening_a_pdf_shows_its_bookmarks_and_none_of_its_old_comments", "crates/ui-egui/tests/it/ui.rs::files_and_quit_from_the_operating_system", "crates/ui-egui/src/platform/open_worker/tests.rs::a_chosen_tool_runs_on_its_file_only_after_native_preparation_commits", "crates/ui-egui/tests/it/editing.rs::opening_the_same_path_again_focuses_its_tab", "crates/ui-egui/tests/it/editing.rs::opening_a_file_whose_copy_vanished_from_disk_focuses_its_tab", "crates/ui-egui/tests/it/open_action.rs::a_file_named_with_open_parameters_opens_at_their_destination", "crates/ui-egui/tests/it/open_action.rs::open_parameters_handed_to_the_running_app_show_their_destination", "crates/engine/src/open_parameters.rs::several_parameters_apply_in_turn_and_unknown_ones_are_ignored", "crates/automation/tests/it/automation.rs::doc_open_reads_open_parameters_after_the_file_name"]
 notes = "File ▸ Open, the command line (Linux and Windows file associations), the Windows MSI's \"Edit with MyApp\" entry on PDF files' File Explorer right-click menu (#682; several selected PDFs open as tabs of one window), and on macOS Finder, Open With and the Dock (Apple events; the bundle declares PDF as a document type); an already-open file focuses its tab instead of opening a second copy (#1620). A path that ends in open parameters, as help systems pass them (`manual.pdf#nameddest=Intro`, `#page=12`, or `#Intro`; #3425), opens the file at that destination, or goes there in its tab when it is open, and `doc_open` reports that destination; other parameters (zoom, view, pagemode, search…) are ignored. Not yet: a first-level Windows 11 menu entry (needs package identity) or Combine from the file manager (#585)"
 
 [[feature]]
@@ -1222,11 +1222,11 @@ title = "Show comment text on hover"
 area = "B"
 tier = "P1"
 milestone = "M3"
-status = "shipped"
+status = "planned"
 commands = []
 tools = []
-evidence = ["crates/ui-egui/tests/it/comments.rs::hovering_a_comment_shows_its_author_and_text", "crates/ui-egui/tests/it/pointer.rs::a_comments_tip_shows_with_every_tool_beside_its_cursor", "crates/ui-egui/tests/it/comments.rs::multiline_markup_hover_stays_on_marked_lines", "crates/ui-egui/tests/it/comments.rs::overlapping_markup_hover_shows_the_topmost_comment", "crates/ui-egui/tests/it/comments.rs::overlapping_markup_hover_uses_annotation_index_with_different_top_edges", "crates/ui-egui/tests/it/comments.rs::markup_hover_without_quads_keeps_the_rectangle_fallback", "crates/ui-egui/tests/it/comments.rs::markup_hover_skips_popup_containers", "crates/ui-egui/tests/it/comments.rs::preference_hides_author_only_highlight_hover_previews"]
-notes = "A popup with the author and comment text, as Acrobat shows it: with every tool, beside that tool's own cursor (Acrobat does the same with Select, Hand, Add comment, Highlight, Rectangle and Stamp); not with Fill & Sign, while drawing freehand (#429) or while a comment is moved, resized or drawn. Text markup uses selection's per-quad screen bounds, including page and view rotation, so unmarked parts of a multiline Rect do not claim the hover (#3541). The last-painted eligible comment wins where annotations overlap (#3620), using the original /Annots index independently of spatial inspection order. Missing complete quads retain the Rect fallback; author-only highlight hiding and dialog suppression remain. Bounds are rectangular, not exact hit testing of skewed quadrilaterals. Still missing: Acrobat's hover outline on a highlight with every tool, and its hit on an unfilled shape's border only. Pointer feedback is UI-only, reachable through the opt-in control channel, with no document automation tool. UI tests lost in the craft framework port (#8160), still to replace: `neighboring_markup_hover_changes_to_its_own_comment`."
+evidence = []
+notes = "taken out of the window with its comments"
 
 [[feature]]
 id = "view.page-size-hover"
@@ -1321,7 +1321,7 @@ milestone = "M3"
 status = "shipped"
 commands = []
 tools = ["doc_info"]
-evidence = ["crates/ui-egui/tests/it/ui.rs::opening_a_pdf_shows_comments_and_bookmarks", "crates/ui-egui/tests/it/control.rs::ui_set_keys_change_what_ui_state_reports", "crates/ui-egui/tests/it/view.rs::bookmark_destinations_scroll_to_their_position"]
+evidence = ["crates/ui-egui/tests/it/ui.rs::opening_a_pdf_shows_its_bookmarks_and_none_of_its_old_comments", "crates/ui-egui/tests/it/control.rs::ui_set_keys_change_what_ui_state_reports", "crates/ui-egui/tests/it/view.rs::bookmark_destinations_scroll_to_their_position"]
 notes = "A bookmark goes to its destination's position and zoom, not just its page; one whose action goes elsewhere (a web address, another PDF) runs it as a link does (organize.bookmark-actions). The panel shows the first 10,000 bookmarks, nested 33 levels deep at most, and says so; bookmark_list pages through every bookmark in the file (up to 33 levels deep)."
 
 [[feature]]
@@ -1549,7 +1549,7 @@ milestone = "M3"
 status = "shipped"
 commands = []
 tools = []
-evidence = ["crates/ui-egui/tests/it/ui.rs::drag_selects_text_and_copy_returns_it", "crates/ui-egui/tests/it/ui.rs::selection_works_in_every_view_rotation", "crates/ui-egui/tests/it/text_select.rs::quick_clicks_with_the_highlighter_mark_only_the_word", "crates/ui-egui/tests/it/text_select.rs::a_selection_drag_keeps_scrolling_over_the_gap_and_the_next_page", "crates/ui-egui/tests/it/text_select.rs::a_selection_across_pages_is_marked_on_every_page_in_one_step", "crates/ui-egui/tests/it/text_select.rs::a_highlight_across_pages_selects_its_last_part_and_opens_its_note", "crates/ui-egui/tests/it/text_select.rs::an_area_highlight_ended_with_escape_stays_a_highlight", "crates/ui-egui/tests/it/text_select.rs::a_page_range_redaction_is_not_followed_up_as_a_selection", "crates/ui-egui/tests/it/comments.rs::selected_text_shows_actions_and_underlines_without_changing_tools", "crates/ui-egui/tests/it/comments.rs::a_selection_action_or_tool_makes_its_comment_kind", "crates/render/src/text/tests.rs::a_drag_along_one_table_row_selects_that_row", "crates/render/src/text/tests.rs::a_drag_over_table_rows_selects_those_rows", "crates/render/src/text/tests.rs::a_pointer_ending_beside_the_column_takes_the_rows", "crates/render/src/text/tests.rs::a_drag_in_the_right_column_takes_nothing_from_the_left", "crates/render/src/text/tests.rs::a_cell_padded_with_spaces_joins_the_next_cell_of_its_row", "crates/ui-egui/tests/it/column_select.rs::a_plain_drag_along_one_table_row_selects_only_that_row", "crates/ui-egui/tests/it/column_select.rs::a_drag_ending_between_the_columns_selects_the_rows", "crates/render/src/text/tests.rs::a_barcode_drawn_with_a_font_reads_apart_from_the_text_beside_it", "crates/render/src/text/tests.rs::a_point_beside_a_barcode_takes_the_text_not_the_code_row", "crates/ui-egui/tests/it/column_select.rs::a_drag_down_text_beside_a_barcode_selects_only_the_text"]
+evidence = ["crates/ui-egui/tests/it/ui.rs::drag_selects_text_and_copy_returns_it", "crates/ui-egui/tests/it/ui.rs::selection_works_in_every_view_rotation", "crates/ui-egui/tests/it/text_select.rs::quick_clicks_with_the_highlighter_mark_only_the_word", "crates/ui-egui/tests/it/text_select.rs::a_selection_drag_keeps_scrolling_over_the_gap_and_the_next_page", "crates/ui-egui/tests/it/text_select.rs::a_selection_across_pages_is_marked_on_every_page_in_one_step", "crates/ui-egui/tests/it/text_select.rs::a_highlight_across_pages_selects_its_last_part", "crates/ui-egui/tests/it/text_select.rs::an_area_highlight_ended_with_escape_stays_a_highlight", "crates/ui-egui/tests/it/text_select.rs::a_page_range_redaction_is_not_followed_up_as_a_selection", "crates/ui-egui/tests/it/comments.rs::selected_text_shows_actions_and_underlines_without_changing_tools", "crates/ui-egui/tests/it/comments.rs::a_tool_picked_with_a_selection_marks_it", "crates/render/src/text/tests.rs::a_drag_along_one_table_row_selects_that_row", "crates/render/src/text/tests.rs::a_drag_over_table_rows_selects_those_rows", "crates/render/src/text/tests.rs::a_pointer_ending_beside_the_column_takes_the_rows", "crates/render/src/text/tests.rs::a_drag_in_the_right_column_takes_nothing_from_the_left", "crates/render/src/text/tests.rs::a_cell_padded_with_spaces_joins_the_next_cell_of_its_row", "crates/ui-egui/tests/it/column_select.rs::a_plain_drag_along_one_table_row_selects_only_that_row", "crates/ui-egui/tests/it/column_select.rs::a_drag_ending_between_the_columns_selects_the_rows", "crates/render/src/text/tests.rs::a_barcode_drawn_with_a_font_reads_apart_from_the_text_beside_it", "crates/render/src/text/tests.rs::a_point_beside_a_barcode_takes_the_text_not_the_code_row", "crates/ui-egui/tests/it/column_select.rs::a_drag_down_text_beside_a_barcode_selects_only_the_text"]
 notes = "Drag to select; ⇧-click extends the selection to the click, keeping its anchor. A selection runs across pages (dragging onto another page, with the edge and wheel scrolling of #721/#1670, or ⇧-clicking there): the rest of the first page, the pages between whole and the last page up to the pointer, copied with each page on a line of its own; pages not read yet are read off the UI thread for Copy, and a markup or Redact tool that finishes the selection first marks it once they are. Across a table, which reads column by column, a drag selects by visual rows (the rest of its first row, the rows between, the start of its last), and copy gives the cells tab-separated; a drag down one column keeps reading order, and a QR or Aztec code drawn with a barcode font (as on Mexican CFDI invoices) reads apart from the text beside it. With the Select tool, quick clicks select a word (two), the line (three) or all the text on the page (four). A floating action bar offers comment, highlight, underline, strikethrough, replace text and copy after selection; across pages, highlight, underline, strikethrough and Redact put one mark on each page in one undo step (Redact refuses a selection over a page whose text could not be read, and says so, rather than leave that page unmarked), while Add comment and Replace text (one page each) are greyed out. The markup and Redact tools mark a double-clicked word and stop there. Missing: paragraph selection, column selection across pages, an explanation on the greyed-out cross-page actions, and a check against Acrobat of its cross-page copied-text format (not observed). Acrobat's other selection context actions such as bookmark, link and export selection remain outside this bar. UI tests lost in the craft framework port (#8160), still to replace: `quick_clicks_select_a_word_then_the_line_then_the_page`, `shift_click_extends_the_selection_from_its_anchor`, `shift_click_extends_the_selection_onto_another_page`, `a_selection_across_pages_copies_each_page_on_its_own_line_once_all_are_read`, `a_selection_across_pages_still_to_be_read_is_copied_once_read`, `redaction_refuses_a_selection_over_an_unreadable_page`, `a_marking_tool_waits_for_the_selections_pages`, `waiting_marks_are_dropped_when_their_pages_change`."
 
 [[feature]]
@@ -1892,8 +1892,8 @@ milestone = "M4"
 status = "shipped"
 commands = []
 tools = ["doc_export_paper"]
-evidence = ["crates/ui-egui/tests/it/paper.rs::a_template_shows_in_the_preview_alone_until_it_is_applied", "crates/ui-egui/tests/it/paper.rs::words_chosen_in_the_paper_view_are_found_in_the_book", "crates/paper/src/tests.rs::a_page_keeps_all_its_text_however_large_it_is_set", "crates/automation/tests/it/automation.rs::a_paper_copy_sets_the_words_again_and_leaves_the_document"]
-notes = "View › Paper › Paper templates (also Paper on the page bar and Settings › Paper): a template sets a book's text in a typeface, size, colour, line, word and paragraph spacing, indent, alignment and margins, with a look for each part of the page (chapter title, heading, subheading, body, footnotes, header, footer, page number). The preview shows a real page of the open book, and the document changes only on Apply; a press on a paragraph corrects what it is taken for, alone or with all set like it. No text moves to another page: a page that would overflow gets closer lines, then narrower margins, then smaller type, and says so. The file is never changed; selections, links and comments keep their places in it, and Save a Paper copy writes the result as a PDF of its own. The template is remembered for each file. Automation: doc_export_paper; ui.set reading_profile, dialog paper_templates; ui.state reading_profile. Not yet: pages of columns, formulas, turned pages, scans without recognised text and text over drawings keep their layout and take only the colours; right-to-left and East Asian text; hyphenation."
+evidence = ["crates/ui-egui/tests/it/paper.rs::a_template_shows_in_the_preview_alone_until_it_is_applied", "crates/ui-egui/tests/it/paper.rs::words_chosen_in_the_paper_view_are_found_in_the_book", "crates/automation/tests/it/automation.rs::a_paper_copy_sets_the_words_again_and_leaves_the_document"]
+notes = "View › Paper › Paper templates (also Paper on the page bar and Settings › Paper): a template restyles a book's text where it stands. No word moves to another line, column or page: larger type or more line spacing makes a larger page, or, if asked, the page keeps its size. For all text: typeface, size, weight, italics, line, letter, word and paragraph spacing, indent, margins (also inner and outer), page size, first letter, section mark, links, header text and page numbers. Each part (chapter title, heading, subheading, body, quotation, list, caption, table, code, contents, footnotes, header, footer, page number), and any one paragraph, takes a look of its own with colour, background and border. The preview shows a real page of the open book, and the document changes only on Apply. The file is never changed; selections, links and drawings keep their places in it, and Save a Paper copy writes the result as a PDF of its own. The template is remembered for each file. Automation: doc_export_paper; ui.set reading_profile, dialog paper_templates; ui.state reading_profile. Not yet: formulas keep the book's own drawing; turned pages, scans and text over pictures take only the colours; right-to-left and East Asian text."
 
 [[feature]]
 id = "view.menus-from-registry"
@@ -3793,15 +3793,15 @@ notes = ""
 
 [[feature]]
 id = "comment.list-view"
-title = "Comments panel with threaded replies (read-only)"
+title = "Drawing panel: the drawings of each page as layers"
 area = "E"
 tier = "P0"
 milestone = "M3"
 status = "shipped"
 commands = ["comment.list"]
-tools = ["comment_list"]
-evidence = ["crates/ui-egui/tests/it/ui.rs::opening_a_pdf_shows_comments_and_bookmarks", "crates/ui-egui/tests/it/comments.rs::panel_and_card_actions_become_engine_edits", "crates/ui-egui/tests/perf.rs::a_folded_page_builds_no_comment_cards_and_an_open_one_builds_only_the_rows_in_view", "crates/ui-egui/tests/it/comments.rs::replies_follow_irt_references_when_names_repeat_on_every_page", "crates/engine/src/tests.rs::replies_thread_by_reference_when_names_repeat_across_pages", "crates/automation/tests/it/automation.rs::replies_thread_by_reference_when_ids_repeat_across_pages", "crates/ui-egui/tests/it/comments.rs::a_group_is_one_comment_in_the_panel_and_on_the_page", "crates/automation/tests/it/automation.rs::a_group_lists_as_its_primary", "crates/automation/tests/it/automation.rs::a_group_member_on_another_page_is_a_comment_of_its_own", "crates/automation/tests/it/automation.rs::looping_groups_end_and_chained_groups_reach_their_primary", "crates/render/src/inspect/tests.rs::group_primaries_follow_irt_to_the_first_non_subordinate", "crates/annot/src/tests.rs::deleting_a_primary_releases_its_subordinate", "crates/engine/src/tests.rs::deleting_a_group_primary_releases_its_member_in_one_undo_step", "crates/engine/src/commands.rs::comments_shortcut_preserves_macos_minimize", "crates/ui-egui/tests/it/commands.rs::platform_split_chords_fire_their_commands"]
-notes = "Ctrl+M opens (rather than toggles) Comments on Windows/Linux; macOS leaves Command+M available for Minimize, and all shortcut surfaces resolve the platform binding. cards grouped by page with replies (threaded by the `/IRT` reference, so files whose `/NM` repeats per page, as PyMuPDF writes them, thread correctly; the header counts comments without replies, as Acrobat does), status badges, selection, reply box and an Add a comment box; page groups fold and unfold from their chevron or with Collapse/Expand all pages in the panel's \"…\" menu (a comment selected on a folded page opens its group). Groups by author, type or colour don't fold yet. Annotation groups (`/RT /Group`, ISO 32000-2 §12.5.6.2) list as one comment with the primary's author, text and colour (the subordinate's own are ignored), a reply to a subordinate joins the primary's thread, `comment_list` names the members in `group`, clicking a subordinate on the page selects the group, and Delete deletes the member clicked alone, the primary included, as Acrobat desktop does (one undo step; a subordinate left without its primary is a comment of its own and loses its `/IRT`, keeping `/RT /Group` as Acrobat does, so a full save leaves the deleted primary out; clearing redaction marks does the same for a mark's group member; Replace Text's strikeout and caret delete together). ISO 32000-2 §12.5.6.2 has deletion act on the whole group, as PDF-XChange and Foxit do on one page; Acrobat's is followed as the more practical. A group is one page's: a subordinate whose primary is on another page is a comment of its own, listed, selected, moved and deleted on its own, as Acrobat (desktop and iPad), PDF-XChange and Foxit read it. Missing: restyling a member does not restyle its group as Acrobat does, a subordinate can't be dragged, resized or reshaped on its own, and it has no hover tooltip"
+tools = ["comment_list", "drawing_layer", "drawing_order", "drawing_duplicate", "comment_lock"]
+evidence = ["crates/ui-egui/tests/it/drawing.rs::the_layers_are_listed_by_page_with_the_front_one_first_and_no_comments", "crates/ui-egui/tests/it/drawing.rs::a_layer_chosen_in_the_list_is_selected_on_the_page_and_the_other_way_round", "crates/ui-egui/tests/it/drawing.rs::arranging_a_layer_from_its_menu_changes_the_order_and_keeps_it_selected", "crates/ui-egui/tests/it/drawing.rs::hiding_and_locking_a_layer_keep_it_from_the_page", "crates/ui-egui/tests/it/drawing.rs::layers_are_grouped_and_duplicated_and_undone_in_one_step", "crates/ui-egui/tests/it/drawing.rs::the_button_over_the_list_deletes_the_selected_layer", "crates/engine/tests/it/layers.rs::the_order_and_the_eye_of_a_layer_are_what_the_page_draws", "crates/engine/tests/it/layers.rs::a_copy_lands_above_its_original_and_names_and_groups_are_saved", "crates/engine/tests/it/layers.rs::a_session_without_notes_hides_them_and_keeps_them_in_the_file", "crates/automation/tests/it/automation.rs::drawings_are_ordered_hidden_named_and_duplicated_as_layers", "crates/ui-egui/tests/perf.rs::the_drawing_panel_builds_only_the_layers_in_view"]
+notes = "each page's drawings and markings from the front one down, with an eye and a lock each; dragged or arranged into another order, renamed, grouped, duplicated, deleted, and recoloured with their opacity and line thickness. A name and a group are kept in the file, and hiding sets the annotation's Hidden flag, so other viewers and printers follow it. Sticky notes, inserted text and proposed replacements already in a PDF are neither listed, drawn nor printed; they stay in the file. comment_list lists them with their replies"
 
 [[feature]]
 id = "comment.appearance-generation"
@@ -3821,11 +3821,11 @@ title = "Sticky note comments"
 area = "E"
 tier = "P0"
 milestone = "M5"
-status = "shipped"
-commands = ["comment.note"]
+status = "partial"
+commands = []
 tools = ["comment_add"]
-evidence = ["crates/ui-egui/tests/it/comments.rs::sticky_note_composer_posts_and_returns_to_select", "crates/annot/src/tests.rs::every_tool_creates_a_drawable_comment", "crates/annot/src/tests.rs::every_note_icon_draws_its_own_shape", "crates/annot/src/tests.rs::a_star_note_keeps_its_star_when_recoloured", "crates/engine/src/tests.rs::sticky_notes_stay_upright_where_they_are_placed_on_rotated_pages", "crates/render/src/raster/tests.rs::no_rotate_notes_stay_upright_at_their_corner_on_rotated_pages", "crates/ui-egui/tests/it/comments.rs::a_sticky_note_on_a_turned_page_is_picked_where_it_is_drawn", "crates/print/src/tests/appearances.rs::vector_print_preserves_no_rotate_appearance_anchors"]
-notes = "our own icon drawings for the seven standard /Name values of ISO 32000-2 Table 175 (Comment, Note, Help, Insert, Key, NewParagraph, Paragraph) and seven further names (Check, Circle, Cross, CrossHairs, Star, RightArrow, UpArrow), each its own shape, chosen in Properties or comment_add, and kept when the colour changes; another name draws as Note. With a pop-up; Ctrl+Enter (also Command+Enter) posts from the focused editor, Shift+Enter adds a newline. Notes are saved with the NoRotate flag, and it is honoured: on a page with /Rotate the icon stays upright with its top-left where it was placed, and is selected and hovered there (#2583). Not yet: opening the pop-ups a file saves open (/Open); NoZoom (the icon scales with the zoom). Vector printing preserves existing printable Text appearances upright even when NoRotate is implicit and the flag is clear; imported Text appearances with that flag clear still turn in the native view. Missing print appearances are not synthesized. Edit flattening is tracked separately. UI tests lost in the craft framework port (#8160), still to replace: `the_comment_composer_shortcut_only_posts_the_focused_editor`."
+evidence = ["crates/annot/src/tests.rs::every_tool_creates_a_drawable_comment", "crates/annot/src/tests.rs::every_note_icon_draws_its_own_shape", "crates/annot/src/tests.rs::a_star_note_keeps_its_star_when_recoloured", "crates/engine/src/tests.rs::sticky_notes_stay_upright_where_they_are_placed_on_rotated_pages", "crates/render/src/raster/tests.rs::no_rotate_notes_stay_upright_at_their_corner_on_rotated_pages", "crates/print/src/tests/appearances.rs::vector_print_preserves_no_rotate_appearance_anchors"]
+notes = "Through the tools of `myapp-cli run` and MCP: the window has no comments any more, and its Drawing panel lists drawings and markings only. our own icon drawings for the seven standard /Name values of ISO 32000-2 Table 175 (Comment, Note, Help, Insert, Key, NewParagraph, Paragraph) and seven further names (Check, Circle, Cross, CrossHairs, Star, RightArrow, UpArrow), each its own shape, chosen in Properties or comment_add, and kept when the colour changes; another name draws as Note. With a pop-up; Ctrl+Enter (also Command+Enter) posts from the focused editor, Shift+Enter adds a newline. Notes are saved with the NoRotate flag, and it is honoured: on a page with /Rotate the icon stays upright with its top-left where it was placed, and is selected and hovered there (#2583). Not yet: opening the pop-ups a file saves open (/Open); NoZoom (the icon scales with the zoom). Vector printing preserves existing printable Text appearances upright even when NoRotate is implicit and the flag is clear; imported Text appearances with that flag clear still turn in the native view. Missing print appearances are not synthesized. Edit flattening is tracked separately. UI tests lost in the craft framework port (#8160), still to replace: `the_comment_composer_shortcut_only_posts_the_focused_editor`."
 
 [[feature]]
 id = "comment.highlight"
@@ -3836,7 +3836,7 @@ milestone = "M5"
 status = "shipped"
 commands = ["comment.highlight"]
 tools = ["comment_add", "comment_edit"]
-evidence = ["crates/ui-egui/tests/it/comments.rs::dragging_over_text_with_the_highlighter_highlights_it", "crates/ui-egui/tests/it/comments.rs::highlights_take_the_colour_of_the_dot_pressed", "crates/ui-egui/tests/it/comments.rs::a_new_highlight_opens_its_note_for_typing", "crates/engine/src/tests.rs::highlight_multiplies_over_text", "crates/ui-egui/tests/it/comments.rs::a_highlights_range_is_changed_to_the_selected_text", "crates/automation/tests/it/automation.rs::a_markups_marked_text_can_be_changed", "crates/annot/src/tests.rs::set_quads_changes_the_marked_range_and_keeps_the_rest", "crates/annot/src/tests.rs::set_quads_rejects_zero_area_quads_without_changing_the_markup", "crates/annot/src/tests.rs::set_quads_refuses_inline_locked_or_non_markup_annotations_without_promotion", "crates/automation/tests/it/automation.rs::comment_edit_rejects_zero_area_quads_without_changing_the_document", "crates/annot/src/tests.rs::set_quads_redraw_failure_preserves_inline_and_indirect_annotations_byte_for_byte"]
+evidence = ["crates/ui-egui/tests/it/comments.rs::dragging_over_text_with_the_highlighter_highlights_it", "crates/ui-egui/tests/it/comments.rs::highlights_take_the_colour_of_the_dot_pressed", "crates/engine/src/tests.rs::highlight_multiplies_over_text", "crates/ui-egui/tests/it/comments.rs::a_highlights_range_is_changed_to_the_selected_text", "crates/automation/tests/it/automation.rs::a_markups_marked_text_can_be_changed", "crates/annot/src/tests.rs::set_quads_changes_the_marked_range_and_keeps_the_rest", "crates/annot/src/tests.rs::set_quads_rejects_zero_area_quads_without_changing_the_markup", "crates/annot/src/tests.rs::set_quads_refuses_inline_locked_or_non_markup_annotations_without_promotion", "crates/automation/tests/it/automation.rs::comment_edit_rejects_zero_area_quads_without_changing_the_document", "crates/annot/src/tests.rs::set_quads_redraw_failure_preserves_inline_and_indirect_annotations_byte_for_byte"]
 notes = "drag over text, or pick the tool with text selected; dots beside the selected words mark them in a colour at once, a bar of dots over the page changes the highlighter's colour while it is in hand, and Settings › Highlights and comments keeps the person's own colours, up to twelve (ui.set mark-colours); a new highlight opens its note for typing in the Comments panel; agents can highlight by text search. The range of a highlight, underline, strikethrough or squiggly underline is changed by selecting text and choosing Mark the selected text instead in its context menu (#4824), or through comment_edit find/quads; colour, note and replies are kept, one undo step. Zero-area and collinear quadrilaterals are refused without changing the markup or undo history. Unsupported appearance redraws are refused before promoting inline annotations, preserving saved bytes, /Annots, object count and dirty state. Not yet: dragging a handle at either end of the markup to extend or reduce it"
 
 [[feature]]
@@ -3872,7 +3872,7 @@ milestone = "M5"
 status = "shipped"
 commands = ["comment.squiggly"]
 tools = ["comment_add"]
-evidence = ["crates/annot/src/tests.rs::every_tool_creates_a_drawable_comment", "crates/ui-egui/tests/it/comments.rs::a_selection_action_or_tool_makes_its_comment_kind", "crates/annot/src/tests.rs::set_quads_keeps_every_squiggly_zigzag_within_the_total_vertex_budget", "crates/annot/src/tests.rs::restyling_a_squiggly_refuses_more_quads_than_the_minimum_vertex_budget_allows"]
+evidence = ["crates/annot/src/tests.rs::every_tool_creates_a_drawable_comment", "crates/ui-egui/tests/it/comments.rs::a_tool_picked_with_a_selection_marks_it", "crates/annot/src/tests.rs::set_quads_keeps_every_squiggly_zigzag_within_the_total_vertex_budget", "crates/annot/src/tests.rs::restyling_a_squiggly_refuses_more_quads_than_the_minimum_vertex_budget_allows"]
 notes = "Highlight ▸ Squiggly underline (with Underline and Strikethrough), the agent tool and the engine. Every squiggly quad retains at least three vertices within a shared 200,000-vertex appearance budget, including 50,000 mixed long/short areas. Imported squigglies whose minimum paths cannot fit are refused on restyling and retain their existing appearance."
 
 [[feature]]
@@ -3881,11 +3881,11 @@ title = "Replace-text proposal (strikeout + caret)"
 area = "E"
 tier = "P1"
 milestone = "M5"
-status = "shipped"
-commands = ["comment.replace"]
+status = "partial"
+commands = []
 tools = ["comment_add"]
-evidence = ["crates/annot/src/tests.rs::replace_text_groups_a_strikeout_and_a_caret", "crates/ui-egui/tests/it/comments.rs::replacing_text_strikes_it_and_adds_a_caret", "crates/automation/tests/it/automation.rs::drawing_comments_through_tools", "crates/automation/tests/it/automation.rs::replace_text_lists_its_replacement", "crates/annot/src/tests.rs::restyling_a_replace_text_pair_restyles_both_members", "crates/xfdf/src/tests.rs::a_replace_text_pair_survives_an_xfdf_round_trip"]
-notes = "a caret holding the replacement (/IT /Replace) is the group's primary and a strikeout (/IT /StrikeOutTextEdit) its /RT /Group subordinate (ISO 32000-2 §12.5.6.2), so the pair lists, selects and deletes as one comment with the replacement text. Groups saved by earlier builds the other way round (strikeout primary with no text) still list the caret's text, without rewriting the file. Restyling either member restyles both (colour and opacity, one undo step), and XFDF keeps both intents. Missing: moving the caret does not move the strikeout"
+evidence = ["crates/annot/src/tests.rs::replace_text_groups_a_strikeout_and_a_caret", "crates/automation/tests/it/automation.rs::drawing_comments_through_tools", "crates/automation/tests/it/automation.rs::replace_text_lists_its_replacement", "crates/annot/src/tests.rs::restyling_a_replace_text_pair_restyles_both_members", "crates/xfdf/src/tests.rs::a_replace_text_pair_survives_an_xfdf_round_trip"]
+notes = "Through the tools of `myapp-cli run` and MCP: the window has no comments any more, and its Drawing panel lists drawings and markings only. a caret holding the replacement (/IT /Replace) is the group's primary and a strikeout (/IT /StrikeOutTextEdit) its /RT /Group subordinate (ISO 32000-2 §12.5.6.2), so the pair lists, selects and deletes as one comment with the replacement text. Groups saved by earlier builds the other way round (strikeout primary with no text) still list the caret's text, without rewriting the file. Restyling either member restyles both (colour and opacity, one undo step), and XFDF keeps both intents. Missing: moving the caret does not move the strikeout"
 
 [[feature]]
 id = "comment.insert-text"
@@ -3894,10 +3894,10 @@ area = "E"
 tier = "P1"
 milestone = "M5"
 status = "partial"
-commands = ["comment.caret"]
+commands = []
 tools = ["comment_add"]
-evidence = ["crates/annot/src/tests.rs::polygons_clouds_connected_lines_callouts_and_carets_are_drawn", "crates/ui-egui/tests/it/comments.rs::polygons_clouds_connected_lines_callouts_and_inserted_text", "crates/ui-egui/tests/it/comments.rs::inserted_text_snaps_to_the_gap_between_characters_on_the_baseline", "crates/automation/tests/it/automation.rs::drawing_comments_through_tools"]
-notes = "in the UI the caret snaps to the nearer character edge, on the baseline and sized to the text, on upright horizontal text of unrotated pages; elsewhere it stays at the click. comment_add places it where it is told (no snapping)"
+evidence = ["crates/annot/src/tests.rs::polygons_clouds_connected_lines_callouts_and_carets_are_drawn", "crates/ui-egui/tests/it/comments.rs::polygons_clouds_connected_lines_and_callouts", "crates/automation/tests/it/automation.rs::drawing_comments_through_tools"]
+notes = "Through the tools of `myapp-cli run` and MCP: the window has no comments any more, and its Drawing panel lists drawings and markings only. comment_add places it where it is told (no snapping)"
 
 [[feature]]
 id = "comment.typewriter"
@@ -3932,7 +3932,7 @@ milestone = "M5"
 status = "partial"
 commands = ["comment.freetext"]
 tools = ["comment_add"]
-evidence = ["crates/ui-egui/tests/it/comments.rs::sticky_note_composer_posts_and_returns_to_select", "crates/annot/src/tests.rs::text_box_text_and_colour_changes_are_drawn", "crates/annot/src/tests.rs::thai_in_fill_sign_text_and_text_boxes_is_drawn_from_the_thai_face", "crates/automation/tests/it/automation.rs::thai_in_fill_sign_text_comments_fields_and_page_marks_is_drawn_and_found"]
+evidence = ["crates/annot/src/tests.rs::text_box_text_and_colour_changes_are_drawn", "crates/annot/src/tests.rs::thai_in_fill_sign_text_and_text_boxes_is_drawn_from_the_thai_face", "crates/automation/tests/it/automation.rs::thai_in_fill_sign_text_comments_fields_and_page_marks_is_drawn_and_found"]
 notes = "Helvetica text with colour, size and alignment; Thai is shaped and drawn from the craft-fonts Thai face as Add text draws it (Type 3 glyphs with a ToUnicode map, in the appearance's resources), the box growing to hold the ink of its stacked marks and descenders, and refused, saying what to do, in a build without a Thai face (#2354); /RC (XHTML) and /DS are written and kept in step with edits; per-run formatting (bold/italic spans) is not yet"
 
 [[feature]]
@@ -3944,7 +3944,7 @@ milestone = "M5"
 status = "shipped"
 commands = ["comment.callout"]
 tools = ["comment_add", "comment_edit", "comment_list"]
-evidence = ["crates/annot/src/tests.rs::polygons_clouds_connected_lines_callouts_and_carets_are_drawn", "crates/annot/src/tests.rs::editing_a_callout_refits_the_box_and_keeps_the_leader", "crates/annot/src/tests.rs::a_callouts_arrow_point_and_knee_move_on_their_own", "crates/annot/src/tests.rs::a_callouts_box_moves_around_its_arrow_and_keeps_the_knee_beside_it", "crates/annot/src/tests.rs::a_callout_without_a_knee_keeps_its_line", "crates/annot/src/tests.rs::a_callout_is_laid_out_again_when_its_end_leaves_the_box", "crates/annot/src/tests.rs::a_new_callouts_knee_line_is_twelve_points", "crates/ui-egui/tests/it/comments.rs::polygons_clouds_connected_lines_callouts_and_inserted_text", "crates/ui-egui/tests/it/comments.rs::a_callouts_arrow_knee_and_text_box_are_dragged_on_their_own", "crates/automation/tests/it/automation.rs::drawing_comments_through_tools", "crates/automation/tests/it/automation.rs::a_callouts_parts_are_listed_and_changed_through_the_tools"]
+evidence = ["crates/annot/src/tests.rs::polygons_clouds_connected_lines_callouts_and_carets_are_drawn", "crates/annot/src/tests.rs::editing_a_callout_refits_the_box_and_keeps_the_leader", "crates/annot/src/tests.rs::a_callouts_arrow_point_and_knee_move_on_their_own", "crates/annot/src/tests.rs::a_callouts_box_moves_around_its_arrow_and_keeps_the_knee_beside_it", "crates/annot/src/tests.rs::a_callout_without_a_knee_keeps_its_line", "crates/annot/src/tests.rs::a_callout_is_laid_out_again_when_its_end_leaves_the_box", "crates/annot/src/tests.rs::a_new_callouts_knee_line_is_twelve_points", "crates/ui-egui/tests/it/comments.rs::polygons_clouds_connected_lines_and_callouts", "crates/ui-egui/tests/it/comments.rs::a_callouts_arrow_knee_and_text_box_are_dragged_on_their_own", "crates/automation/tests/it/automation.rs::drawing_comments_through_tools", "crates/automation/tests/it/automation.rs::a_callouts_parts_are_listed_and_changed_through_the_tools"]
 notes = "drag from the target to the box; a new callout's knee line is 12 pt and level (or upright), out from the middle of the side facing the arrow point. Selected, its three parts change on their own (#1152), as seen in Acrobat Pro DC (a 2021 Continuous release) with synthetic files: the arrow point and the knee have handles, the knee moving along its knee line only and no nearer the box than 12 pt; the text box has its own resize handles, and resizing it with the side the line meets left in place keeps the line as it is (editing the text too); dragged from inside, the box moves alone and the knee comes along, the arrow point staying (also seen in Acrobat Pro 2026.002.22031; Acrobat DC Help 11/28/2019 p. 357: 'The text box moves around a stationary anchor point'); dragged by its leader line, the whole callout moves. When the side the line meets is moved, or the knee is dragged into the box, Acrobat lays the line out again with a 12 pt knee line and also moves the box next to the arrow point; MyApp lays the line out the same way but leaves the box where it was put. Only the page handles hold the knee line to one direction; comment_edit takes any knee, as ISO 32000-2 Table 177 allows"
 
 [[feature]]
@@ -4028,7 +4028,7 @@ milestone = "M5"
 status = "shipped"
 commands = ["comment.polygon"]
 tools = ["comment_add"]
-evidence = ["crates/annot/src/tests.rs::polygons_clouds_connected_lines_callouts_and_carets_are_drawn", "crates/ui-egui/tests/it/comments.rs::polygons_clouds_connected_lines_callouts_and_inserted_text", "crates/automation/tests/it/automation.rs::drawing_comments_through_tools"]
+evidence = ["crates/annot/src/tests.rs::polygons_clouds_connected_lines_callouts_and_carets_are_drawn", "crates/ui-egui/tests/it/comments.rs::polygons_clouds_connected_lines_and_callouts", "crates/automation/tests/it/automation.rs::drawing_comments_through_tools"]
 notes = "click the corners; Enter, double-click or the first point finishes"
 
 [[feature]]
@@ -4040,7 +4040,7 @@ milestone = "M5"
 status = "shipped"
 commands = ["comment.polyline"]
 tools = ["comment_add"]
-evidence = ["crates/annot/src/tests.rs::polygons_clouds_connected_lines_callouts_and_carets_are_drawn", "crates/ui-egui/tests/it/comments.rs::polygons_clouds_connected_lines_callouts_and_inserted_text", "crates/ui-egui/tests/it/comments.rs::connected_lines_are_completed_from_the_context_menu", "crates/automation/tests/it/automation.rs::drawing_comments_through_tools"]
+evidence = ["crates/annot/src/tests.rs::polygons_clouds_connected_lines_callouts_and_carets_are_drawn", "crates/ui-egui/tests/it/comments.rs::polygons_clouds_connected_lines_and_callouts", "crates/ui-egui/tests/it/comments.rs::connected_lines_are_completed_from_the_context_menu", "crates/automation/tests/it/automation.rs::drawing_comments_through_tools"]
 notes = "Click the corners; Enter, a double-click or the right-click menu's Complete finishes the lines (the menu also takes the last point back and cancels the drawing), Backspace takes a point back."
 
 [[feature]]
@@ -4052,7 +4052,7 @@ milestone = "M5"
 status = "shipped"
 commands = ["comment.cloud"]
 tools = ["comment_add"]
-evidence = ["crates/annot/src/tests.rs::polygons_clouds_connected_lines_callouts_and_carets_are_drawn", "crates/annot/src/tests.rs::cloud_paths_bulge_outwards_either_way_round", "crates/ui-egui/tests/it/comments.rs::polygons_clouds_connected_lines_callouts_and_inserted_text", "crates/automation/tests/it/automation.rs::drawing_comments_through_tools", "crates/annot/src/tests.rs::cloudy_borders_are_drawn_on_squares_circles_polygons_and_text_boxes", "crates/annot/src/tests.rs::a_cloudy_square_follows_rd_left_top_right_bottom", "crates/annot/src/tests.rs::plain_squares_and_circles_are_drawn_inside_rect_less_rd"]
+evidence = ["crates/annot/src/tests.rs::polygons_clouds_connected_lines_callouts_and_carets_are_drawn", "crates/annot/src/tests.rs::cloud_paths_bulge_outwards_either_way_round", "crates/ui-egui/tests/it/comments.rs::polygons_clouds_connected_lines_and_callouts", "crates/automation/tests/it/automation.rs::drawing_comments_through_tools", "crates/annot/src/tests.rs::cloudy_borders_are_drawn_on_squares_circles_polygons_and_text_boxes", "crates/annot/src/tests.rs::a_cloudy_square_follows_rd_left_top_right_bottom", "crates/annot/src/tests.rs::plain_squares_and_circles_are_drawn_inside_rect_less_rd"]
 notes = "polygon with a cloudy border (/BE /S /C, /IT /PolygonCloud). Cloudy borders other PDFs carry are drawn too (ISO 32000-2 Table 169): on squares, circles and text boxes as well as polygons, with the /BS width and dashes, inside /Rect less /RD (left, top, right, bottom), where plain squares and circles without an appearance are drawn too (Table 180); /I defaults to 0, which draws the border plain. Not yet: a cloudy callout keeps its own appearance only, and the bump size is MyApp's own (the standard leaves it open)."
 
 [[feature]]
@@ -4076,7 +4076,7 @@ milestone = "M5"
 status = "shipped"
 commands = ["comment.attach"]
 tools = ["comment_add"]
-evidence = ["crates/annot/src/tests.rs::files_attach_as_comments", "crates/ui-egui/tests/it/comments.rs::attaching_a_file_as_a_comment", "crates/ui-egui/tests/it/comments.rs::comment_menu_rows_follow_permissions_and_run_their_action", "crates/ui-egui/tests/it/comments.rs::panel_and_card_actions_become_engine_edits", "crates/automation/tests/it/automation.rs::drawing_comments_through_tools", "crates/ui-egui/tests/it/comments.rs::add_comments_attach_file_places_an_icon_where_clicked"]
+evidence = ["crates/annot/src/tests.rs::files_attach_as_comments", "crates/ui-egui/tests/it/comments.rs::attaching_a_file_as_a_comment", "crates/ui-egui/tests/it/comments.rs::comment_menu_rows_follow_permissions_and_run_their_action", "crates/automation/tests/it/automation.rs::drawing_comments_through_tools", "crates/ui-egui/tests/it/comments.rs::add_comments_attach_file_places_an_icon_where_clicked"]
 notes = "All tools ▸ Add comments ▸ Attach file, or the quick toolbar's comment tools: click the page where the icon goes, then pick the file (#8172). Push pin, paperclip, graph or tag icon; the file is embedded and listed in the Attachments panel. The comment's menu, on the page and in the Comments panel, saves the file or opens a PDF in a new tab (#2565)"
 
 [[feature]]
@@ -4124,7 +4124,7 @@ milestone = "M5"
 status = "shipped"
 commands = ["comment.list"]
 tools = ["comment_edit"]
-evidence = ["crates/ui-egui/tests/it/comments.rs::comment_properties_change_appearance_and_author", "crates/annot/src/tests.rs::author_subject_and_note_icon_change", "crates/ui-egui/tests/it/comments.rs::shapes_take_a_fill_colour_from_the_quick_bar_and_properties", "crates/ui-egui/tests/it/comments.rs::properties_dialog_makes_the_text_box_font_size_default", "crates/ui-egui/tests/it/comments.rs::text_box_and_callout_properties_include_fill_and_thickness", "crates/annot/src/tests.rs::text_boxes_and_callouts_can_change_fill_and_border", "crates/automation/tests/it/automation.rs::text_box_and_callout_fill_and_border_through_tools", "crates/annot/src/tests.rs::text_box_font_size_changes_the_da_and_grows_the_box", "crates/automation/tests/it/automation.rs::text_box_font_size_through_the_tool"]
+evidence = ["crates/ui-egui/tests/it/comments.rs::comment_properties_change_the_appearance_in_one_step", "crates/annot/src/tests.rs::author_subject_and_note_icon_change", "crates/ui-egui/tests/it/comments.rs::shapes_take_a_fill_colour_from_the_quick_bar_and_properties", "crates/ui-egui/tests/it/comments.rs::properties_dialog_makes_the_text_box_font_size_default", "crates/ui-egui/tests/it/comments.rs::text_box_and_callout_properties_include_fill_and_thickness", "crates/annot/src/tests.rs::text_boxes_and_callouts_can_change_fill_and_border", "crates/automation/tests/it/automation.rs::text_box_and_callout_fill_and_border_through_tools", "crates/annot/src/tests.rs::text_box_font_size_changes_the_da_and_grows_the_box", "crates/automation/tests/it/automation.rs::text_box_font_size_through_the_tool"]
 notes = "Appearance (colour, fill colour for rectangles/ovals/polygons/text boxes/callouts, opacity, thickness, note icon, font size of text boxes, typewriter text and callouts: 1-400 pt, written to /DA and the rich-text strings, the box grows to fit and never shrinks; comment_edit font_size), General (author, subject), Review History. Still missing: font family, bold/italic, alignment and per-run formatting of text boxes; the quick bar has no font size for new text boxes (they start at 12 pt, callouts 10 pt)"
 
 [[feature]]
@@ -4146,7 +4146,7 @@ area = "E"
 tier = "P1"
 milestone = "M5"
 status = "shipped"
-commands = ["comment.note"]
+commands = ["comment.square"]
 tools = ["comment_edit"]
 evidence = ["crates/annot/src/tests.rs::restyle_and_resize_redraw_the_appearance", "crates/ui-egui/tests/it/comments.rs::the_opacity_set_for_a_tool_goes_into_its_new_comments", "crates/ui-egui/tests/it/comments.rs::the_quick_bar_colour_changes_the_selected_comment", "crates/ui-egui/tests/it/comments.rs::the_quick_bar_colour_changes_the_selected_arrow"]
 notes = "quick-bar colour swatches immediately recolour a selected comment made with the active tool, and set the tool default; fill colour (rectangle, oval, polygon, cloud), opacity (10–100 %) and line thickness per tool; colour from the context menu"
@@ -4160,7 +4160,7 @@ milestone = "M5"
 status = "shipped"
 commands = []
 tools = ["comment_lock"]
-evidence = ["crates/engine/src/tests.rs::comments_lock_take_checkmarks_hide_and_summarize", "crates/ui-egui/tests/it/comments.rs::comments_take_checkmarks_lock_hide_and_summarize", "crates/automation/tests/it/automation.rs::comment_checkmarks_locks_hiding_and_summaries_through_tools"]
+evidence = ["crates/engine/src/tests.rs::comments_lock_take_checkmarks_hide_and_summarize", "crates/automation/tests/it/automation.rs::comment_checkmarks_locks_hiding_and_summaries_through_tools"]
 notes = "Comment Properties ▸ Locked; locked comments refuse move, resize, restyle and delete; text stays editable"
 
 [[feature]]
@@ -4193,11 +4193,11 @@ title = "Author name from identity preferences"
 area = "E"
 tier = "P1"
 milestone = "M5"
-status = "shipped"
+status = "partial"
 commands = []
 tools = ["comment_add"]
-evidence = ["crates/ui-egui/tests/it/comments.rs::dragging_over_text_with_the_highlighter_highlights_it", "crates/ui-egui/tests/it/comments.rs::highlights_take_the_colour_of_the_dot_pressed", "crates/ui-egui/tests/it/identity.rs::the_identity_name_signs_new_comments_and_is_remembered"]
-notes = "Preferences ▸ Identity: the name on new comments (default the login name, as Acrobat), remembered across restarts"
+evidence = ["crates/ui-egui/tests/it/comments.rs::dragging_over_text_with_the_highlighter_highlights_it", "crates/ui-egui/tests/it/comments.rs::highlights_take_the_colour_of_the_dot_pressed", "crates/ui-egui/tests/it/identity.rs::the_name_on_stamps_is_remembered_and_drawings_carry_none"]
+notes = "Preferences ▸ Fill & Sign: the name on stamps and signatures (default the login name), remembered across restarts. Drawings carry no name; comment_add takes one"
 
 [[feature]]
 id = "comment.reply"
@@ -4205,11 +4205,11 @@ title = "Reply to comments"
 area = "E"
 tier = "P0"
 milestone = "M5"
-status = "shipped"
+status = "partial"
 commands = ["comment.list"]
 tools = ["comment_reply"]
-evidence = ["crates/render/src/raster/tests.rs::replies_are_not_drawn_but_their_comment_and_group_members_are", "crates/edit/src/tests.rs::flattening_draws_no_reply_and_takes_the_thread_with_its_comment", "crates/ui-egui/tests/it/comments.rs::panel_and_card_actions_become_engine_edits", "crates/ui-egui/tests/it/comments.rs::a_pop_up_threads_its_replies_and_takes_a_new_one", "crates/annot/src/tests.rs::replies_and_status_thread_onto_the_parent"]
-notes = "multiline reply field: Enter or Ctrl+Enter (also Command+Enter) posts, Shift+Enter adds a newline; empty replies are not posted. A reply (of type R) is shown in its comment's thread, never on the page, whatever its appearance (ISO 32000-2 Table 172), and flattening neither draws nor bakes it: it goes with its comment; a `/RT /Group` member still draws. On the selected card each reply has its own \"…\" menu (Edit, Copy text, Delete); a Replace Text caret, half of its comment, has none. Missing: Set status on a reply from its menu, @mentions"
+evidence = ["crates/render/src/raster/tests.rs::replies_are_not_drawn_but_their_comment_and_group_members_are", "crates/edit/src/tests.rs::flattening_draws_no_reply_and_takes_the_thread_with_its_comment", "crates/annot/src/tests.rs::replies_and_status_thread_onto_the_parent"]
+notes = "Through the tools of `myapp-cli run` and MCP: the window has no comments any more, and its Drawing panel lists drawings and markings only. multiline reply field: Enter or Ctrl+Enter (also Command+Enter) posts, Shift+Enter adds a newline; empty replies are not posted. A reply (of type R) is shown in its comment's thread, never on the page, whatever its appearance (ISO 32000-2 Table 172), and flattening neither draws nor bakes it: it goes with its comment; a `/RT /Group` member still draws. On the selected card each reply has its own \"…\" menu (Edit, Copy text, Delete); a Replace Text caret, half of its comment, has none. Missing: Set status on a reply from its menu, @mentions"
 
 [[feature]]
 id = "comment.set-status"
@@ -4217,11 +4217,11 @@ title = "Set review status (accepted, rejected, cancelled, completed)"
 area = "E"
 tier = "P0"
 milestone = "M5"
-status = "shipped"
+status = "partial"
 commands = ["comment.list"]
 tools = ["comment_set_status"]
-evidence = ["crates/annot/src/tests.rs::replies_and_status_thread_onto_the_parent", "crates/engine/src/tests.rs::comments_are_added_drawn_threaded_and_undone", "crates/annot/src/tests.rs::status_and_checkmark_replies_are_hidden_and_chain_per_reviewer", "crates/render/src/inspect/model.rs::review_states_are_each_reviewers_latest_through_chains", "crates/render/src/inspect/model.rs::a_status_on_a_reply_and_its_chain_stay_the_replys", "crates/render/src/inspect/model.rs::states_follow_references_not_repeated_names", "crates/automation/tests/it/automation.rs::review_statuses_are_per_reviewer_through_tools", "crates/automation/tests/it/automation.rs::statuses_set_on_a_reply_chain_on_that_reply_through_tools", "crates/ui-egui/tests/it/comments.rs::the_panel_shows_each_reviewers_status_and_only_my_checkmark"]
-notes = "Status replies (/State, /StateModel Review) are written Hidden because a state reply records a state, not a note (ISO 32000-2 12.5.6.3: the state is kept 'in a separate text annotation'), and a reviewer's next change replies to their previous one (12.5.6.3: 'in reply to the previous reply for a given user'). Each reviewer's latest status shows as its own badge with their name (a state is 'for the specified user'), a status set back to None stays shown (None is a state, Table 174), and checkmarks (/StateModel Marked, 'marked by the user', Table 174) show only for the current author; comment_list reports statuses and marked_by. Tested with synthetic files. States are found by /IRT object reference, not /NM: a state reply sets the state of the first annotation up its /IRT chain that is not itself a state reply (12.5.6.3: /IRT 'shall refer to the original annotation'), so a status set on a reply stays that reply's and comment_list reports it there. Still missing: the shared-review Resolve and Mark as Unread (Document Cloud)."
+evidence = ["crates/annot/src/tests.rs::replies_and_status_thread_onto_the_parent", "crates/engine/src/tests.rs::comments_are_added_drawn_threaded_and_undone", "crates/annot/src/tests.rs::status_and_checkmark_replies_are_hidden_and_chain_per_reviewer", "crates/render/src/inspect/model.rs::review_states_are_each_reviewers_latest_through_chains", "crates/render/src/inspect/model.rs::a_status_on_a_reply_and_its_chain_stay_the_replys", "crates/render/src/inspect/model.rs::states_follow_references_not_repeated_names", "crates/automation/tests/it/automation.rs::review_statuses_are_per_reviewer_through_tools", "crates/automation/tests/it/automation.rs::statuses_set_on_a_reply_chain_on_that_reply_through_tools"]
+notes = "Through the tools of `myapp-cli run` and MCP: the window has no comments any more, and its Drawing panel lists drawings and markings only. Status replies (/State, /StateModel Review) are written Hidden because a state reply records a state, not a note (ISO 32000-2 12.5.6.3: the state is kept 'in a separate text annotation'), and a reviewer's next change replies to their previous one (12.5.6.3: 'in reply to the previous reply for a given user'). Each reviewer's latest status shows as its own badge with their name (a state is 'for the specified user'), a status set back to None stays shown (None is a state, Table 174), and checkmarks (/StateModel Marked, 'marked by the user', Table 174) show only for the current author; comment_list reports statuses and marked_by. Tested with synthetic files. States are found by /IRT object reference, not /NM: a state reply sets the state of the first annotation up its /IRT chain that is not itself a state reply (12.5.6.3: /IRT 'shall refer to the original annotation'), so a status set on a reply stays that reply's and comment_list reports it there. Still missing: the shared-review Resolve and Mark as Unread (Document Cloud)."
 
 [[feature]]
 id = "comment.checkmark"
@@ -4229,11 +4229,11 @@ title = "Mark comments with a checkmark"
 area = "E"
 tier = "P1"
 milestone = "M5"
-status = "shipped"
+status = "partial"
 commands = []
 tools = ["comment_mark"]
-evidence = ["crates/engine/src/tests.rs::comments_lock_take_checkmarks_hide_and_summarize", "crates/ui-egui/tests/it/comments.rs::comments_take_checkmarks_lock_hide_and_summarize", "crates/automation/tests/it/automation.rs::comment_checkmarks_locks_hiding_and_summaries_through_tools"]
-notes = "hidden /StateModel /Marked reply; card toggle and context menu"
+evidence = ["crates/engine/src/tests.rs::comments_lock_take_checkmarks_hide_and_summarize", "crates/automation/tests/it/automation.rs::comment_checkmarks_locks_hiding_and_summaries_through_tools"]
+notes = "Through the tools of `myapp-cli run` and MCP: the window has no comments any more, and its Drawing panel lists drawings and markings only. hidden /StateModel /Marked reply; card toggle and context menu"
 
 [[feature]]
 id = "comment.delete-comment"
@@ -4244,7 +4244,7 @@ milestone = "M5"
 status = "shipped"
 commands = ["comment.list"]
 tools = ["comment_delete"]
-evidence = ["crates/ui-egui/tests/it/comments.rs::comments_are_selected_moved_and_deleted_with_the_select_tool", "crates/annot/src/tests.rs::delete_takes_popup_and_reply_chain", "crates/ui-egui/tests/it/comments.rs::panel_and_card_actions_become_engine_edits", "crates/ui-egui/src/tools/comments/tests.rs::a_kept_comment_is_found_where_a_delete_moved_it", "crates/automation/tests/it/automation.rs::deleting_a_reply_keeps_its_comment_and_the_other_replies", "crates/annot/src/tests.rs::a_locked_reply_keeps_what_it_answers", "crates/engine/src/tests.rs::a_stamp_with_a_locked_reply_still_has_its_drag_layers"]
+evidence = ["crates/ui-egui/tests/it/comments.rs::comments_are_selected_moved_and_deleted_with_the_select_tool", "crates/annot/src/tests.rs::delete_takes_popup_and_reply_chain", "crates/ui-egui/src/tools/comments/tests.rs::a_kept_comment_is_found_where_a_delete_moved_it", "crates/automation/tests/it/automation.rs::deleting_a_reply_keeps_its_comment_and_the_other_replies", "crates/annot/src/tests.rs::a_locked_reply_keeps_what_it_answers", "crates/engine/src/tests.rs::a_stamp_with_a_locked_reply_still_has_its_drag_layers"]
 notes = "deletes the pop-up and the reply thread. One reply is deleted from its own \"…\" in the Comments panel (comment_delete with the reply's id, or page and index), with its pop-up and the replies to it: the comment and its other replies stay, one undo step, and the card stays selected. A locked reply can't be deleted, nor the comment or reply it answers while it is locked (their Delete is greyed out; a stamp or signature with a locked reply still drags with its live preview)."
 
 [[feature]]
@@ -4304,8 +4304,8 @@ milestone = "M5"
 status = "shipped"
 commands = ["comment.list"]
 tools = ["comment_edit"]
-evidence = ["crates/annot/src/tests.rs::text_box_text_and_colour_changes_are_drawn", "crates/annot/src/tests.rs::editing_a_text_box_refits_its_rectangle", "crates/automation/tests/it/automation.rs::comments_through_tools", "crates/ui-egui/tests/it/comments.rs::panel_and_card_actions_become_engine_edits", "crates/ui-egui/tests/it/comments.rs::undo_and_redo_close_a_reply_editor_left_open"]
-notes = "double-click a comment or card (its header or its text), or Edit in the menus; double-click a comment or card, or Edit in the menus (a reply from its own \"…\" menu); Ctrl+Enter (also Command+Enter) saves text in the focused comment editor, Shift+Enter adds a newline; a text box's rectangle follows the new text (wrap width and top edge stay, the height fits the wrapped lines). Undo or Redo closes the panel's editor without saving it, since either can move the comment it was open on. UI tests lost in the craft framework port (#8160), still to replace: `ctrl_enter_posts_a_highlight_comment_and_shift_enter_adds_a_line`, `double_clicking_a_cards_text_edits_it`."
+evidence = ["crates/annot/src/tests.rs::text_box_text_and_colour_changes_are_drawn", "crates/annot/src/tests.rs::editing_a_text_box_refits_its_rectangle", "crates/automation/tests/it/automation.rs::comments_through_tools"]
+notes = "the text of a text box, a callout or typed text: double-click it on the page, or Edit text in its menu; Ctrl+Enter (also Command+Enter) saves, Shift+Enter adds a newline, Escape cancels; a text box's rectangle follows the new text (wrap width and top edge stay, the height fits the wrapped lines). comment_edit changes the text of any annotation"
 
 [[feature]]
 id = "comment.copy-comment-text"
@@ -4313,11 +4313,11 @@ title = "Copy comment text"
 area = "E"
 tier = "P1"
 milestone = "M5"
-status = "shipped"
+status = "planned"
 commands = []
 tools = []
-evidence = ["crates/ui-egui/tests/it/comments.rs::comments_take_checkmarks_lock_hide_and_summarize", "crates/ui-egui/tests/it/comments.rs::panel_and_card_actions_become_engine_edits"]
-notes = "card, reply and canvas context menus"
+evidence = []
+notes = "taken out of the window with its comments; comment_list gives the author, type, status, colour and text of each to filter, sort or search"
 
 [[feature]]
 id = "comment.filter-comments"
@@ -4325,11 +4325,11 @@ title = "Filter comments (type, author, status, colour, checkmark)"
 area = "E"
 tier = "P0"
 milestone = "M5"
-status = "shipped"
-commands = ["comment.list"]
+status = "planned"
+commands = []
 tools = ["comment_list"]
-evidence = ["crates/ui-egui/tests/it/comments.rs::the_panel_preserves_threads_source_order_and_unfiltered_page_counts"]
-notes = "type, author, status, colour and checkmark. The type and colour filters have no test since the craft framework port (#8160); author, status and checkmark filters are tested."
+evidence = []
+notes = "taken out of the window with its comments; comment_list gives the author, type, status, colour and text of each to filter, sort or search"
 
 [[feature]]
 id = "comment.sort-comments"
@@ -4337,11 +4337,11 @@ title = "Sort comments (page, author, date, type, colour)"
 area = "E"
 tier = "P0"
 milestone = "M5"
-status = "shipped"
-commands = ["comment.list"]
+status = "planned"
+commands = []
 tools = ["comment_list"]
-evidence = ["crates/ui-egui/tests/it/comments.rs::the_panel_reveals_edits_and_reopens_a_late_thread_without_changing_its_replies"]
-notes = "page, author, date, type, colour, with group headers"
+evidence = []
+notes = "taken out of the window with its comments; comment_list gives the author, type, status, colour and text of each to filter, sort or search"
 
 [[feature]]
 id = "comment.search-comments"
@@ -4349,11 +4349,11 @@ title = "Search comments"
 area = "E"
 tier = "P1"
 milestone = "M5"
-status = "partial"
-commands = ["comment.list"]
+status = "planned"
+commands = []
 tools = ["comment_list"]
-evidence = ["crates/ui-egui/tests/it/comments.rs::search_finds_a_comment_by_the_status_set_on_one_of_its_replies"]
-notes = "search by author, text and type in the panel; not yet in the Find bar"
+evidence = []
+notes = "taken out of the window with its comments; comment_list gives the author, type, status, colour and text of each to filter, sort or search"
 
 [[feature]]
 id = "comment.show-hide-comments"
@@ -4364,7 +4364,7 @@ milestone = "M5"
 status = "partial"
 commands = ["comment.hide_all"]
 tools = ["comments_hide"]
-evidence = ["crates/engine/src/tests.rs::comments_lock_take_checkmarks_hide_and_summarize", "crates/ui-egui/tests/it/comments.rs::comments_take_checkmarks_lock_hide_and_summarize", "crates/automation/tests/it/automation.rs::comment_checkmarks_locks_hiding_and_summaries_through_tools"]
+evidence = ["crates/engine/src/tests.rs::comments_lock_take_checkmarks_hide_and_summarize", "crates/automation/tests/it/automation.rs::comment_checkmarks_locks_hiding_and_summaries_through_tools"]
 notes = "hide/show all comments (fields and links still draw); per-type hiding not yet"
 
 [[feature]]
@@ -4373,11 +4373,11 @@ title = "Open and reposition comment pop-ups"
 area = "E"
 tier = "P1"
 milestone = "M5"
-status = "shipped"
+status = "partial"
 commands = []
 tools = ["comment_popup", "comment_list"]
-evidence = ["crates/ui-egui/tests/it/comments.rs::a_double_click_opens_a_notes_pop_up_which_drags_and_closes", "crates/ui-egui/tests/it/comments.rs::a_pop_up_threads_its_replies_and_takes_a_new_one", "crates/ui-egui/tests/it/comments.rs::a_pop_up_resized_on_a_turned_page_stays_in_place", "crates/annot/src/tests.rs::pop_ups_open_close_and_move_and_are_reported", "crates/automation/tests/it/automation.rs::comment_popups_are_opened_moved_and_listed", "crates/render/src/inspect/tests.rs::a_comments_pop_up_is_read_with_its_place_and_state"]
-notes = "double-click a comment to open its pop-up window on the page (its /Popup /Open and /Rect, so other viewers show it the same), at the size its /Rect gives in points whatever the zoom; a title bar with the comment's kind, author and date; its text typed in place; its replies as panels, each inside the one it answers (/IRT), their text typed in place too; a Reply button under the comment and under each reply opens a box that answers it (Enter starts a new line, Post or Ctrl+Enter posts); the text and replies scroll inside the window; the title bar drags it, its lower right corner resizes it, × closes it; each is an undo step. Not yet: the window's options menu (status, mark, lock, delete from the window), collapsing a reply's answers, resizing from the other corners and sides, Preferences ▸ Commenting pop-up behaviours (open on roll-over, hide when the Comments list opens). UI tests lost in the craft framework port (#8160), still to replace: `a_long_thread_scrolls_inside_its_pop_up`."
+evidence = ["crates/annot/src/tests.rs::pop_ups_open_close_and_move_and_are_reported", "crates/automation/tests/it/automation.rs::comment_popups_are_opened_moved_and_listed", "crates/render/src/inspect/tests.rs::a_comments_pop_up_is_read_with_its_place_and_state"]
+notes = "Through the tools of `myapp-cli run` and MCP: the window has no comments any more, and its Drawing panel lists drawings and markings only. double-click a comment to open its pop-up window on the page (its /Popup /Open and /Rect, so other viewers show it the same), at the size its /Rect gives in points whatever the zoom; a title bar with the comment's kind, author and date; its text typed in place; its replies as panels, each inside the one it answers (/IRT), their text typed in place too; a Reply button under the comment and under each reply opens a box that answers it (Enter starts a new line, Post or Ctrl+Enter posts); the text and replies scroll inside the window; the title bar drags it, its lower right corner resizes it, × closes it; each is an undo step. Not yet: the window's options menu (status, mark, lock, delete from the window), collapsing a reply's answers, resizing from the other corners and sides, Preferences ▸ Commenting pop-up behaviours (open on roll-over, hide when the Comments list opens). UI tests lost in the craft framework port (#8160), still to replace: `a_long_thread_scrolls_inside_its_pop_up`."
 
 [[feature]]
 id = "comment.connector-lines"
@@ -4400,7 +4400,7 @@ milestone = "M5"
 status = "shipped"
 commands = ["comment.list"]
 tools = ["comment_list"]
-evidence = ["crates/ui-egui/tests/it/comments.rs::comment_properties_change_appearance_and_author"]
+evidence = ["crates/ui-egui/tests/it/comments.rs::comment_properties_change_the_appearance_in_one_step"]
 notes = "status changes listed in Comment Properties"
 
 [[feature]]
@@ -4482,10 +4482,10 @@ area = "E"
 tier = "P1"
 milestone = "M5"
 status = "shipped"
-commands = ["comment.import"]
+commands = []
 tools = ["doc_import_data"]
 evidence = ["crates/xfdf/src/tests.rs::xfdf_round_trips_comments_and_values", "crates/xfdf/src/tests.rs::fdf_round_trips_values_and_comments", "crates/automation/tests/it/automation.rs::comments_and_form_data_travel_as_xfdf_fdf_and_text", "crates/xfdf/src/tests_format.rs::formatting_written_by_another_tool_is_imported", "crates/xfdf/src/tests_format.rs::an_appearance_written_by_another_tool_is_imported", "crates/xfdf/src/tests_format.rs::unreadable_appearances_are_skipped_recorded_and_drawn_again", "crates/xfdf/src/tests_format.rs::fdf_carries_appearances_with_their_resources", "crates/xfdf/src/tests_format.rs::the_intent_is_written_and_read_as_intent_or_it", "crates/xfdf/src/tests_format.rs::a_chain_of_forms_comes_back_whole_from_fdf_or_is_refused", "crates/xfdf/src/tests_format.rs::an_imported_redaction_mark_is_drawn_even_when_cloudy_or_undrawable", "crates/xfdf/src/tests_format.rs::the_import_budget_is_shared_by_every_comment", "crates/engine/src/tests.rs::a_comment_imported_without_its_appearance_is_said_in_the_repair_log"]
-notes = "replies, pop-ups, ink, quads, line ends; same /NM replaces. XFDF formatting comes in as XFDF 3.0 names it: contents-richtext (/RC; plain text in it, or markup without <contents>, also gives /Contents), defaultstyle, width/style/dashes (a dashed border stays dashed), cloudy style and intensity, rotation, justification, fringe, leaderLength/leaderExtend/leader-offset, caption attributes, caret symbol, redaction overlay text, the intent (`intent` or `IT`). A stamp's XFDF <appearance> (base 64 of the DICT/STREAM/DATA appearance XML other tools write) is kept; an unreadable or oversized one (16 MiB each, 64 MiB per import, 64 levels, 100,000 values) (or one whose normal appearance is several states, which XFDF cannot select) is left out, said in the import report and the repair log, and the comment is drawn by MyApp. FDF /AP streams are kept with their resources; an FDF whose comments expand past the import budget (1,000,000 values or 64 MiB of data) or nest more than 256 levels is refused with an error and nothing is imported (an import is all or nothing); a page the file's appearance reaches is not copied in. A redaction mark is always drawn by MyApp, and one with an area it cannot draw is refused. Rich text is kept as data; when MyApp draws a text box itself (no appearance in the file), it draws the plain text with /DA, not the rich text's fonts, and does not turn it by /Rotate."
+notes = "Through the tools of `myapp-cli run` and MCP: the window has no comments any more, and its Drawing panel lists drawings and markings only. replies, pop-ups, ink, quads, line ends; same /NM replaces. XFDF formatting comes in as XFDF 3.0 names it: contents-richtext (/RC; plain text in it, or markup without <contents>, also gives /Contents), defaultstyle, width/style/dashes (a dashed border stays dashed), cloudy style and intensity, rotation, justification, fringe, leaderLength/leaderExtend/leader-offset, caption attributes, caret symbol, redaction overlay text, the intent (`intent` or `IT`). A stamp's XFDF <appearance> (base 64 of the DICT/STREAM/DATA appearance XML other tools write) is kept; an unreadable or oversized one (16 MiB each, 64 MiB per import, 64 levels, 100,000 values) (or one whose normal appearance is several states, which XFDF cannot select) is left out, said in the import report and the repair log, and the comment is drawn by MyApp. FDF /AP streams are kept with their resources; an FDF whose comments expand past the import budget (1,000,000 values or 64 MiB of data) or nest more than 256 levels is refused with an error and nothing is imported (an import is all or nothing); a page the file's appearance reaches is not copied in. A redaction mark is always drawn by MyApp, and one with an area it cannot draw is refused. Rich text is kept as data; when MyApp draws a text box itself (no appearance in the file), it draws the plain text with /DA, not the rich text's fonts, and does not turn it by /Rotate."
 
 [[feature]]
 id = "comment.export-fdf-xfdf"
@@ -4494,10 +4494,10 @@ area = "E"
 tier = "P1"
 milestone = "M5"
 status = "shipped"
-commands = ["comment.export"]
+commands = []
 tools = ["doc_export_data"]
 evidence = ["crates/xfdf/src/tests.rs::fdf_export_nulls_nested_page_links_without_copying_the_source_page_tree", "crates/xfdf/src/tests.rs::fdf_export_bounds_indirect_type_alias_lookups", "crates/xfdf/src/tests.rs::fdf_export_preserves_metadata_with_stale_type_references", "crates/xfdf/src/tests.rs::fdf_export_keeps_indirect_values_nested_in_annotation_properties", "crates/xfdf/src/tests.rs::fdf_export_preserves_shared_cycles_and_nested_streams_without_expansion", "crates/xfdf/src/tests.rs::fdf_export_refuses_excessive_direct_depth_values_and_payload", "crates/xfdf/src/tests.rs::fdf_export_refuses_aliases_before_cloning_large_annotation_values", "crates/xfdf/src/tests.rs::fdf_export_refuses_repeated_saved_annotations_after_cache_eviction", "crates/automation/tests/it/automation.rs::fdf_nested_comment_values_survive_export_import_and_save_through_tools", "crates/automation/tests/it/automation.rs::refused_fdf_export_keeps_the_destination_and_source_through_tools", "crates/xfdf/src/tests.rs::xfdf_round_trips_comments_and_values", "crates/xfdf/src/tests.rs::fdf_round_trips_values_and_comments", "crates/automation/tests/it/automation.rs::comments_and_form_data_travel_as_xfdf_fdf_and_text", "crates/xfdf/src/tests.rs::xfdf_exports_preserve_whitespace_in_comment_attributes", "crates/xfdf/src/tests_format.rs::free_text_formatting_is_exported_as_xfdf_elements_and_attributes", "crates/xfdf/src/tests_format.rs::line_leaders_and_caption_round_trip", "crates/xfdf/src/tests_format.rs::square_circle_caret_and_redaction_attributes_round_trip", "crates/xfdf/src/tests_format.rs::an_image_stamp_keeps_its_appearance_through_xfdf", "crates/xfdf/src/tests_format.rs::formatting_round_trips", "crates/xfdf/src/tests_format.rs::fdf_carries_only_stamp_appearances"]
-notes = "FDF preserves shared/cyclic nested values. Discovery keeps lazy array owners and annotation positions; retained entries are budgeted before cloning, including after saved-PDF cache eviction. Copied-graph limits are 100,000 comments/objects/values, 64 direct levels and a conservative 64 MiB data budget; refusal precedes writing. Source parsing and page discovery retain existing COS/parser limits, with no total source-memory bound. Source /Page and /Pages dictionaries become null at every copy depth; indirect Type names check each reference generation with iterative cycle detection and a 64-reference limit; stale Type references preserve unrelated metadata; a saved/reopened three-page fixture verifies small output and retained unrelated metadata. FDF carries a stamp's appearance (/AP with the forms and images it draws), as XFDF does, and other comments their formatting entries without /AP; source-document links stay behind; FDF import copies a comment's streams only when the comment lands on a page. XFDF exports retain tabs and line breaks in comment identities and metadata, and write each comment's formatting as XFDF 3.0 elements and attributes (contents-richtext, defaultstyle, width/style/dashes also from an older /Border, cloudy style, rotation, justification, fringe on every type, line leaders and captions, caret symbol, redaction overlay text, the intent as both `intent` and `IT`) and a stamp's appearance as <appearance>; an appearance past the limits, or on a rect with no area, is left out. Readers that don't know an element skip it."
+notes = "Through the tools of `myapp-cli run` and MCP: the window has no comments any more, and its Drawing panel lists drawings and markings only. FDF preserves shared/cyclic nested values. Discovery keeps lazy array owners and annotation positions; retained entries are budgeted before cloning, including after saved-PDF cache eviction. Copied-graph limits are 100,000 comments/objects/values, 64 direct levels and a conservative 64 MiB data budget; refusal precedes writing. Source parsing and page discovery retain existing COS/parser limits, with no total source-memory bound. Source /Page and /Pages dictionaries become null at every copy depth; indirect Type names check each reference generation with iterative cycle detection and a 64-reference limit; stale Type references preserve unrelated metadata; a saved/reopened three-page fixture verifies small output and retained unrelated metadata. FDF carries a stamp's appearance (/AP with the forms and images it draws), as XFDF does, and other comments their formatting entries without /AP; source-document links stay behind; FDF import copies a comment's streams only when the comment lands on a page. XFDF exports retain tabs and line breaks in comment identities and metadata, and write each comment's formatting as XFDF 3.0 elements and attributes (contents-richtext, defaultstyle, width/style/dashes also from an older /Border, cloudy style, rotation, justification, fringe on every type, line leaders and captions, caret symbol, redaction overlay text, the intent as both `intent` and `IT`) and a stamp's appearance as <appearance>; an appearance past the limits, or on a rect with no area, is left out. Readers that don't know an element skip it."
 
 [[feature]]
 id = "comment.export-selected"
@@ -4541,11 +4541,11 @@ title = "Import comments from another PDF"
 area = "E"
 tier = "P2"
 milestone = "M5"
-status = "shipped"
-commands = ["comment.import"]
+status = "partial"
+commands = []
 tools = ["doc_import_data"]
-evidence = ["crates/organize/src/comments.rs::comments_of_another_pdf_land_on_the_pages_with_the_same_numbers", "crates/organize/src/comments.rs::a_reply_on_an_earlier_page_reaches_its_comment_by_name", "crates/organize/src/comments.rs::a_comment_keeps_its_layer_and_the_layer_its_visibility", "crates/organize/src/comments.rs::a_long_thread_goes_with_its_first_comment_and_a_loop_of_replies_stays", "crates/organize/src/comments.rs::a_pdf_without_comments_copies_none", "crates/engine/src/tests.rs::importing_a_pdf_copies_its_comments", "crates/ui-egui/tests/it/pickers.rs::import_comments_takes_the_comments_of_another_pdf"]
-notes = "Import comments accepts a PDF beside XFDF and FDF. Each comment goes onto the page with the same number, at the same place, with its appearance, pop-up and replies; comments on pages past the document's last page are left out. A same-named comment is replaced, as with XFDF and FDF. Not yet: redaction marks are not copied, and a PDF that needs a password is refused."
+evidence = ["crates/organize/src/comments.rs::comments_of_another_pdf_land_on_the_pages_with_the_same_numbers", "crates/organize/src/comments.rs::a_reply_on_an_earlier_page_reaches_its_comment_by_name", "crates/organize/src/comments.rs::a_comment_keeps_its_layer_and_the_layer_its_visibility", "crates/organize/src/comments.rs::a_long_thread_goes_with_its_first_comment_and_a_loop_of_replies_stays", "crates/organize/src/comments.rs::a_pdf_without_comments_copies_none", "crates/engine/src/tests.rs::importing_a_pdf_copies_its_comments"]
+notes = "Through the tools of `myapp-cli run` and MCP: the window has no comments any more, and its Drawing panel lists drawings and markings only. Import comments accepts a PDF beside XFDF and FDF. Each comment goes onto the page with the same number, at the same place, with its appearance, pop-up and replies; comments on pages past the document's last page are left out. A same-named comment is replaced, as with XFDF and FDF. Not yet: redaction marks are not copied, and a PDF that needs a password is refused."
 
 [[feature]]
 id = "comment.summarize"
@@ -4554,10 +4554,10 @@ area = "E"
 tier = "P1"
 milestone = "M5"
 status = "partial"
-commands = ["comment.summarize"]
+commands = []
 tools = ["comments_summarize"]
-evidence = ["crates/engine/src/tests.rs::comments_lock_take_checkmarks_hide_and_summarize", "crates/ui-egui/tests/it/comments.rs::comments_take_checkmarks_lock_hide_and_summarize", "crates/automation/tests/it/automation.rs::comment_checkmarks_locks_hiding_and_summaries_through_tools"]
-notes = "Comments only layout, sorted by page, author, date or type; the layouts with the document and connector lines not yet"
+evidence = ["crates/engine/src/tests.rs::comments_lock_take_checkmarks_hide_and_summarize", "crates/automation/tests/it/automation.rs::comment_checkmarks_locks_hiding_and_summaries_through_tools"]
+notes = "Through the tools of `myapp-cli run` and MCP: the window has no comments any more, and its Drawing panel lists drawings and markings only. Comments only layout, sorted by page, author, date or type; the layouts with the document and connector lines not yet"
 
 [[feature]]
 id = "comment.flatten"
@@ -4568,7 +4568,7 @@ milestone = "M5"
 status = "shipped"
 commands = ["comment.flatten"]
 tools = ["doc_flatten"]
-evidence = ["crates/edit/src/tests.rs::flattening_draws_appearances_into_the_page_and_removes_the_comments", "crates/edit/src/tests.rs::flattening_takes_an_undrawable_reply_with_its_comment", "crates/edit/src/tests.rs::flattening_draws_no_reply_and_takes_the_thread_with_its_comment", "crates/engine/src/tests.rs::flattening_keeps_the_look_and_drops_the_objects", "crates/automation/tests/it/automation.rs::flattening_through_tools", "crates/edit/src/tests.rs::flattening_comments_keeps_annotations_that_are_not_comments", "crates/ui-egui/tests/it/comments.rs::comment_menu_rows_follow_permissions_and_run_their_action", "crates/ui-egui/tests/it/comments.rs::panel_and_card_actions_become_engine_edits"]
+evidence = ["crates/edit/src/tests.rs::flattening_draws_appearances_into_the_page_and_removes_the_comments", "crates/edit/src/tests.rs::flattening_takes_an_undrawable_reply_with_its_comment", "crates/edit/src/tests.rs::flattening_draws_no_reply_and_takes_the_thread_with_its_comment", "crates/engine/src/tests.rs::flattening_keeps_the_look_and_drops_the_objects", "crates/automation/tests/it/automation.rs::flattening_through_tools", "crates/edit/src/tests.rs::flattening_comments_keeps_annotations_that_are_not_comments", "crates/ui-egui/tests/it/comments.rs::comment_menu_rows_follow_permissions_and_run_their_action"]
 notes = "also in the page's right-click menu and the Comments panel's More options menu; appearances become page content; pop-ups and replies removed with their comment, at any depth of the thread (a reply is never drawn into the page, ISO 32000-2 Table 172, nor given an appearance to draw); a comment whose appearance cannot be drawn (a cloudy border, an unsupported subtype) stays as it is instead of being deleted, and so do its replies; annotations that are not comments (links, 3D, Screen, Movie, RichMedia, PrinterMark, TrapNet, Watermark) are left in place (#3087)"
 
 [[feature]]

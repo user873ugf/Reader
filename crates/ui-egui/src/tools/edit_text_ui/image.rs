@@ -705,7 +705,6 @@ pub enum ImageAction {
     Recognize(usize),
     Paste(usize, Option<[f64; 2]>),
     DrawFreehand,
-    AddComment(usize, usize),
 }
 
 /// A right-click on `page` that went to its picture `index` (on it or a grip of it) selects it for
@@ -750,12 +749,11 @@ pub(crate) fn picture_menu(ui: &mut egui::Ui, session: &mut PageSession, menu: &
 
     #[derive(Clone, Copy)]
     enum Pick {
-        Note,
         Crop,
         Ccw,
         Cw,
     }
-    let mut picks = vec![(Pick::Note, IconId::new("note"), tl!("Add a sticky note here"))];
+    let mut picks = Vec::new();
     if raster {
         picks.push((Pick::Crop, IconId::new("crop"), tl!("Crop")));
     }
@@ -764,7 +762,6 @@ pub(crate) fn picture_menu(ui: &mut egui::Ui, session: &mut PageSession, menu: &
     let icons: Vec<MenuIcon<'_>> = picks.iter().map(|(_, icon, label)| MenuIcon::new(icon.clone(), *label)).collect();
     if let Some(picked) = MenuIconRow::new(tl!("Picture"), &icons).show(ui).picked.and_then(|i| picks.get(i)) {
         match picked.0 {
-            Pick::Note => action = Some(ImageAction::AddComment(page, hit)),
             Pick::Crop => {
                 if let Some(s) = session.image_selection.as_mut() {
                     s.crop = Some(CropMode::new(img.visible_rect.unwrap_or(img.rect)));

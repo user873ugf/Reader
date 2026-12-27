@@ -2868,7 +2868,7 @@ fn comment_parts_take_opacities_of_their_own_through_the_tools() {
     ok(&mut a, "comment_edit", json!({ "doc": doc, "page": tb["page"], "index": tb["index"], "fill_opacity": 0.5 }));
     let tb = find(&mut a, "FreeText");
     assert_eq!((tb["fill_opacity"].as_f64(), tb["text_opacity"].as_f64()), (Some(0.5), Some(1.0)));
-    assert_eq!(ok(&mut a, "edit_undo", json!({ "doc": doc }))["undone"], "Change comment properties");
+    assert_eq!(ok(&mut a, "edit_undo", json!({ "doc": doc }))["undone"], "Change drawing properties");
     ok(&mut a, "edit_redo", json!({ "doc": doc }));
     // The whole comment's opacity: everything at it again.
     ok(&mut a, "comment_edit", json!({ "doc": doc, "page": rect["page"], "index": rect["index"], "opacity": 0.6 }));
@@ -3039,7 +3039,7 @@ fn edit_rectangle_comment(a: &mut Automation, doc: u64, original: &Value) {
     assert_eq!((rect["color"].as_str(), rect["contents"].as_str()), (Some("#FF0000"), Some("moved")));
     assert_eq!(rect["rect"], json!([15.0, 15.0, 65.0, 45.0]));
     let undo = ok(a, "edit_undo", json!({ "doc": doc }));
-    assert_eq!(undo["undone"], "Edit comment");
+    assert_eq!(undo["undone"], "Edit drawing");
     ok(a, "edit_redo", json!({ "doc": doc }));
     // Rectangles, ovals and polygons take a fill (#686); "none" removes it. Lines have none.
     ok(a, "comment_edit", json!({ "doc": doc, "page": page, "index": index, "fill": "yellow" }));
@@ -3150,7 +3150,7 @@ fn deleting_a_reply_keeps_its_comment_and_the_other_replies() {
     let list = ok(&mut a, "comment_list", json!({ "doc": doc }));
     assert_eq!(list["comments"][0]["contents"], "ROOT_NOTE", "{list}");
     assert_eq!(texts(&mut a), ["RIGHT_REPLY"], "the reply took the answer to it along");
-    assert_eq!(ok(&mut a, "edit_undo", json!({ "doc": doc }))["undone"], "Delete comment");
+    assert_eq!(ok(&mut a, "edit_undo", json!({ "doc": doc }))["undone"], "Delete drawing");
     assert_eq!(texts(&mut a), ["WRONG_REPLY", "RIGHT_REPLY", "ANSWER_TO_WRONG"]);
 }
 
@@ -4516,15 +4516,15 @@ fn a_paper_copy_sets_the_words_again_and_leaves_the_document() {
     let mut a = auto(&dir);
     let doc = ok(&mut a, "doc_open", json!({ "path": "book.pdf" }))["doc"].as_u64().unwrap();
     let before = ok(&mut a, "text_extract", json!({ "doc": doc }));
-    let template = json!({ "line": 1.2, "body": { "size": 90, "align": "left" }, "margins": [60, 60, 60, 60] });
+    let template = json!({ "leading": 120, "scale": 130, "body": { "scale": 110, "italic": true } });
     ok(&mut a, "doc_export_paper", json!({ "doc": doc, "path": "paper.pdf", "template": template }));
     assert_eq!(ok(&mut a, "text_extract", json!({ "doc": doc })), before);
 
     let copy = ok(&mut a, "doc_open", json!({ "path": "paper.pdf" }))["doc"].as_u64().unwrap();
-    let words = |v: &Value| v["pages"][0]["text"].as_str().unwrap().split_whitespace().map(str::to_owned).collect::<Vec<_>>();
     let set = ok(&mut a, "text_extract", json!({ "doc": copy }));
-    assert_eq!(words(&set), words(&before), "every word once");
-    assert_ne!(set["pages"][0]["text"], before["pages"][0]["text"], "in lines of its own");
+    assert_eq!(set["pages"][0]["text"], before["pages"][0]["text"], "every line keeps its words");
+    let height = |a: &mut Automation, doc: u64| ok(a, "doc_info", json!({ "doc": doc }))["pages"][0]["height"].as_f64().unwrap();
+    assert!(height(&mut a, copy) > height(&mut a, doc), "the page grows with its type");
 
     let typo = json!({ "doc": doc, "path": "no.pdf", "template": { "body": { "sise": 90 } } });
     assert!(matches!(a.call("doc_export_paper", &typo), Err(ToolError::InvalidArgs(why)) if why.contains("body.sise")));
@@ -5943,7 +5943,7 @@ fn image_signatures_through_tools_preserve_transparency_and_survive_save() {
     let (rw, _, resized) = render(&mut a, doc);
     assert_eq!(rgba_at(rw, &resized, 110, 64), [0, 0, 0, 255], "resizing scales the original ink");
     assert_eq!(rgba_at(rw, &resized, 25, 64), [255, 255, 255, 255], "resizing retains alpha");
-    assert_eq!(ok(&mut a, "edit_undo", json!({ "doc": doc }))["undone"], "Resize comment");
+    assert_eq!(ok(&mut a, "edit_undo", json!({ "doc": doc }))["undone"], "Resize drawing");
     assert_eq!(render(&mut a, doc).2, before);
     ok(&mut a, "edit_redo", json!({ "doc": doc }));
     assert_eq!(render(&mut a, doc).2, resized);
@@ -8847,7 +8847,7 @@ fn text_box_font_size_through_the_tool() {
         .collect();
     assert_eq!(sizes.len(), 1, "{sizes:?}");
     assert!(sizes[0].ends_with("/Helv 30 Tf"), "{sizes:?}");
-    assert_eq!(ok(&mut a, "edit_undo", json!({ "doc": doc }))["undone"], "Change comment properties");
+    assert_eq!(ok(&mut a, "edit_undo", json!({ "doc": doc }))["undone"], "Change drawing properties");
 }
 
 #[test]
@@ -14711,7 +14711,7 @@ fn comments_are_reshaped_through_the_tool() {
     ok(&mut a, "comment_edit", json!({ "doc": doc, "page": 1, "index": 1, "points": [[20, 40], [20, 140]] }));
     let list = ok(&mut a, "comment_list", json!({ "doc": doc, "page": 1 }));
     assert_eq!(list["comments"][0]["points"], json!([[20.0, 40.0], [20.0, 140.0]]));
-    assert_eq!(ok(&mut a, "edit_undo", json!({ "doc": doc }))["undone"], "Reshape comment");
+    assert_eq!(ok(&mut a, "edit_undo", json!({ "doc": doc }))["undone"], "Reshape drawing");
     assert!(a.call("comment_edit", &json!({ "doc": doc, "page": 1, "index": 1, "points": [[1, 2]] })).is_err(), "a line has two ends");
     assert!(matches!(a.call("comment_edit", &json!({ "doc": doc, "page": 1, "index": 1, "points": "no" })), Err(ToolError::InvalidArgs(_))));
 }
@@ -15437,15 +15437,15 @@ fn comment_popups_are_opened_moved_and_listed() {
     assert_eq!(note["popup"]["open"], json!(false), "{listed}");
     let id = note["id"].as_str().unwrap().to_string();
     let opened = ok(&mut a, "comment_popup", json!({ "doc": doc, "id": id, "open": true }));
-    assert_eq!(opened["undo"], json!("Open comment pop-up"), "{opened}");
+    assert_eq!(opened["undo"], json!("Open drawing pop-up"), "{opened}");
     let listed = ok(&mut a, "comment_list", json!({ "doc": doc }));
     assert_eq!(listed["comments"][0]["popup"]["open"], json!(true));
     let moved = ok(&mut a, "comment_popup", json!({ "doc": doc, "id": id, "rect": [60.0, 60.0, 180.0, 140.0] }));
-    assert_eq!(moved["undo"], json!("Move comment pop-up"));
+    assert_eq!(moved["undo"], json!("Move drawing pop-up"));
     let listed = ok(&mut a, "comment_list", json!({ "doc": doc }));
     assert_eq!(listed["comments"][0]["popup"]["rect"], json!([60.0, 60.0, 180.0, 140.0]), "{listed}");
     let closed = ok(&mut a, "comment_popup", json!({ "doc": doc, "id": id, "open": false }));
-    assert_eq!(closed["undo"], json!("Close comment pop-up"));
+    assert_eq!(closed["undo"], json!("Close drawing pop-up"));
     assert!(matches!(err(&mut a, "comment_popup", json!({ "doc": doc, "id": id })), ToolError::InvalidArgs(_)));
     let _ = std::fs::remove_dir_all(&dir);
 }
@@ -16170,7 +16170,7 @@ fn comments_copy_and_paste_between_documents_through_tools() {
     let dst = ok(&mut a, "doc_open", json!({ "path": "b.pdf" }))["doc"].as_u64().unwrap();
     let r = ok(&mut a, "comments_paste", json!({ "doc": dst, "page": 1, "xfdf": xfdf }));
     assert_eq!(r["comments"], 3, "two comments and the reply: {r}");
-    assert_eq!(r["undo"], "Paste comments");
+    assert_eq!(r["undo"], "Paste drawings");
     let list = ok(&mut a, "comment_list", json!({ "doc": dst }));
     let comments = list["comments"].as_array().unwrap();
     assert_eq!(comments.len(), 2, "the reply is in its thread, not a comment of its own: {list}");
@@ -16584,4 +16584,34 @@ fn image_pages_go_on_a_chosen_paper_size_through_every_create_tool() {
     let image_page = size(&mut a, doc_mixed, last);
     assert!(close(image_page, A4) || close(image_page, (A4.1, A4.0)), "the image page did go on the sheet: {image_page:?}");
     assert!(pages.len() > 2, "all three sources contributed pages: {}", pages.len());
+}
+
+/// The Drawing panel's layers through the tools: what `comment_list` reports follows each change, and an index that is no
+/// drawing of the page is refused.
+#[test]
+fn drawings_are_ordered_hidden_named_and_duplicated_as_layers() {
+    let dir = workdir("drawing-layers");
+    let mut a = auto(&dir);
+    let doc = ok(&mut a, "doc_create", json!({ "from": "text", "text": "Drawn on" }))["doc"].as_u64().unwrap();
+    ok(&mut a, "comment_add", json!({ "doc": doc, "page": 1, "type": "rectangle", "rect": [20, 20, 80, 80] }));
+    ok(&mut a, "comment_add", json!({ "doc": doc, "page": 1, "type": "oval", "rect": [50, 20, 110, 80] }));
+    let list = |a: &mut Automation| -> Vec<Value> {
+        let mut all = ok(a, "comment_list", json!({ "doc": doc }))["comments"].as_array().unwrap().clone();
+        all.sort_by_key(|c| c["index"].as_u64());
+        all
+    };
+    ok(&mut a, "drawing_order", json!({ "doc": doc, "page": 1, "order": [2, 1] }));
+    let kinds: Vec<Value> = list(&mut a).iter().map(|c| c["type"].clone()).collect();
+    assert_eq!(kinds, ["Circle", "Square"]);
+    assert!(a.call("drawing_order", &json!({ "doc": doc, "page": 1, "order": [1, 7] })).is_err());
+    assert!(a.call("drawing_layer", &json!({ "doc": doc, "page": 1, "index": 1 })).is_err(), "nothing to change");
+
+    ok(&mut a, "drawing_layer", json!({ "doc": doc, "page": 1, "index": 1, "hidden": true, "name": "Sun", "group": "Sky" }));
+    let sun = list(&mut a)[0].clone();
+    assert_eq!((&sun["hidden"], &sun["layer"], &sun["layer_group"]), (&json!(true), &json!("Sun"), &json!("Sky")));
+    ok(&mut a, "drawing_duplicate", json!({ "doc": doc, "page": 1, "index": 2, "by": [30, 0] }));
+    let all = list(&mut a);
+    assert_eq!(all.len(), 3);
+    let left = |c: &Value| c["rect"][0].as_f64().unwrap();
+    assert!((left(&all[2]) - left(&all[1]) - 30.0).abs() < 0.5, "the copy is right after its original, moved: {all:?}");
 }

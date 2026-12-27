@@ -30,7 +30,7 @@ use craft::ui::text::TextField;
 use craft::window::policy::TitleBarPref;
 use egui::Ui;
 
-mod look;
+pub(crate) mod look;
 mod marks;
 
 use crate::MyAppApp;
@@ -275,6 +275,8 @@ struct PrefsDraft {
     new_profile_name: String,
     reflow: crate::reflow::ReflowStyle,
     notes: crate::notes::NotesStyle,
+    /// The colour of what is chosen in a note; `None` for the theme's.
+    note_selection: Option<[u8; 3]>,
     default_mode: Mode,
     view_defaults: ViewDefaults,
     full_screen_fill: bool,
@@ -288,7 +290,6 @@ struct PrefsDraft {
     scroll_speed: ScrollSpeed,
     invert_middle_drag: bool,
     author: String,
-    hide_empty_highlight_hover: bool,
     flatten_fill_sign_on_save: bool,
     ask_to_lock_signatures: bool,
     date_format: String,
@@ -323,6 +324,7 @@ impl PrefsDraft {
             new_profile_name: String::new(),
             reflow: app.reflow_style,
             notes: app.notes.style,
+            note_selection: app.notes.selection,
             default_mode: app.default_mode,
             view_defaults: app.view_defaults,
             full_screen_fill: app.full_screen_fill,
@@ -336,7 +338,6 @@ impl PrefsDraft {
             scroll_speed: app.scroll_speed,
             invert_middle_drag: app.invert_middle_drag,
             author: app.comment_prefs.author.clone(),
-            hide_empty_highlight_hover: app.comment_prefs.hide_empty_highlight_hover,
             flatten_fill_sign_on_save: app.flatten_fill_sign_on_save,
             ask_to_lock_signatures: app.ask_to_lock_signatures,
             date_format: app.session.date_format().to_string(),
@@ -376,6 +377,7 @@ impl PrefsDraft {
             new_profile_name: String::new(),
             reflow: crate::reflow::ReflowStyle::default(),
             notes: crate::notes::NotesStyle::default(),
+            note_selection: None,
             default_mode: Mode::AllTools,
             view_defaults: ViewDefaults::default(),
             full_screen_fill: true,
@@ -389,7 +391,6 @@ impl PrefsDraft {
             scroll_speed: ScrollSpeed::default(),
             invert_middle_drag: false,
             author: prefs.author,
-            hide_empty_highlight_hover: prefs.hide_empty_highlight_hover,
             flatten_fill_sign_on_save: false,
             ask_to_lock_signatures: true,
             date_format: engine.date_format().to_string(),
@@ -527,7 +528,7 @@ impl SettingsTab {
             Self::Layout => tl!("Columns and toolbar"),
             Self::Paper => tl!("Paper"),
             Self::Notes => tl!("Notes"),
-            Self::Marks => tl!("Highlights and comments"),
+            Self::Marks => tl!("Highlights and drawings"),
             Self::Documents => tl!("Documents"),
             Self::Library => tl!("Library"),
             Self::FillSign => tl!("Fill & Sign"),
@@ -608,6 +609,9 @@ struct WindowOutput {
 
 /// The colour quotes start from once they don't follow the theme.
 const QUOTE: [u8; 3] = [0x6f, 0x9f, 0xc8];
+
+/// The colour of what is chosen in a note once it doesn't follow the theme.
+const CHOSEN: [u8; 3] = [0xc8, 0xa0, 0x70];
 
 /// The settings window for one pass: the list of sections, beside it the search and the cards of the section's pages (of
 /// every page while the search has text), with OK under them. Each change applies as it is made; Escape and OK close the
@@ -1073,6 +1077,8 @@ impl PreferencesModel for Prefs<'_> {
             ("notes.mono", PrefValue::Bool(on)) => d.notes.mono = on,
             ("notes.quote_own", PrefValue::Bool(own)) => d.notes.quote = (!own).then_some(QUOTE),
             ("notes.quote", PrefValue::Color(c)) => d.notes.quote = Some([c.0[0], c.0[1], c.0[2]]),
+            ("appearance.note_selection_own", PrefValue::Bool(own)) => d.note_selection = (!own).then_some(CHOSEN),
+            ("appearance.note_selection", PrefValue::Color(c)) => d.note_selection = Some([c.0[0], c.0[1], c.0[2]]),
             ("view.mode", PrefValue::Choice(id)) => d.default_mode = lookup(&mode_table(), &id).unwrap_or(d.default_mode),
             ("view.layout", PrefValue::Choice(id)) => d.view_defaults.display = lookup(&layout_table(), &id).unwrap_or(d.view_defaults.display),
             ("view.continuous", PrefValue::Bool(v)) => d.view_defaults.continuous = v,
@@ -1091,7 +1097,6 @@ impl PreferencesModel for Prefs<'_> {
             ("view.scroll_speed", PrefValue::Choice(id)) => d.scroll_speed = lookup(&speed_table(), &id).unwrap_or(d.scroll_speed),
             ("view.invert_middle", PrefValue::Bool(v)) => d.invert_middle_drag = v,
             ("comment.author", PrefValue::Text(v)) => d.author = v.chars().take(crate::MAX_AUTHOR_CHARS).collect(),
-            ("comment.hide_hover", PrefValue::Bool(v)) => d.hide_empty_highlight_hover = v,
             ("fill.flatten", PrefValue::Bool(v)) => d.flatten_fill_sign_on_save = v,
             ("fill.ask_lock", PrefValue::Bool(v)) => d.ask_to_lock_signatures = v,
             ("fill.date_preset", PrefValue::Choice(id)) => {
@@ -1252,6 +1257,7 @@ impl PreferencesModel for Prefs<'_> {
                 d.accent = fresh.accent;
                 d.show_page_edge_shadows = fresh.show_page_edge_shadows;
                 d.highlight_fields = fresh.highlight_fields;
+                d.note_selection = fresh.note_selection;
             }
             TEXT_PAGE => {
                 d.ui_scale = fresh.ui_scale;
@@ -1295,11 +1301,8 @@ impl PreferencesModel for Prefs<'_> {
                 d.scroll_speed = fresh.scroll_speed;
                 d.invert_middle_drag = fresh.invert_middle_drag;
             }
-            "comment" => {
-                d.author = fresh.author;
-                d.hide_empty_highlight_hover = fresh.hide_empty_highlight_hover;
-            }
             "fill" => {
+                d.author = fresh.author;
                 d.flatten_fill_sign_on_save = fresh.flatten_fill_sign_on_save;
                 d.ask_to_lock_signatures = fresh.ask_to_lock_signatures;
                 d.date_format = fresh.date_format;
@@ -1392,6 +1395,7 @@ impl PreferencesDraft for Prefs<'_> {
         self.app.reading_profiles = d.reading_profiles;
         self.app.reflow_style = d.reflow.clamped();
         self.app.notes.style = d.notes.clamped();
+        self.app.notes.selection = d.note_selection;
         self.app.set_default_look((d.reading_colors, d.reading_text));
         self.app.default_mode = d.default_mode;
         self.app.view_defaults = d.view_defaults;
@@ -1406,7 +1410,6 @@ impl PreferencesDraft for Prefs<'_> {
         self.app.scroll_speed = d.scroll_speed;
         self.app.invert_middle_drag = d.invert_middle_drag;
         self.app.comment_prefs.author = d.author;
-        self.app.comment_prefs.hide_empty_highlight_hover = d.hide_empty_highlight_hover;
         self.app.flatten_fill_sign_on_save = d.flatten_fill_sign_on_save;
         self.app.ask_to_lock_signatures = d.ask_to_lock_signatures;
 
@@ -1693,7 +1696,15 @@ impl Prefs<'_> {
             RowSpec::new("appearance.edge_shadows", tl!("Show Page Edge Shadows"), RowKind::Bool(d.show_page_edge_shadows)),
             RowSpec::new("appearance.highlight_fields", tl!("Highlight fields"), RowKind::Bool(d.highlight_fields)),
         ];
-        PageSpec::new("appearance", tl_ctx!("theme", "Appearance"), theme).group(GroupSpec::new(None, display))
+        let notes = vec![
+            RowSpec::new("appearance.note_selection_own", tl!("What you choose in the theme's colour"), RowKind::Bool(d.note_selection.is_none()))
+                .help(tl!("The words selected in a note, and the blocks chosen by dragging in its margin.")),
+            RowSpec::new("appearance.note_selection", tl!("Colour of what you choose"), RowKind::Color(rgb(d.note_selection.unwrap_or(CHOSEN))))
+                .enabled(d.note_selection.is_some()),
+        ];
+        PageSpec::new("appearance", tl_ctx!("theme", "Appearance"), theme)
+            .group(GroupSpec::new(None, display))
+            .group(GroupSpec::new(Some(tl!("Notes")), notes))
     }
 
     /// Settings ▸ Appearance ▸ Make a theme: light or dark, three colours, and a name to save it under.
@@ -1844,18 +1855,11 @@ impl Prefs<'_> {
     }
 
     fn comment_page(&self) -> PageSpec<'_> {
-        let d = &*self.draft;
         let rows = vec![
-            RowSpec::new("comment.author", tl!("Name on new comments"), RowKind::Text(d.author.as_str())),
             RowSpec::new("comment.pinned", tl!("Keep tool selected"), RowKind::Bool(self.app.comment_prefs.pinned))
                 .help(tl!("A marking tool stays in hand after a mark, until you pick another.")),
-            RowSpec::new(
-                "comment.hide_hover",
-                tl!("Hide hover previews for highlights without comment text"),
-                RowKind::Bool(d.hide_empty_highlight_hover),
-            ),
         ];
-        PageSpec::new("comment", tl!("Comments"), rows)
+        PageSpec::new("comment", tl!("Drawing"), rows)
     }
 
     fn fill_sign_page(&self) -> PageSpec<'_> {
@@ -1869,8 +1873,9 @@ impl Prefs<'_> {
         languages.extend(DATE_LANGUAGES.iter().map(|l| Entry::new(l.code, date_language_picker_name(self.ctx, l))));
         let language = d.date_language.as_deref().filter(|c| DATE_LANGUAGES.iter().any(|l| l.code == *c)).unwrap_or(FOLLOW_ID);
         let rows = vec![
+            RowSpec::new("comment.author", tl!("Name on stamps and signatures"), RowKind::Text(d.author.as_str())),
             RowSpec::new("fill.flatten", tl!("Flatten Fill & Sign when saving"), RowKind::Bool(d.flatten_fill_sign_on_save))
-                .help(tl!("Text, marks and signatures become part of the page. Other comments stay editable.")),
+                .help(tl!("Text, marks and signatures become part of the page. Drawings stay editable.")),
             RowSpec::new(
                 "fill.ask_lock",
                 tl!("Otherwise, ask on the first save after a signature is placed"),

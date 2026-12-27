@@ -69,7 +69,7 @@ impl Family {
     fn label(self) -> &'static str {
         match self {
             Self::Select => tl!("Select and find"),
-            Self::Marks => tl!("Highlight and comment"),
+            Self::Marks => tl!("Highlight and mark"),
             Self::Draw => tl!("Draw and shapes"),
             Self::Notes => tl!("Notes and citations"),
             Self::View => tl!("View and navigation"),
@@ -124,7 +124,7 @@ impl Family {
             | "view.focus_page_input" => Self::Select,
             "comment.ink" | "comment.line" | "comment.arrow" | "comment.square" | "comment.circle" | "comment.polygon" | "comment.polyline"
             | "comment.cloud" | "comment.eraser" => Self::Draw,
-            "comment.import" | "comment.export" | "comment.summarize" | "comment.flatten" => Self::Files,
+            "comment.flatten" => Self::Files,
             "view.theme"
             | "view.theme.system"
             | "view.theme.light"

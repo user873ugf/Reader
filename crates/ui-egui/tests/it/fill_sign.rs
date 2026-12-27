@@ -563,7 +563,7 @@ fn typed_text_takes_an_oval_or_a_circle_from_the_toolbar() {
     h.get_by_label("Oval").click();
     h.run_steps(4);
     assert_eq!(props(&h).border_shape, Some(BorderShape::Oval));
-    assert_eq!(h.state().session.get(h.state().views[0].id).unwrap().can_undo(), Some("Change comment properties"));
+    assert_eq!(h.state().session.get(h.state().views[0].id).unwrap().can_undo(), Some("Change drawing properties"));
     assert_eq!(h.state().fill_text_border_shape, BorderShape::Circle, "new text keeps the circle");
     // As Comment Properties does: the toolbar shows it.
     let ctx_h = h.ctx.clone();
@@ -1212,7 +1212,7 @@ fn image_signature_placement_selects_resize_handles_and_requires_reselecting_to_
     h.run_steps(3);
     let doc = h.state().session.get(h.state().views[0].id).unwrap();
     assert!(doc.info.annotations[0].rect.iter().zip([40.0, 218.0, 184.0, 266.0]).all(|(a, b)| (*a - b).abs() < 0.001));
-    assert_eq!(doc.can_undo(), Some("Resize comment"));
+    assert_eq!(doc.can_undo(), Some("Resize drawing"));
     rendered_ink(&mut h, 160.0, 242.0);
     undo(&mut h);
     h.run_steps(2);
@@ -1296,7 +1296,7 @@ fn image_signature_live_resize_and_move_preserve_background_and_hide_moving_hand
     }
     h.drop_at(end);
     h.run_steps(3);
-    assert_eq!(h.state().session.get(h.state().views[0].id).unwrap().can_undo(), Some("Resize comment"));
+    assert_eq!(h.state().session.get(h.state().views[0].id).unwrap().can_undo(), Some("Resize drawing"));
 
     let start = at(&h, 130.0, 236.0);
     h.drag_at(start);
@@ -1320,7 +1320,7 @@ fn image_signature_live_resize_and_move_preserve_background_and_hide_moving_hand
         ] {
             assert!(!has_blue_near(&moving, at(&h, hx, hy)), "moving hides the frame and all eight handles");
         }
-        assert_eq!(h.state().session.get(h.state().views[0].id).unwrap().can_undo(), Some("Resize comment"));
+        assert_eq!(h.state().session.get(h.state().views[0].id).unwrap().can_undo(), Some("Resize drawing"));
         if y == 140.0
             && let Ok(dir) = std::env::var("MYAPP_SHOTS")
         {
@@ -1333,7 +1333,7 @@ fn image_signature_live_resize_and_move_preserve_background_and_hide_moving_hand
     let released = h.render().unwrap();
     assert!(has_blue_near(&released, at(&h, 240.0, 170.0)), "the frame returns immediately on release");
     let doc = h.state().session.get(h.state().views[0].id).unwrap();
-    assert_eq!(doc.can_undo(), Some("Move comment"));
+    assert_eq!(doc.can_undo(), Some("Move drawing"));
     assert_eq!(doc.edit_generation(), generation + 2, "one edit for each completed gesture");
     assert_rect(doc.info.annotations[0].rect, [60.0, 110.0, 240.0, 170.0]);
     assert_eq!(h.state().views[0].session.comments.primary(), Some((0, 0)));
@@ -1502,7 +1502,7 @@ fn image_signature_corners_restore_original_aspect_after_edge_resize_and_reopen(
         let doc = h.state().session.get(h.state().views[0].id).unwrap();
         assert_rect(doc.info.annotations[0].rect, expected);
         assert_eq!(doc.edit_generation(), generation + 1);
-        assert_eq!(doc.can_undo(), Some("Resize comment"));
+        assert_eq!(doc.can_undo(), Some("Resize drawing"));
         assert!(((expected[2] - expected[0]) / (expected[3] - expected[1]) - 3.0).abs() < 0.001);
         undo(&mut h);
         h.run_steps(3);
@@ -1781,7 +1781,7 @@ fn fill_and_sign_tools_pick_up_placed_marks_to_move_and_resize_them() {
         let [now] = rects(&h)[..] else { panic!("{tool}: still one mark: {:?}", rects(&h)) };
         assert_rect(now, moved);
         let doc = h.state().session.get(h.state().views[0].id).unwrap();
-        assert_eq!(doc.can_undo(), Some("Move comment"), "{tool}");
+        assert_eq!(doc.can_undo(), Some("Move drawing"), "{tool}");
         assert_eq!(h.state().views[0].session.comments.primary(), Some((0, 0)), "{tool}");
 
         // The selected signature's handle resizes it.
@@ -1794,7 +1794,7 @@ fn fill_and_sign_tools_pick_up_placed_marks_to_move_and_resize_them() {
         h.run_steps(2);
         h.drop_at(corner + egui::vec2(30.0, 10.0));
         h.run_steps(3);
-        assert_eq!(h.state().session.get(h.state().views[0].id).unwrap().can_undo(), Some("Resize comment"), "{tool}");
+        assert_eq!(h.state().session.get(h.state().views[0].id).unwrap().can_undo(), Some("Resize drawing"), "{tool}");
         assert_eq!(rects(&h).len(), 1, "{tool}");
 
         // A click on it selects it rather than placing another mark on top.
@@ -1863,7 +1863,7 @@ fn drawn_signatures_resize_from_their_corners() {
     h.drop_at(corner + egui::vec2(60.0, -10.0));
     h.run_steps(4);
     let doc = h.state().session.get(h.state().views[0].id).unwrap();
-    assert_eq!(doc.can_undo(), Some("Resize comment"));
+    assert_eq!(doc.can_undo(), Some("Resize drawing"));
     let [now] = rects(&h)[..] else { panic!("still one signature: {:?}", rects(&h)) };
     let ratio = |r: [f32; 4]| (r[2] - r[0]) / (r[3] - r[1]);
     assert!(now[2] - now[0] > placed[2] - placed[0] + 20.0, "wider: {placed:?} -> {now:?}");
@@ -1950,7 +1950,7 @@ fn lines_grow_and_shrink_with_their_handles_before_release() {
         h.drop_at(along(&h, 0.0));
         h.run_steps(3);
         let doc = h.state().session.get(h.state().views[0].id).unwrap();
-        assert_eq!(doc.can_undo(), Some("Resize comment"), "{rot:?}");
+        assert_eq!(doc.can_undo(), Some("Resize drawing"), "{rot:?}");
         let [now] = rects(&h)[..] else { panic!("{rot:?}: still one line: {:?}", rects(&h)) };
         assert!(now.iter().zip(line(-18.0, 0.0)).all(|(a, b)| (a - b).abs() < 0.01), "{rot:?}: {now:?}");
     }

@@ -38,6 +38,8 @@ pub(crate) fn open_over<D: StackDialog>(app: &mut MyAppApp, dialog: D) -> Dialog
 fn windows(app: &mut MyAppApp, ui: &mut egui::Ui) {
     app.show_preferences(ui);
     app.show_paper_editor(ui);
+    #[cfg(not(target_arch = "wasm32"))]
+    app.show_notes_look(ui);
     app.show_toolbar_editor(ui);
     app.show_shortcuts(ui);
     app.password_pass(ui);
@@ -78,7 +80,6 @@ fn results(app: &mut MyAppApp, ctx: &egui::Context) {
     // Comments.
     app.comment_props_pass(ctx);
     app.create_stamp_pass(ctx);
-    app.summarize_pass();
 
     crate::colour_picker::colour_picker_pass(app, ctx);
     // Forms.

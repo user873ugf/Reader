@@ -12,7 +12,7 @@ use egui_kittest::kittest::{By, Queryable};
 use myapp_ui_egui::{MyAppApp, SaveTarget};
 
 /// An `n`-page document with a proper xref table; page `i` shows "Page i+1", and with `notes`
-/// each page has a sticky note.
+/// each page has a square drawn on it.
 fn fixture_with(n: usize, notes: bool) -> Vec<u8> {
     fixture_catalog(n, notes, "")
 }
@@ -23,7 +23,7 @@ fn fixture_catalog(n: usize, notes: bool, catalog: &str) -> Vec<u8> {
     let kids: Vec<String> = (0..n).map(|i| format!("{} 0 R", 4 + 2 * i)).collect();
     objs.push(format!("<< /Type /Pages /Kids [{}] /Count {n} /MediaBox [0 0 200 300] >>", kids.join(" ")));
     objs.push("<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>".into());
-    let annots = if notes { " /Annots [<< /Type /Annot /Subtype /Text /Rect [10 10 30 30] /Contents (note) >>]" } else { "" };
+    let annots = if notes { " /Annots [<< /Type /Annot /Subtype /Square /Rect [10 10 30 30] /C [1 0 0] >>]" } else { "" };
     for i in 0..n {
         objs.push(format!("<< /Type /Page /Parent 2 0 R /Contents {} 0 R /Resources << /Font << /F1 3 0 R >> >>{annots} >>", 5 + 2 * i));
         let body = format!("BT /F1 24 Tf 20 150 Td (Page {}) Tj ET", i + 1);
@@ -324,8 +324,8 @@ fn a_shorter_new_version_drops_what_pointed_into_the_old_one() {
     h.state_mut().views[0].go_to_page(4);
     h.state_mut().views[0].select_pages(&[3, 4]);
     h.run_steps(2);
-    // Pick the last page's comment as a user does: its row in the Comments panel.
-    h.get_all_by_label_contains("note").last().expect("a comment row").click();
+    // Pick the last page's drawing as a user does: its row in the Drawing panel.
+    h.get_all_by_role_and_label(egui::accesskit::Role::TreeItem, "Rectangle").last().expect("a layer").click();
     h.run_steps(2);
     file.rebuild(&fixture(1));
     h.run_steps(4);

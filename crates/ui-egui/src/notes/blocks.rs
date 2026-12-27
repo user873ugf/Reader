@@ -3,6 +3,7 @@
 //! Obsidian reads: a block is a range of the text, and every change is a change of the text that leaves the rest of it
 //! byte for byte as it was.
 
+use std::collections::BTreeSet;
 use std::ops::Range;
 
 use super::markdown::{self, Block, Edited, Line};
@@ -29,6 +30,8 @@ pub enum Kind {
     },
     Table,
     Divider,
+    /// What follows starts a new page when the note is exported.
+    PageBreak,
     Formula,
     Embed(Embed),
     /// Lines of raw HTML.
@@ -122,6 +125,22 @@ fn line_ranges(text: &str) -> Vec<Range<usize>> {
         .collect()
 }
 
+/// The bytes of block `part` that are its words, without the marks around them.
+pub fn words_of(text: &str, part: &Part) -> Range<usize> {
+    let source = &text[part.range.clone()];
+    let first = source.split('\n').next().unwrap_or_default();
+    let (from, to) = match &part.kind {
+        Kind::Heading(_) | Kind::Bullet | Kind::Numbered(_) | Kind::Task(_) | Kind::Quote => (markdown::line_marks(first), source.len()),
+        Kind::Callout { .. } => (callout_head(first).map_or(0, |head| head.title.start.min(first.len())), source.len()),
+        Kind::Code { .. } | Kind::Properties => {
+            let last = source.rfind('\n').filter(|at| *at > first.len() && source[at + 1..].trim_start().starts_with(['`', '-']));
+            ((first.len() + 1).min(source.len()), last.unwrap_or(source.len()))
+        }
+        _ => (0, source.len()),
+    };
+    part.range.start + from..part.range.start + to.max(from)
+}
+
 /// The kind of the block that starts at line `at`, and its last line.
 fn part_at(text: &str, lines: &[Range<usize>], at: usize, line: &str) -> (Kind, usize) {
     let get = |i: usize| lines.get(i).map(|r| &text[r.clone()]);
@@ -154,6 +173,9 @@ fn part_at(text: &str, lines: &[Range<usize>], at: usize, line: &str) -> (Kind, 
     if let Some(embed) = embed(trimmed) {
         return (Kind::Embed(embed), at);
     }
+    if is_page_break(trimmed) {
+        return (Kind::PageBreak, at);
+    }
     if let Some(tag) = html_tag(trimmed) {
         // A script or a style runs to its end; other HTML to the next blank line.
         let close = format!("</{tag}");
@@ -184,6 +206,14 @@ fn part_at(text: &str, lines: &[Range<usize>], at: usize, line: &str) -> (Kind, 
 
 fn is_callout(line: &str) -> bool {
     line.trim_start().strip_prefix('>').is_some_and(|rest| rest.trim_start().starts_with("[!"))
+}
+
+/// The line that starts a new page: an empty `<div>` styled to, as people write it for Obsidian, or LaTeX's command.
+pub(super) fn is_page_break(line: &str) -> bool {
+    let line = line.trim().to_ascii_lowercase();
+    let asks = ["page-break-after", "page-break-before", "break-after: page", "break-after:page", "break-before: page", "break-before:page"];
+    matches!(line.as_str(), "\\newpage" | "\\pagebreak")
+        || (line.starts_with("<div") && line.ends_with("></div>") && line.matches('<').count() == 2 && asks.iter().any(|ask| line.contains(ask)))
 }
 
 /// The HTML tag `line` opens a block with, in lower case.
@@ -412,6 +442,46 @@ pub fn duplicated(text: &str, at: usize) -> Option<Edited> {
     Some(at_end_of(joined(&all), group.end))
 }
 
+/// The blocks `picked` as Markdown, one under the other.
+pub fn text_of(text: &str, picked: &BTreeSet<usize>) -> String {
+    let parts = parts(text);
+    joined(&pieces(text, &parts).into_iter().enumerate().filter(|(n, _)| picked.contains(n)).map(|(_, p)| p).collect::<Vec<_>>())
+}
+
+/// The blocks `picked` taken out.
+pub fn deleted_all(text: &str, picked: &BTreeSet<usize>) -> Option<Edited> {
+    let first = *picked.first()?;
+    let parts = parts(text);
+    let left: Vec<&str> = pieces(text, &parts).into_iter().enumerate().filter(|(n, _)| !picked.contains(n)).map(|(_, p)| p).collect();
+    Some(at_end_of(joined(&left), first.saturating_sub(1)))
+}
+
+/// The blocks `picked` again, right after the last of them. Returns the copies' places too.
+pub fn duplicated_all(text: &str, picked: &BTreeSet<usize>) -> Option<(Edited, BTreeSet<usize>)> {
+    let last = *picked.last()?;
+    let parts = parts(text);
+    let mut all = pieces(text, &parts);
+    let copies: Vec<&str> = picked.iter().filter_map(|n| all.get(*n).map(|p| without_id(p))).collect();
+    let after = (last + 1).min(all.len());
+    let places = (after..after + copies.len()).collect();
+    all.splice(after..after, copies);
+    Some((at_end_of(joined(&all), last), places))
+}
+
+/// The blocks `picked` put together before block `to` (`to` = the number of blocks: at the end), and their new places.
+pub fn moved_all(text: &str, picked: &BTreeSet<usize>, to: usize) -> Option<(Edited, BTreeSet<usize>)> {
+    let parts = parts(text);
+    let (taken, mut left): (Vec<_>, Vec<_>) = pieces(text, &parts).into_iter().enumerate().partition(|(n, _)| picked.contains(n));
+    let target = left.iter().position(|(n, _)| *n >= to).unwrap_or(left.len());
+    let places: BTreeSet<usize> = (target..target + taken.len()).collect();
+    if taken.is_empty() || places == *picked {
+        return None;
+    }
+    let last = target + taken.len() - 1;
+    left.splice(target..target, taken);
+    Some((at_end_of(joined(&left.into_iter().map(|(_, p)| p).collect::<Vec<_>>()), last), places))
+}
+
 /// Block `at` (with the items under it) taken out.
 pub fn deleted(text: &str, at: usize) -> Option<Edited> {
     let parts = parts(text);
@@ -451,7 +521,7 @@ fn body(text: &str, kind: &Kind) -> Option<String> {
             }
         }
         Kind::Code { .. } | Kind::Formula => inside(text),
-        Kind::Table | Kind::Divider | Kind::Embed(_) | Kind::Html | Kind::Properties => return None,
+        Kind::Table | Kind::Divider | Kind::PageBreak | Kind::Embed(_) | Kind::Html | Kind::Properties => return None,
     })
 }
 
@@ -485,7 +555,7 @@ pub fn turned(text: &str, at: usize, to: Block) -> Option<Edited> {
         }
         Block::Code => format!("```\n{words}\n```"),
         Block::Formula => format!("$$\n{words}\n$$"),
-        Block::Table | Block::Divider | Block::Picture | Block::Video | Block::YouTube | Block::Html => return None,
+        Block::Table | Block::Divider | Block::PageBreak | Block::Picture | Block::Video | Block::YouTube | Block::Html => return None,
     };
     let mut out = text.to_owned();
     out.replace_range(part.range.clone(), &new);

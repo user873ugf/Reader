@@ -545,13 +545,10 @@ fn expanding_all_tools_from_edit_puts_edit_text_down() {
 }
 
 #[test]
-fn opening_a_pdf_shows_comments_and_bookmarks() {
+fn opening_a_pdf_shows_its_bookmarks_and_none_of_its_old_comments() {
     let mut h = harness(|app| app.open_bytes(&egui::Context::default(), "fixture.pdf", None, FIXTURE.to_vec()).expect("fixture opens"));
-    // Documents with comments open on the Comments panel, like Acrobat.
-    h.get_by_label_contains("Check the numbers");
-    // The rail's icon: the open column's tabs are named alike.
-    h.get_by_role_and_label(egui::accesskit::Role::Button, "Bookmarks").click();
     h.run_steps(3);
+    assert!(h.query_by_label_contains("Check the numbers").is_none());
     h.get_by_label("Alpha section");
     h.get_by_label("Beta section");
 }
@@ -829,10 +826,10 @@ fn a_pane_closed_in_read_mode_stays_closed_when_leaving_it() {
     h.run_steps(3);
     assert_eq!(right(h.state()), None);
     // Open Comments from the rail, then close it again.
-    h.get_by_role_and_label(egui::accesskit::Role::Button, "Comments").click();
+    h.get_by_role_and_label(egui::accesskit::Role::Button, "Drawing").click();
     h.run_steps(3);
     assert_eq!(right(h.state()), Some(RightPanel::Comments));
-    h.get_by_role_and_label(egui::accesskit::Role::Button, "Comments").click();
+    h.get_by_role_and_label(egui::accesskit::Role::Button, "Drawing").click();
     h.run_steps(3);
     assert_eq!(right(h.state()), None);
     assert!(h.state().comments_panel_closed);
@@ -1151,8 +1148,8 @@ fn comment_style_settings_clamp_and_refuse_hostile_values() {
         &myapp_ui_egui::settings::import_json(
             r#"{"comment_styles":[
             {"tool":"comment.highlight","color":[2,-1,0.5],"opacity":99,"width":-4},
-            {"tool":"comment.note","color":"yellow","opacity":"none"},
-            {"tool":"comment.note","color":[0.1,null,0.3]},
+            {"tool":"comment.square","color":"yellow","opacity":"none"},
+            {"tool":"comment.square","color":[0.1,null,0.3]},
             {"tool":"bogus.command","color":[0,0,0]}
         ]}"#,
         )
@@ -1162,8 +1159,9 @@ fn comment_style_settings_clamp_and_refuse_hostile_values() {
     let st = a.comment_prefs.style(CommentTool::Highlight);
     assert_eq!((st.color, st.opacity, st.width), ([1.0, 0.0, 0.5], 1.0, 0.5));
     // A malformed colour is refused whole: the tool keeps its default.
-    let note = a.comment_prefs.style(CommentTool::Note);
-    assert_eq!(note.color, [1.0, 0.82, 0.0], "the default colour stays");
+    let fresh = crate::control::new_app();
+    let kept = |app: &MyAppApp| app.comment_prefs.style(CommentTool::Rectangle).color;
+    assert_eq!(kept(&a), kept(&fresh), "the default colour stays");
 }
 
 /// A tool's fill's and text's own opacities survive a restart, clamped; a tool without a fill or
@@ -2245,7 +2243,7 @@ fn short_window_rail_keeps_its_panels_and_scrolls_its_tools() {
     let button = |h: &Harness<'static, MyAppApp>, label: &str| h.get_by_role_and_label(egui::accesskit::Role::Button, label).rect();
     let page = h.get(By::new().role(egui::accesskit::Role::TextInput).label("Current page")).rect();
     let mut under = page.bottom();
-    for label in ["Bookmarks", "Page thumbnails", "Search", "Comments", "Select"] {
+    for label in ["Bookmarks", "Page thumbnails", "Search", "Drawing", "Select"] {
         let rect = button(&h, label);
         assert!(rect.top() >= under && rect.bottom() <= height, "{label} {rect:?} stands under the last one and inside the window");
         under = rect.top();
@@ -2254,7 +2252,7 @@ fn short_window_rail_keeps_its_panels_and_scrolls_its_tools() {
     h.run_steps(20);
     let gear = button(&h, "Edit toolbar");
     assert!(gear.bottom() <= height, "the last tool scrolls into view: {gear:?}");
-    assert!(gear.top() > button(&h, "Comments").bottom(), "under the panels, which stay: {gear:?}");
+    assert!(gear.top() > button(&h, "Drawing").bottom(), "under the panels, which stay: {gear:?}");
 }
 
 /// A PDF with `n` empty 200×300 pt pages.

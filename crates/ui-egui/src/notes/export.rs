@@ -123,9 +123,10 @@ pub fn plain(text: &str) -> String {
     out
 }
 
-/// The note as Word's Markdown reader takes it: marks it does not read (underline, highlight, colour) taken off.
+/// The note as Word's Markdown reader takes it: marks it does not read (underline, highlight, colour, page breaks) taken off.
 pub fn for_word(text: &str) -> String {
-    let mut out = text.replace("<u>", "").replace("</u>", "").replace("</span>", "").replace("==", "");
+    let kept: Vec<&str> = text.split('\n').filter(|line| !super::blocks::is_page_break(line)).collect();
+    let mut out = kept.join("\n").replace("<u>", "").replace("</u>", "").replace("</span>", "").replace("==", "");
     while let Some(open) = out.find("<span style=") {
         let Some(close) = out[open..].find('>') else { break };
         out.replace_range(open..open + close + 1, "");
@@ -234,6 +235,7 @@ pub fn html(text: &str, title: &str, folder: Option<&Path>) -> String {
                 }
                 body.push_str("</tr>\n");
             }
+            Line::Text if super::blocks::is_page_break(line) => body.push_str("<div style=\"page-break-after: always;\"></div>\n"),
             Line::Text => {
                 let pictures = markdown::pictures(line);
                 if let Some(target) = pictures.first() {
@@ -372,5 +374,14 @@ mod tests {
         assert!(page.contains("<a href=\"https://example.org\">a link</a>"));
         assert!(page.contains("<th>a</th>") && page.contains("<td>1</td>"));
         assert!(!page.contains("**") && !page.contains("---"));
+    }
+
+    /// A page break goes into the web page, for when it is printed, and leaves no trace of its mark in Word's copy.
+    #[test]
+    fn a_page_break_is_kept_for_print_and_left_out_of_words_copy() {
+        let note = "Before\n\n<div style=\"page-break-after: always;\"></div>\n\nAfter";
+        assert!(html(note, "T", None).contains("page-break-after"));
+        let word = for_word(note);
+        assert!(!word.contains("<div") && word.contains("Before") && word.contains("After"), "{word}");
     }
 }

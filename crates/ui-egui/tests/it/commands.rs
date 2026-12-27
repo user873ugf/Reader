@@ -191,7 +191,7 @@ fn every_registered_command_is_implemented() {
                 },
             );
         }
-        if matches!(spec.id, "comment.flatten" | "comment.export" | "comment.summarize") {
+        if spec.id == "comment.flatten" {
             use myapp_engine::{Edit, NewAnnotation, Shape, Style};
             let shape = Shape::Rectangle { rect: [10.0, 10.0, 50.0, 50.0] };
             app.apply_edit(

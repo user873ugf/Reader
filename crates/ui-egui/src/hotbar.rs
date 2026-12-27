@@ -534,7 +534,7 @@ fn fill_text_border_controls(ui: &mut egui::Ui, app: &mut MyAppApp, picked: Opti
                 edits.push(Edit::BorderShapeAnnotation { page, index, shape: border.shape });
             }
             if edits.len() > 1 {
-                app.apply_edit(ui.ctx(), Edit::Batch { label: "Change comment properties".into(), edits });
+                app.apply_edit(ui.ctx(), Edit::Batch { label: "Change drawing properties".into(), edits });
             } else if let Some(edit) = edits.pop() {
                 app.apply_edit(ui.ctx(), edit);
             }

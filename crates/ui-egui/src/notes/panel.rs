@@ -17,6 +17,7 @@ use egui::{Color32, Rect, Stroke, Ui, vec2};
 
 use super::editor::{Ask, Editor};
 use super::markdown::{self, Block, Edited, Look, Wrap};
+use super::style::{NoteAlign, NotePart, NoteTemplate};
 use super::{MAX_PICTURE_BYTES, NotesStyle};
 use crate::MyAppApp;
 
@@ -38,6 +39,11 @@ pub(super) fn editor_id() -> egui::Id {
     egui::Id::unique("myapp.notes.editor")
 }
 
+/// Whether `focused` is the note: its words, its title, or blocks chosen in its margin.
+pub(super) fn has_keys(focused: egui::Id) -> bool {
+    [editor_id(), title_id(), super::pick::picked_id()].contains(&focused)
+}
+
 /// The colours the note is drawn in, from the theme's.
 #[derive(Clone, Copy, Hash)]
 pub(super) struct Inks {
@@ -55,32 +61,73 @@ pub(super) struct Inks {
     pub edge: Color32,
 }
 
+/// `ink`, or black or white where it can't be read on `ground`.
+fn readable(ink: Color32, ground: Color32) -> Color32 {
+    let sure = if ground.intensity() > 0.45 { Color32::from_gray(0x16) } else { Color32::from_gray(0xf0) };
+    super::cite_look::legible(ink, sure, ground)
+}
+
 impl Inks {
     /// The colours of a note about a book whose pages show in the colours `page`.
     pub fn of(ui: &Ui, style: &NotesStyle, page: Option<super::cite_look::PageInks>) -> Self {
         let env = craft::ui::runtime::env::Env::of(ui);
         let c = &env.tokens.color;
         let ink = |[r, g, b, a]: [u8; 4]| Color32::from_rgba_unmultiplied(r, g, b, a);
-        let text = ink(c.text.normal.0);
+        let own = [c.text.normal.0, c.text.muted.0, c.accent.solid.0, c.surface.canvas.0].map(ink);
+        let made = Self::made(style, own, page);
+        // What floats over a page in colours of its own wears them too.
+        if style.sheet.is_some() || style.ink.is_some() { made } else { Self { popup: ink(c.surface.raised.0), ..made } }
+    }
+
+    /// The colours of a note on paper: dark on white where the style says so or has none of its own.
+    pub fn for_print(style: &NotesStyle, page: Option<super::cite_look::PageInks>) -> Self {
+        let own = [Color32::from_gray(0x1c), Color32::from_gray(0x6a), Color32::from_rgb(0x2f, 0x5c, 0x84), Color32::WHITE];
+        let mut style = *style;
+        if style.white_paper {
+            (style.ink, style.link, style.sheet) = (None, None, None);
+        }
+        Self::made(&style, own, page)
+    }
+
+    /// The colours of `style`, with those of the theme (words, faint words, links, paper) where it has none.
+    fn made(style: &NotesStyle, [text, faint, link, paper]: [Color32; 4], page: Option<super::cite_look::PageInks>) -> Self {
+        let solid = |[r, g, b]: [u8; 3]| Color32::from_rgb(r, g, b);
+        let ground = style.sheet.map_or(paper, solid);
+        let text = style.ink.map_or_else(|| readable(text, ground), solid);
+        let faint = if style.sheet.is_some() || style.ink.is_some() { ground.lerp_to_gamma(text, 0.6) } else { faint };
+        let link = style.link.map_or_else(|| if style.sheet.is_some() { readable(link, ground) } else { link }, solid);
         // On a dark ground the words are light.
         let dark = text.intensity() > 0.5;
         let quote = match style.quote {
-            Some([r, g, b]) => Color32::from_rgb(r, g, b),
+            Some(quote) => solid(quote),
             None if dark => Color32::from_rgb(0x9c, 0xbf, 0xdd),
             None => Color32::from_rgb(0x2f, 0x5c, 0x84),
         };
-        let (faint, link, paper) = (ink(c.text.muted.0), ink(c.accent.solid.0), ink(c.surface.canvas.0));
         Self {
             text,
             faint,
             link,
             quote,
-            cite: super::cite_look::Tone::of(style, [text, faint, paper], link, quote, page),
+            cite: super::cite_look::Tone::of(style, [text, faint, ground], link, quote, page),
             code_bg: text.gamma_multiply(0.07),
-            paper,
+            paper: ground,
             hover: text.gamma_multiply(0.10),
-            popup: ink(c.surface.raised.0),
+            popup: ground,
             edge: text.gamma_multiply(0.16),
+        }
+    }
+
+    /// The colour around the page.
+    pub fn around(self, style: &NotesStyle) -> Color32 {
+        match style.around {
+            super::style::Around::Same => self.paper,
+            super::style::Around::Slight => {
+                self.paper.lerp_to_gamma(if self.paper.intensity() > 0.25 { Color32::BLACK } else { Color32::WHITE }, 0.06)
+            }
+            super::style::Around::Own => {
+                let [r, g, b] = style.around_color;
+                Color32::from_rgb(r, g, b)
+            }
         }
     }
 
@@ -141,7 +188,8 @@ pub(crate) fn sample(ui: &mut Ui, style: &NotesStyle, page: Option<super::cite_l
     ui.allocate_ui(size, |ui| {
         egui::Frame::new().fill(inks.paper).corner_radius(8.0).inner_margin(12.0).show(ui, |ui| {
             ui.set_width(ui.available_width());
-            super::editor::Editor { text: &mut text, style, file: None, reading: true, page, state: &mut state, embeds: &mut embeds }.show(ui);
+            Editor { text: &mut text, style, file: None, reading: true, page, state: &mut state, embeds: &mut embeds, chosen: None, printing: None }
+                .show(ui);
         });
     });
 }
@@ -160,6 +208,10 @@ struct Asked {
     /// Export the note in this format (a save picker first).
     export: Option<super::export::Format>,
     citations: Option<bool>,
+    /// Show the note in this look, or open the window that sets one.
+    look: Option<NotesStyle>,
+    looks: bool,
+    zoom: Option<f32>,
     /// Show the note's file in the file manager.
     reveal: bool,
 }
@@ -350,6 +402,13 @@ fn editor(
     (out.response.changed(), picked)
 }
 
+/// The size of the picture `file` in its own pixels.
+pub(super) fn picture_size(file: &Path) -> Option<[f32; 2]> {
+    let bytes = std::fs::read(file).ok().filter(|b| b.len() as u64 <= MAX_PICTURE_BYTES)?;
+    let (w, h) = myapp_engine::image_dimensions(&bytes).filter(|(w, h)| *w > 0 && *h > 0)?;
+    Some([w as f32, h as f32])
+}
+
 /// A picture of the note, `file`, at most `width` wide; a picture that can't be read says so.
 pub(super) fn picture(ui: &mut Ui, file: &Path, width: f32) {
     let id = egui::Id::unique(("myapp.notes.picture", file));
@@ -470,6 +529,14 @@ impl MyAppApp {
                 }
                 self.note_changed(now);
             }
+            Ask::Blocks(edit, picked) => {
+                self.notes.editor.pick(picked, &edit.text);
+                if let Some(open) = self.notes.open.as_mut() {
+                    // The keys stay with the blocks chosen.
+                    open.text = edit.text;
+                }
+                self.note_changed(now);
+            }
             Ask::Text(text) => {
                 if let Some(open) = self.notes.open.as_mut() {
                     open.text = text;
@@ -500,6 +567,26 @@ impl MyAppApp {
     }
 }
 
+/// A thin scroll bar over the note's edge, as the book's: faint until the pointer is on it, and only on a note taller than
+/// the panel.
+fn scroll_bar() -> egui::style::ScrollStyle {
+    egui::style::ScrollStyle {
+        bar_width: 7.0,
+        floating_width: 3.0,
+        bar_outer_margin: 3.0,
+        handle_min_length: 28.0,
+        dormant_handle_opacity: 0.25,
+        active_handle_opacity: 0.35,
+        interact_handle_opacity: 0.6,
+        active_background_opacity: 0.0,
+        interact_background_opacity: 0.0,
+        ..egui::style::ScrollStyle::floating()
+    }
+}
+
+/// The room around the page of a note that shows its edges.
+const SHEET_GAP: f32 = 12.0;
+
 /// The Notes panel's body for the active book.
 pub(crate) fn show(app: &mut MyAppApp, ui: &mut Ui) {
     let now = ui.input(|i| i.time);
@@ -524,24 +611,35 @@ pub(crate) fn show(app: &mut MyAppApp, ui: &mut Ui) {
     }
     let mut asked = Asked::default();
     header(app, ui, &mut asked);
-    let mut style = app.notes.style;
-    style.face = style.face.ready(ui.ctx());
+    let style = app.notes.style.ready(ui.ctx());
+    app.keep_note_fonts(&ctx);
+    if ui.is_enabled() {
+        app.notes.zoom_from(ui);
+        app.mark_note_pages(now, &ctx);
+    }
+    let style = style.zoomed(app.notes.zoom);
     let (reading, source) = (app.notes.reading, app.notes.source && !app.notes.reading);
     if source && let Some(open) = app.notes.open.as_ref() {
         toolbar(ui, &open.text, &mut asked);
     }
-    let page = app.active_look().map(|look| {
-        let (paper, words, heading) = crate::dialogs::paper_preview::inks(&look);
-        [paper, words, heading]
-    });
+    let page = app.page_inks();
     let mut state = std::mem::take(&mut app.notes.editor);
     let mut title = app.notes.title.take();
     let mut named = None;
+    let inks = Inks::of(ui, &style, page);
+    let chosen = app.notes.selection.map(|[r, g, b]| Color32::from_rgb(r, g, b).gamma_multiply(0.35));
+    let all = ui.available_rect_before_wrap();
+    if style.sheet.is_some() || style.has_sheet() {
+        ui.painter().rect_filled(all, 0.0, inks.around(&style));
+    }
+    ui.spacing_mut().scroll = scroll_bar();
     egui::ScrollArea::vertical().id_salt("notes-scroll").auto_shrink([false, false]).show(ui, |ui| {
         let Some(open) = app.notes.open.as_mut() else { return };
-        // The page of the note: some room above, then its title, then its text in a column in the middle.
-        ui.add_space((ui.clip_rect().height() * 0.05).min(48.0));
+        // The page of the note: some room above, less than at its sides, then its title, then its text in a column in the
+        // middle.
         let (left, width) = super::editor::column(ui.available_width(), &style);
+        let (sheet, corner) = (ui.painter().add(egui::Shape::Noop), ui.cursor().min);
+        ui.add_space((ui.clip_rect().height() * 0.04).min(36.0).min(left * 0.75) + if style.has_sheet() { SHEET_GAP } else { 0.0 });
         named = title_field(ui, open, &style, (left, width), reading, &mut title);
         ui.add_space(style.size * 0.8);
         if let Some((anchor, caret)) = open.select.take() {
@@ -574,6 +672,8 @@ pub(crate) fn show(app: &mut MyAppApp, ui: &mut Ui) {
                 page,
                 state: &mut state,
                 embeds: &mut app.notes.embeds,
+                chosen,
+                printing: None,
             };
             let out = editor.show(ui);
             if out.changed {
@@ -583,6 +683,18 @@ pub(crate) fn show(app: &mut MyAppApp, ui: &mut Ui) {
         }
         if !reading && let Some((_, caret)) = selection(&ctx) {
             open.caret = Some(caret);
+        }
+        if style.has_sheet() {
+            let room = super::editor::GUTTER + 4.0;
+            let bottom = ui.min_rect().bottom().max(ui.clip_rect().bottom() - SHEET_GAP);
+            let rect = Rect::from_min_max(corner + vec2(left - room, SHEET_GAP), egui::pos2(corner.x + left + width + room, bottom));
+            let line = if style.frame {
+                Stroke::new(1.0, style.frame_color.map_or(inks.edge, |[r, g, b]| Color32::from_rgb(r, g, b)))
+            } else {
+                Stroke::NONE
+            };
+            ui.painter().set(sheet, egui::Shape::Rect(egui::epaint::RectShape::new(rect, 6.0, inks.paper, line, egui::StrokeKind::Inside)));
+            ui.add_space(SHEET_GAP);
         }
     });
     app.notes.editor = state;
@@ -611,8 +723,12 @@ fn title_field(
     let file = open.file.as_deref()?;
     let name = file.file_stem()?.to_string_lossy().into_owned();
     let mut typed = draft.clone().unwrap_or_else(|| name.clone());
-    let look = Look { heading: 1, ..Look::default() };
-    let text = Inks::of(ui, style, None).text;
+    let format = super::page::format_in(style, Inks::of(ui, style, None), &Look::default(), NotePart::Title);
+    let align = match style.looks.title.align {
+        NoteAlign::Center => egui::Align::Center,
+        NoteAlign::Right => egui::Align::RIGHT,
+        NoteAlign::Left | NoteAlign::Justify => egui::Align::LEFT,
+    };
     let had_focus = ui.memory(|m| m.has_focus(title_id()));
     let (enter, escape) = if had_focus && ui.is_enabled() {
         ui.input_mut(|i| (i.consume_key(egui::Modifiers::NONE, egui::Key::Enter), i.consume_key(egui::Modifiers::NONE, egui::Key::Escape)))
@@ -625,8 +741,9 @@ fn title_field(
     let field = egui::TextEdit::multiline(&mut typed)
         .id(title_id())
         .interactive(!reading && ui.is_enabled())
-        .font(super::page::font(style, &look))
-        .text_color(text)
+        .font(format.font_id.clone())
+        .text_color(format.color)
+        .align(egui::Align2([align, egui::Align::TOP]))
         .hint_text(tl!("The note's name"))
         .char_limit(120)
         .desired_width(width)
@@ -679,6 +796,26 @@ fn header(app: &MyAppApp, ui: &mut Ui, asked: &mut Asked) {
                 }
             });
         }
+        let looks = IconButton::new(IconId::new("palette")).label(tl!("Look of notes")).popup(PopupKind::Menu).show(ui);
+        Menu::new(tl!("Look of notes")).opened_by(&looks.response, Trigger::Press).show(ui, |ui, _| {
+            if MenuItem::new(tl!("Colours, type and page…")).icon(IconId::new("adjustments")).show(ui).ran {
+                asked.looks = true;
+            }
+            for NoteTemplate { name, style } in super::style::templates(&app.notes.templates) {
+                if MenuItem::new(name).selected(style == app.notes.style).show(ui).ran {
+                    asked.look = Some(style);
+                }
+            }
+        });
+        let zoom = crate::i18n::fmt(tl!("{n}%"), &[("n", &(app.notes.zoom * 100.0).round().to_string())]);
+        let zoom = Button::new(tl!("Zoom of the note")).painted(zoom).show(ui);
+        Menu::new(tl!("Zoom of the note")).opened_by(&zoom.response, Trigger::Press).show(ui, |ui, _| {
+            for step in [0.5_f32, 0.75, 0.9, 1.0, 1.1, 1.25, 1.5, 1.75, 2.0, 2.5, 3.0] {
+                if MenuItem::new(format!("{}%", (step * 100.0).round())).selected((step - app.notes.zoom).abs() < 0.005).show(ui).ran {
+                    asked.zoom = Some(step);
+                }
+            }
+        });
         let back = app.notes.left.is_some();
         if back {
             Button::command("notes.back").show(ui);
@@ -735,6 +872,15 @@ fn act(app: &mut MyAppApp, ctx: &egui::Context, asked: Asked) {
     }
     if let Some(ask) = asked.note {
         app.note_asked(ctx, ask);
+    }
+    if let Some(style) = asked.look {
+        app.notes.style = style;
+    }
+    if asked.looks {
+        app.open_notes_look();
+    }
+    if let Some(zoom) = asked.zoom {
+        app.notes.zoom = zoom;
     }
     if let Some(citations) = asked.citations {
         app.notes.export_citations = citations;

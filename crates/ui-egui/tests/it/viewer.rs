@@ -417,32 +417,14 @@ fn a_search_flash_preserves_following_while_an_unrelated_drag_is_held() {
     );
 }
 
-/// #9001: the document thumb is visibly wide at rest and can be dragged from that width.
+/// The thin bar over the page is dragged from the place it shows at rest.
 #[test]
-fn document_scrollbar_is_wide_at_rest_and_draggable() {
-    fn painted_thumb(shape: &egui::Shape, bar: egui::Rect) -> Option<egui::Rect> {
-        match shape {
-            egui::Shape::Vec(children) => children.iter().find_map(|child| painted_thumb(child, bar)),
-            egui::Shape::Rect(paint)
-                if paint.fill.a() > 0
-                    && bar.expand(1.0).contains_rect(paint.rect)
-                    && paint.rect.width() >= bar.width() - 1.0
-                    && paint.rect.height() > paint.rect.width()
-                    && paint.rect.height() < bar.height() - 1.0 =>
-            {
-                Some(paint.rect)
-            }
-            _ => None,
-        }
-    }
-
+fn document_scrollbar_is_draggable() {
     let mut h = harness();
     h.state_mut().active = Some(0);
     h.run_steps(5);
     let bar = h.get_by_role_and_label(egui::accesskit::Role::ScrollBar, "Vertical scroll bar").rect();
-    assert!(bar.width() >= 14.0, "the document target is comfortably wide: {bar:?}");
-    let thumb = h.output().shapes.iter().find_map(|shape| painted_thumb(&shape.shape, bar)).expect("a full-width thumb is painted before hovering");
-    let start = egui::pos2(thumb.left() + 2.0, thumb.center().y);
+    let start = bar.center_top() + egui::vec2(0.0, 12.0);
     let before = h.state().views[0].page_screen_rect(0).expect("first page visible").top();
     h.hover_at(start);
     h.run_steps(2);
@@ -453,7 +435,7 @@ fn document_scrollbar_is_wide_at_rest_and_draggable() {
     h.drop_at(start + egui::vec2(0.0, bar.height() * 0.3));
     h.run_steps(3);
     let after = h.state().views[0].page_screen_rect(0).map(|r| r.top());
-    assert!(after.is_none_or(|top| top < before - 10.0), "dragging the visible thumb moves the document: {before} -> {after:?}");
+    assert!(after.is_none_or(|top| top < before - 10.0), "dragging the thumb moves the document: {before} -> {after:?}");
 }
 
 /// The document scroll bar is its own scroll surface: a track click moves the offset with no

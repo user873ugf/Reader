@@ -489,6 +489,8 @@ pub enum Block {
     Code,
     Table,
     Divider,
+    /// The exported note starts a new page here.
+    PageBreak,
     /// A box whose text folds away under its title.
     Toggle,
     Formula,
@@ -499,7 +501,7 @@ pub enum Block {
 }
 
 impl Block {
-    pub const ALL: [Block; 18] = [
+    pub const ALL: [Block; 19] = [
         Block::Text,
         Block::Heading1,
         Block::Heading2,
@@ -513,6 +515,7 @@ impl Block {
         Block::Code,
         Block::Table,
         Block::Divider,
+        Block::PageBreak,
         Block::Formula,
         Block::Picture,
         Block::Video,
@@ -535,6 +538,7 @@ impl Block {
             Block::Code => "Code block",
             Block::Table => "Table",
             Block::Divider => "Divider",
+            Block::PageBreak => "Page break",
             Block::Toggle => "Foldable box",
             Block::Formula => "Formula",
             Block::Picture => "Picture",
@@ -559,6 +563,7 @@ impl Block {
             Block::Code => "code",
             Block::Table => "table",
             Block::Divider => "divider",
+            Block::PageBreak => "page_break",
             Block::Toggle => "toggle",
             Block::Formula => "formula",
             Block::Picture => "picture",
@@ -586,6 +591,7 @@ impl Block {
             Block::Code => "square-terminal",
             Block::Table => "rows-3",
             Block::Divider => "minus",
+            Block::PageBreak => "file-plus-2",
             Block::Formula => "fx",
             Block::Picture => "image-plus",
             Block::Video | Block::YouTube => "film",
@@ -608,6 +614,7 @@ impl Block {
             Block::Code => ("```\n\n```", 4),
             Block::Table => ("| Column 1 | Column 2 |\n| --- | --- |\n|  |  |", 41),
             Block::Divider => ("---\n", 4),
+            Block::PageBreak => ("<div style=\"page-break-after: always;\"></div>\n", 46),
             Block::Toggle => ("> [!note]- \n> ", 11),
             Block::Formula => ("$$\n\n$$", 3),
             Block::Picture | Block::Video => ("![]()", 4),

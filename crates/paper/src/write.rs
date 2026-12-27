@@ -52,13 +52,15 @@ pub fn rewrite(doc: &mut Document, page: usize, set: &SetPage, fonts: &Fonts, in
     let crop = p.crop(doc);
     // Text is written in the page's own space, where y goes up.
     let up = |x: f32, y: f32| (f64::from(x) + crop[0], crop[3] - f64::from(y));
+    // The page keeps its top left corner, so its places are read the same way whatever its size.
+    let sized = [crop[0], crop[3] - f64::from(set.size[1]), crop[0] + f64::from(set.size[0]), crop[3]];
     let mut resources = Dict::new();
     let mut objects = Dict::new();
     if !set.originals.is_empty() {
         objects.set(b"O".to_vec(), Object::Ref(page_form(doc, &p, crop)?));
     }
     // A little past the page's edges, which must not show.
-    let all = format!("{:.2} {:.2} {:.2} {:.2} re f", crop[0] - 9.0, crop[1] - 9.0, crop[2] - crop[0] + 18.0, crop[3] - crop[1] + 18.0);
+    let all = format!("{:.2} {:.2} {:.2} {:.2} re f", sized[0] - 9.0, sized[1] - 9.0, sized[2] - sized[0] + 18.0, sized[3] - sized[1] + 18.0);
     let draw = |out: &mut String, kept: &Kept| {
         let (from, to) = (kept.from, kept.to);
         let scale = f64::from((to[2] - to[0]) / (from[2] - from[0]).max(0.01));
@@ -84,6 +86,14 @@ pub fn rewrite(doc: &mut Document, page: usize, set: &SetPage, fonts: &Fonts, in
         resources.set(b"ExtGState".to_vec(), Object::Dict(blends()));
     }
     pictures.iter().for_each(|kept| draw(&mut out, kept));
+    for shape in &set.shapes {
+        let [x0, y0, x1, y1] = shape.rect;
+        let ((x, y), color) = (up(x0, y1), rgb(shape.color.unwrap_or(ink)));
+        _ = match shape.line {
+            Some(line) => writeln!(out, "{color} RG {line:.3} w {x:.3} {y:.3} {:.3} {:.3} re S", x1 - x0, y1 - y0),
+            None => writeln!(out, "{color} rg {x:.3} {y:.3} {:.3} {:.3} re f", x1 - x0, y1 - y0),
+        };
+    }
     resources.set(b"XObject".to_vec(), Object::Dict(objects));
     let mut named = Dict::new();
     for (i, font) in fonts.faces.iter().enumerate() {
@@ -93,13 +103,19 @@ pub fn rewrite(doc: &mut Document, page: usize, set: &SetPage, fonts: &Fonts, in
     }
     resources.set(b"Font".to_vec(), Object::Dict(named));
     out.push_str("BT\n");
-    let mut state = None;
+    let (mut state, mut fitted) = (None, (0f32.to_bits(), 1f32.to_bits()));
     for word in &set.words {
         let Some(Some((_, codes))) = fonts.faces.get(word.face) else { continue };
         let color = word.color.unwrap_or(ink);
         if state != Some((word.face, word.size.to_bits(), color)) {
             _ = writeln!(out, "/F{} {:.3} Tf {} rg", word.face, word.size, rgb(color));
             state = Some((word.face, word.size.to_bits(), color));
+        }
+        let now = (word.letter.to_bits(), word.stretch.to_bits());
+        if fitted != now {
+            // The room between letters is drawn as wide as they are.
+            _ = writeln!(out, "{:.4} Tc {:.3} Tz", word.letter, word.stretch * 100.0);
+            fitted = now;
         }
         let (x, y) = up(word.x, word.baseline);
         _ = write!(out, "1 0 0 1 {x:.3} {y:.3} Tm <");
@@ -112,7 +128,15 @@ pub fn rewrite(doc: &mut Document, page: usize, set: &SetPage, fonts: &Fonts, in
     out.push_str("ET\n");
     let content = doc.add(Object::Stream(Stream::flate(Dict::new(), out.as_bytes())));
     let annotations = follow(doc, &p.dict, set, crop);
+    let resized = (sized[1] - crop[1]).abs() > 0.05 || (sized[2] - crop[2]).abs() > 0.05;
     doc.update_dict(p.obj, |d| {
+        if resized {
+            d.set(b"MediaBox".to_vec(), numbers(&sized));
+            for name in [&b"CropBox"[..], b"TrimBox", b"BleedBox", b"ArtBox"] {
+                d.remove(name);
+            }
+            d.set(b"CropBox".to_vec(), numbers(&sized));
+        }
         d.set(b"Contents".to_vec(), Object::Ref(content));
         d.set(b"Resources".to_vec(), Object::Dict(resources));
         d.remove(b"StructParents");
@@ -192,6 +216,11 @@ impl SetPage {
         moved(self, from)
     }
 
+    /// Where something drawn on the page in `from`, which marks no words, stands here.
+    pub fn drawn(&self, from: Rect) -> Rect {
+        self.map.shown_rect(from)
+    }
+
     /// Where the words that stand in `to` here are in the page's own layout, one box for each line.
     pub fn original(&self, to: Rect) -> Vec<Rect> {
         let mut out: Vec<Rect> = Vec::new();
@@ -241,7 +270,7 @@ fn follow(doc: &mut Document, page: &Dict, set: &SetPage, crop: [f64; 4]) -> Opt
         let kind = annotation.name(b"Subtype").unwrap_or_default().to_vec();
         let marks = matches!(kind.as_slice(), b"Highlight" | b"Underline" | b"StrikeOut" | b"Squiggly");
         if !marks && kind != b"Link" {
-            out.push(entry);
+            out.push(if set.map.is_still() { entry } else { drawn(doc, annotation, set, crop) });
             continue;
         }
         let read = |o: Option<&Object>| -> Vec<f64> {
@@ -295,6 +324,18 @@ fn follow(doc: &mut Document, page: &Dict, set: &SetPage, crop: [f64; 4]) -> Opt
         out.push(Object::Ref(doc.add(Object::Dict(annotation))));
     }
     Some(Object::Array(out))
+}
+
+/// A drawing or a note on the page, in the place its own went to: its look is stretched into the new box.
+fn drawn(doc: &mut Document, mut annotation: Dict, set: &SetPage, crop: [f64; 4]) -> Object {
+    let rect = annotation.get(b"Rect").map(|r| doc.resolve(r)).and_then(|r| r.as_array().cloned()).unwrap_or_default();
+    let rect: Vec<f64> = rect.iter().filter_map(|v| doc.resolve(v).as_f64()).collect();
+    if let Ok([x0, y0, x1, y1]) = <[f64; 4]>::try_from(rect) {
+        let seen = [(x0.min(x1) - crop[0]) as f32, (crop[3] - y0.max(y1)) as f32, (x0.max(x1) - crop[0]) as f32, (crop[3] - y0.min(y1)) as f32];
+        let [a, b, c, d] = set.drawn(seen).map(f64::from);
+        annotation.set(b"Rect".to_vec(), numbers(&[a + crop[0], crop[3] - d, c + crop[0], crop[3] - b]));
+    }
+    Object::Ref(doc.add(Object::Dict(annotation)))
 }
 
 /// Draws a mark on text over `places`.

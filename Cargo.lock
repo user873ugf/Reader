@@ -5911,6 +5911,7 @@ dependencies = [
  "myapp-model",
  "myapp-xfa",
  "rustix 1.1.6",
+ "skrifa 0.44.0",
  "thiserror 2.0.21",
 ]
 

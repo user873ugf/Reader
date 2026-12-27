@@ -15,6 +15,7 @@ use super::blocks::{self, Kind, Part};
 use super::cite_look::CiteLook;
 use super::markdown::{self, Line, Look, Span};
 use super::panel::Inks;
+use super::style::{NoteAlign, NoteBorder, NotePart, NoteWeight, PartLook};
 
 /// The size marks are laid out at where they don't show: too small to see or to take room.
 const HIDDEN: f32 = 0.02;
@@ -30,6 +31,9 @@ pub(super) struct LineAt {
     pub lead: usize,
     /// Where its words start, from the page's left edge.
     pub left: f32,
+    /// The line laid out, and how far it is moved right to stand centred or at the right.
+    pub laid: Arc<Galley>,
+    pub shift: f32,
     pub top: f32,
     pub bottom: f32,
 }
@@ -65,6 +69,26 @@ pub(super) struct Drawing<'a> {
     pub caret: Option<usize>,
     /// How high what a block shows was, by [`shown_key`].
     pub heights: &'a HashMap<u64, f32>,
+    /// It is laid out for paper: folded boxes are open.
+    pub printing: bool,
+}
+
+/// The kind of block a look is chosen for; a citation has looks of its own.
+pub(super) fn cast(kind: &Kind, cites: bool) -> NotePart {
+    match kind {
+        Kind::Heading(level) => NotePart::heading(*level),
+        Kind::Bullet | Kind::Numbered(_) | Kind::Task(_) => NotePart::List,
+        Kind::Quote => NotePart::Quote,
+        Kind::Callout { .. } if !cites => NotePart::Callout,
+        Kind::Code { .. } | Kind::Html => NotePart::Code,
+        Kind::Table => NotePart::Table,
+        _ => NotePart::Text,
+    }
+}
+
+/// The look of `part`; one with no change for a citation.
+pub(super) fn look_of(style: &NotesStyle, kind: &Kind, cites: bool) -> PartLook {
+    if cites { PartLook::default() } else { *style.looks.of(cast(kind, cites)) }
 }
 
 /// What the height of a block that shows something is kept by.
@@ -77,7 +101,7 @@ pub(super) fn shown_key(source: &str, width: f32) -> u64 {
 
 /// Whether a block shows something of its own in place of its words.
 pub(super) fn shows(kind: &Kind) -> bool {
-    matches!(kind, Kind::Table | Kind::Divider | Kind::Formula | Kind::Embed(_) | Kind::Code { live: true, .. })
+    matches!(kind, Kind::Table | Kind::Divider | Kind::PageBreak | Kind::Formula | Kind::Embed(_) | Kind::Code { live: true, .. })
 }
 
 /// Whether the box `source` cites a passage of a book: its first line links to a page of one.
@@ -90,20 +114,31 @@ fn in_typeface(style: &NotesStyle, look: &Look) -> bool {
     !(look.code || look.math || style.mono)
 }
 
+/// What `look` is part of when nothing else says so: a heading by its level, else the text.
+fn part_by(look: &Look) -> NotePart {
+    if look.heading > 0 { NotePart::heading(look.heading) } else { NotePart::Text }
+}
+
 /// The font of `look` at `style`'s size.
 pub(super) fn font(style: &NotesStyle, look: &Look) -> FontId {
-    let scale = match look.heading {
-        1 => 1.7,
-        2 => 1.4,
-        3 => 1.2,
-        _ => 1.0,
-    };
+    font_in(style, look, part_by(look))
+}
+
+/// The font of `look` in a block that is `part`.
+pub(super) fn font_in(style: &NotesStyle, look: &Look, part: NotePart) -> FontId {
+    let own = style.looks.of(part);
     let family = if !in_typeface(style, look) {
         FontFamily::Monospace
     } else {
-        style.face.family(look.bold || look.heading > 0, look.italic && style.face.has_italic())
+        let face = if own.face == crate::typeface::Typeface::OWN { style.face } else { own.face };
+        let bold = match own.weight {
+            NoteWeight::Usual => look.bold || part.is_heading(),
+            NoteWeight::Regular => look.bold && !part.is_heading(),
+            NoteWeight::Bold => true,
+        };
+        face.family(bold, (look.italic || own.italic) && face.has_italic())
     };
-    FontId::new(style.size * scale, family)
+    FontId::new(style.size * part.size() * own.scale / 100.0, family)
 }
 
 /// The colour behind a stretch of text, light enough to read over.
@@ -113,6 +148,12 @@ fn behind([r, g, b]: [u8; 3]) -> Color32 {
 
 /// The format of a stretch that looks like `look`.
 pub(super) fn format(style: &NotesStyle, inks: Inks, look: &Look) -> TextFormat {
+    format_in(style, inks, look, part_by(look))
+}
+
+/// The format of a stretch that looks like `look` in a block that is `part`.
+pub(super) fn format_in(style: &NotesStyle, inks: Inks, look: &Look, part: NotePart) -> TextFormat {
+    let own = style.looks.of(part);
     let mut color = if look.mark && !look.bullet {
         inks.faint
     } else if look.bullet || look.link {
@@ -120,18 +161,22 @@ pub(super) fn format(style: &NotesStyle, inks: Inks, look: &Look) -> TextFormat 
     } else if look.done {
         inks.faint
     } else {
-        inks.text
+        own.color.map_or(inks.text, |[r, g, b]| Color32::from_rgb(r, g, b))
     };
     if let Some([r, g, b]) = look.color.filter(|_| !look.mark) {
         color = Color32::from_rgb(r, g, b);
     }
     let line = Stroke::new(1.0, color);
+    let font_id = font_in(style, look, part);
+    let face = if own.face == crate::typeface::Typeface::OWN { style.face } else { own.face };
+    let height = style.size * style.spacing * own.scale / 100.0 * own.leading / 100.0;
     TextFormat {
-        line_height: Some(style.size * style.spacing * if look.heading > 0 { 1.3 } else { 1.0 }),
-        font_id: font(style, look),
+        line_height: Some(height * if part.is_heading() { 1.3 } else { 1.0 }),
+        extra_letter_spacing: (style.letter + own.letter) / 100.0 * font_id.size,
+        font_id,
         color,
-        italics: look.italic && !(in_typeface(style, look) && style.face.has_italic()),
-        underline: if look.underline || look.link { line } else { Stroke::NONE },
+        italics: (look.italic || own.italic) && !(in_typeface(style, look) && face.has_italic()),
+        underline: if look.underline || look.link || own.underline { line } else { Stroke::NONE },
         strikethrough: if look.strike { line } else { Stroke::NONE },
         background: match look.back {
             Some(back) => behind(back),
@@ -155,6 +200,10 @@ fn hidden() -> TextFormat {
 /// How the words of a block are drawn, beside their own marks.
 #[derive(Clone, Copy, Default)]
 struct Dress {
+    part: NotePart,
+    align: NoteAlign,
+    /// How far the first line starts in.
+    indent: f32,
     italic: bool,
     color: Option<Color32>,
     mono: bool,
@@ -179,16 +228,40 @@ fn line_galley(ui: &Ui, drawing: &Drawing<'_>, line: &str, at: usize, spans: &[S
     let mut job = LayoutJob { text: line.to_owned(), ..Default::default() };
     job.wrap.max_width = width;
     let mut sections = Vec::with_capacity(spans.len() + 1);
+    job.halign = match dress.align {
+        NoteAlign::Center => egui::Align::Center,
+        NoteAlign::Right => egui::Align::RIGHT,
+        NoteAlign::Left | NoteAlign::Justify => egui::Align::LEFT,
+    };
+    job.justify = dress.align == NoteAlign::Justify;
+    let room = drawing.style.word / 100.0 * drawing.style.size;
+    let mut leading_space = dress.indent;
     let mut push = |range: Range<usize>, format: TextFormat| {
         if !range.is_empty() || line.is_empty() {
-            sections.push(LayoutSection { leading_space: 0.0, byte_range: ByteIndex(range.start)..ByteIndex(range.end), format });
+            // More room between words is room after each space.
+            let mut from = range.start;
+            for (at, _) in line[range.clone()].match_indices(' ').filter(|_| room > 0.0 && format.font_id.size > HIDDEN) {
+                let at = range.start + at;
+                if from < at {
+                    sections.push(LayoutSection { leading_space, byte_range: ByteIndex(from)..ByteIndex(at), format: format.clone() });
+                    leading_space = 0.0;
+                }
+                let wider = TextFormat { extra_letter_spacing: format.extra_letter_spacing + room, ..format.clone() };
+                sections.push(LayoutSection { leading_space, byte_range: ByteIndex(at)..ByteIndex(at + 1), format: wider });
+                leading_space = 0.0;
+                from = at + 1;
+            }
+            if from < range.end || line.is_empty() {
+                sections.push(LayoutSection { leading_space, byte_range: ByteIndex(from)..ByteIndex(range.end), format });
+                leading_space = 0.0;
+            }
         }
     };
     let words = |look: &Look| {
         let mut look = *look;
         look.code |= dress.mono;
         look.italic |= dress.italic;
-        let mut format = format(drawing.style, drawing.inks, &look);
+        let mut format = format_in(drawing.style, drawing.inks, &look, dress.part);
         if let Some(color) = dress.color.filter(|_| !look.mark && (!look.link || dress.source) && look.color.is_none()) {
             format.color = color;
         }
@@ -264,16 +337,89 @@ fn left_of(kind: &Line, own: bool, boxed: bool, marks: bool, depth: f32) -> f32 
 /// The height a block that draws itself is given until it has been drawn once, with lines `row` high.
 fn guessed_height(kind: &Kind, source: &str, row: f32) -> f32 {
     match kind {
-        Kind::Divider => row * 0.8,
+        Kind::Divider | Kind::PageBreak => row * 0.8,
         Kind::Table => (source.split('\n').count().saturating_sub(1)) as f32 * (row + 8.0) + 16.0,
         Kind::Formula => row * 1.6,
         _ => row * 3.0,
     }
 }
 
+/// The room a block takes around its words, in points.
+struct Room {
+    /// From the block before it to where its ground or its lines start.
+    top: f32,
+    /// From the block before it to its words.
+    words: f32,
+    /// Between its words and its lines, over and under them.
+    pad: f32,
+    /// The same at its sides.
+    side: f32,
+    /// How far in it stands.
+    inset: f32,
+    after: f32,
+}
+
+impl Room {
+    fn around(style: &NotesStyle, kind: &Kind, look: &PartLook, (cites, boxed): (bool, bool), first: bool) -> Self {
+        let over = match kind {
+            Kind::Heading(level) if !first => style.size * if *level < 3 { 0.7 } else { 0.4 },
+            _ if boxed => BOX_PAD,
+            _ => 0.0,
+        };
+        // A citation stands apart from the words around it.
+        let apart = if cites { style.size * 0.45 } else { 0.0 };
+        let before = apart + if first { 0.0 } else { look.before / 100.0 * style.size };
+        let lined = look.border != NoteBorder::None;
+        // A ground and lines are drawn close around the words.
+        let close = look.is_framed() || lined;
+        let top = before + if close { over - if boxed { BOX_PAD } else { 0.0 } } else { 0.0 };
+        let pad = if boxed || !lined && look.background.is_none() { 0.0 } else { style.size * 0.35 };
+        let side = if boxed || !(look.is_framed() || look.border == NoteBorder::Left) { 0.0 } else { style.size * 0.7 };
+        // Blocks breathe a little, and boxes more.
+        let breath = if boxed { style.paragraph.max(50.0) } else { style.paragraph };
+        let after = apart + style.size * (look.after + breath) / 100.0;
+        Self { top, words: over + before + pad, pad, side, inset: look.inset / 100.0 * style.size, after }
+    }
+}
+
+/// Where a line stands in its block.
+#[derive(Clone, Copy)]
+struct Place {
+    nth: usize,
+    /// The block draws itself in place of its text.
+    own: bool,
+    cites: bool,
+    caret_here: bool,
+}
+
+/// How a line of a block of `kind` is dressed; `lead` is what starts it as the kind of line it is.
+fn dress_of(drawing: &Drawing<'_>, kind: &Kind, look: &PartLook, at: Place, lead: usize) -> Dress {
+    let (style, inks) = (drawing.style, drawing.inks);
+    let Place { nth, own, cites, caret_here } = at;
+    let bare = own || matches!(kind, Kind::Code { .. } | Kind::Html | Kind::Properties);
+    Dress {
+        part: if cites { NotePart::Text } else { cast(kind, cites) },
+        align: look.align,
+        indent: if *kind == Kind::Text && look.align != NoteAlign::Center { style.indent / 100.0 * style.size } else { 0.0 },
+        italic: matches!(kind, Kind::Quote),
+        color: match (cites, nth) {
+            (true, 0) => Some(inks.cite.title),
+            (true, _) => Some(inks.cite.words),
+            _ => (*kind == Kind::Quote && look.color.is_none()).then_some(inks.quote),
+        },
+        source: cites && nth == 0,
+        behind: (cites && nth > 0 && style.cite == CiteLook::Marker).then(|| inks.cite.tint.gamma_multiply(0.28)),
+        mono: bare,
+        bare,
+        lead: if bare { 0 } else { lead },
+        // The address in a citation's source never shows: it is long, and nothing to type in.
+        live: caret_here && !(cites && nth == 0),
+    }
+}
+
 /// Lays `text` out as `drawing` says.
 pub(super) fn compose(ui: &Ui, text: &str, drawing: &Drawing<'_>) -> Page {
-    let (style, inks) = (drawing.style, drawing.inks);
+    let style = drawing.style;
     let spans = markdown::spans(text);
     let kinds = markdown::lines(text);
     let row = style.size * style.spacing;
@@ -287,18 +433,13 @@ pub(super) fn compose(ui: &Ui, text: &str, drawing: &Drawing<'_>) -> Page {
         let cites = cites(source, &part.kind);
         let own = shows(&part.kind);
         let boxed = matches!(part.kind, Kind::Callout { .. } | Kind::Code { live: false, .. } | Kind::Html);
-        let shut = matches!(part.kind, Kind::Callout { folded: Some(true), .. }) && !live;
+        let shut = matches!(part.kind, Kind::Callout { folded: Some(true), .. }) && !live && !drawing.printing;
         let first = lines.len();
-        let from = y;
-        y += match part.kind {
-            Kind::Heading(level) if !parts.is_empty() => style.size * if level < 3 { 0.7 } else { 0.4 },
-            _ if boxed => BOX_PAD,
-            _ => 0.0,
-        };
-        // A citation stands apart from the words around it.
-        let apart = if cites { style.size * 0.45 } else { 0.0 };
-        y += apart;
-        let from = from + apart;
+        let look = look_of(style, &part.kind, cites);
+        let room = Room::around(style, &part.kind, &look, (cites, boxed), parts.is_empty());
+        let from = y + room.top;
+        y += room.words;
+        let (pad, side, inset) = (room.pad, room.side, room.inset);
         let mut start = part.range.start;
         for (nth, line) in source.split('\n').enumerate() {
             let range = start..start + line.len();
@@ -317,31 +458,25 @@ pub(super) fn compose(ui: &Ui, text: &str, drawing: &Drawing<'_>) -> Page {
             let fence = matches!(kind, Line::Fence) && matches!(part.kind, Kind::Code { .. });
             let gone = (own && !live) || (shut && nth > 0) || (fence && !live) || (part.kind == Kind::Properties && !live);
             let depth = blocks::indent(line) as f32;
-            let left = style.size * left_of(&kind, own, boxed || cites, cites && style.cite == CiteLook::Marks, depth);
-            let lead = if own || matches!(part.kind, Kind::Code { .. } | Kind::Html | Kind::Properties) { 0 } else { lead_of(line, &kind) };
-            let dress = Dress {
-                italic: matches!(part.kind, Kind::Quote),
-                color: match (cites, nth) {
-                    (true, 0) => Some(inks.cite.title),
-                    (true, _) => Some(inks.cite.words),
-                    _ => (part.kind == Kind::Quote).then_some(inks.quote),
-                },
-                source: cites && nth == 0,
-                behind: (cites && nth > 0 && style.cite == CiteLook::Marker).then(|| inks.cite.tint.gamma_multiply(0.28)),
-                mono: own || matches!(part.kind, Kind::Code { .. } | Kind::Html | Kind::Properties),
-                bare: own || matches!(part.kind, Kind::Code { .. } | Kind::Html | Kind::Properties),
-                lead,
-                // The address in a citation's source never shows: it is long, and nothing to type in.
-                live: caret_here && !(cites && nth == 0),
-            };
+            let left = style.size * left_of(&kind, own, boxed || cites, cites && style.cite == CiteLook::Marks, depth) + inset + side;
+            let at = Place { nth, own, cites, caret_here };
+            let dress = dress_of(drawing, &part.kind, &look, at, lead_of(line, &kind));
+            let lead = dress.lead;
             let top = y;
+            let mut shift = 0.0;
             let galley = if gone {
                 let mut job = LayoutJob::single_section(line.to_owned(), hidden());
                 job.wrap.max_width = f32::INFINITY;
                 ui.fonts_mut(|fonts| fonts.layout_job(job))
             } else {
-                let right = if boxed { style.size * 0.9 } else { 0.0 };
-                line_galley(ui, drawing, line, range.start, line_spans, dress, (drawing.width - left - right).max(40.0))
+                let right = if boxed { style.size * 0.9 } else { side };
+                let room = (drawing.width - left - right).max(40.0);
+                shift = match look.align {
+                    NoteAlign::Center => room * 0.5,
+                    NoteAlign::Right => room,
+                    NoteAlign::Left | NoteAlign::Justify => 0.0,
+                };
+                line_galley(ui, drawing, line, range.start, line_spans, dress, room)
             };
             if !gone {
                 // An empty line between a citation's paragraphs is half as high, unless it is being typed in.
@@ -351,20 +486,18 @@ pub(super) fn compose(ui: &Ui, text: &str, drawing: &Drawing<'_>) -> Page {
                     y += style.size * 0.4;
                 }
             }
-            galleys.push(galley);
-            lines.push(LineAt { range, lead, left, top, bottom: y });
+            galleys.push(galley.clone());
+            lines.push(LineAt { range, lead, left, laid: galley, shift, top, bottom: y });
         }
         let gap = own.then_some(y);
-        if own && !(live && matches!(part.kind, Kind::Table | Kind::Divider)) {
+        if own && !(live && matches!(part.kind, Kind::Table | Kind::Divider | Kind::PageBreak)) {
             let kept = drawing.heights.get(&shown_key(source, drawing.width)).copied();
             y += kept.unwrap_or_else(|| guessed_height(&part.kind, source, row));
         }
-        if boxed {
-            y += BOX_PAD;
-        }
+        y += if boxed { BOX_PAD } else { pad };
         parts.push(PartAt { lines: first..lines.len(), top: from, bottom: y, gap, live, cites, part });
         // Blocks breathe a little, and boxes more.
-        y += apart + style.size * if boxed { 0.5 } else { 0.15 };
+        y += room.after;
     }
     Page { galley: Arc::new(together(ui, text, drawing, &galleys, &lines, y)), lines, parts }
 }
@@ -379,7 +512,7 @@ fn together(ui: &Ui, text: &str, drawing: &Drawing<'_>, galleys: &[Arc<Galley>],
     for (line, laid) in lines.iter().zip(galleys) {
         for placed in &laid.rows {
             let Some(row) = rows.next() else { break };
-            row.pos = egui::pos2(line.left, line.top) + placed.pos.to_vec2();
+            row.pos = egui::pos2(line.left + line.shift, line.top) + placed.pos.to_vec2();
             bounds |= row.visuals.mesh_bounds.translate(row.pos.to_vec2());
         }
     }

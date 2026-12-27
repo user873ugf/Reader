@@ -504,11 +504,9 @@ impl DocView {
 
 #[derive(Clone, Copy)]
 enum SelectionAction {
-    Note,
     Markup(comments::CommentTool),
     /// A highlight in this colour.
     Highlight([u8; 3]),
-    Replace,
     Copy,
     Quote,
 }
@@ -597,8 +595,6 @@ pub(super) fn selection_bar(
         }
         screen.map(|p| body.view.to_doc(p)).to_vec()
     };
-    // A comment or a replacement sits on one page: across pages, only markup and Copy.
-    let across_pages = selection.pages().start() != selection.pages().end();
     let mut chosen = None;
     TaskBar::fixed(tl!("Selection"), &anchor).compact(true).show(ui, body.rect, |ui, _| {
         // The highlighter's colours, each marking the words at once.
@@ -615,15 +611,11 @@ pub(super) fn selection_bar(
             }
         });
         for (icon, label, action) in [
-            (comments::CommentTool::Note.icon(), tl!("Add comment"), SelectionAction::Note),
             (comments::CommentTool::Highlight.icon(), tl!("Highlight"), SelectionAction::Markup(comments::CommentTool::Highlight)),
             (comments::CommentTool::Underline.icon(), tl!("Underline"), SelectionAction::Markup(comments::CommentTool::Underline)),
             (comments::CommentTool::StrikeOut.icon(), tl!("Strikethrough"), SelectionAction::Markup(comments::CommentTool::StrikeOut)),
-            (comments::CommentTool::ReplaceText.icon(), tl!("Replace text"), SelectionAction::Replace),
         ] {
-            let one_page_only = matches!(action, SelectionAction::Note | SelectionAction::Replace);
-            let enabled = can_comment && !(across_pages && one_page_only);
-            if IconButton::new(IconId::new(icon)).label(label).enabled(enabled).show(ui).clicked() {
+            if IconButton::new(IconId::new(icon)).label(label).enabled(can_comment).show(ui).clicked() {
                 chosen = Some(action);
             }
         }
@@ -649,20 +641,6 @@ pub(super) fn selection_bar(
         return None;
     }
     match action {
-        SelectionAction::Note | SelectionAction::Replace => {
-            // Disabled across pages (above).
-            let Ok([(page, quads)]) = <[_; 1]>::try_from(marks) else { return None };
-            let last = session.shown_quads(info, rotation).first().and_then(|(_, quads)| quads.last().copied()).unwrap_or_default();
-            let at = [last[2].max(last[6]), last[1].max(last[3])];
-            session.clear_selection();
-            let kind = if matches!(action, SelectionAction::Replace) {
-                session.comments.replace = Some(quads);
-                comments::ComposerKind::Replace
-            } else {
-                comments::ComposerKind::TextNote { quads }
-            };
-            session.comments.composer = Some(comments::Composer { page, at, kind, text: String::new(), focus: true });
-        }
         SelectionAction::Markup(_) | SelectionAction::Highlight(_) => {
             let (tool, colour) = match action {
                 SelectionAction::Markup(tool) => (tool, None),
@@ -680,7 +658,7 @@ pub(super) fn selection_bar(
                     shape: myapp_engine::Shape::TextMarkup { kind, quads },
                     style: style.clone(),
                     contents: String::new(),
-                    author: prefs.author.clone(),
+                    author: String::new(),
                 })
             });
             session.pending_edit = session.selection_marks_edit(edits.collect(), head_page_of(&selection));

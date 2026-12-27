@@ -8,8 +8,8 @@ use myapp_render::{DocInfo, OpenError, RenderConfig, RenderPool, inspect};
 use crate::history::{AsOpened, Editor, Keys, TextBlocksCache};
 use crate::{
     AppearanceCache, DocId, Document, Session, StatusCaptions, TrustStore, XFA_SCRIPTS_OFF, XfaLayout, display_bytes, display_config,
-    editor_signatures, guard, info_fields, js, note_warnings, print_preview_layers, recovered_render_password, render_threads, same_pages, xfa,
-    xfa_layout, xfa_values_from_datasets,
+    editor_signatures, guard, info_fields, js, note_warnings, print_preview_layers, recovered_render_password, render_threads, same_pages,
+    undrawn_notes, xfa, xfa_layout, xfa_values_from_datasets,
 };
 
 /// Immutable session state needed while a document is prepared away from its owning thread.
@@ -17,6 +17,7 @@ use crate::{
 pub struct OpenContext {
     now: Option<i64>,
     js_off: bool,
+    no_notes: bool,
     trust: Arc<TrustStore>,
     highlight: bool,
     captions: Arc<StatusCaptions>,
@@ -70,6 +71,7 @@ impl Session {
         OpenContext {
             now: self.now(),
             js_off: self.js_off,
+            no_notes: self.no_notes,
             trust: self.trust.clone(),
             highlight: self.field_highlight,
             captions: self.captions.clone(),
@@ -355,6 +357,7 @@ impl Session {
         }
         // The print preview draws the layers as they print.
         config.print_layers = print_preview_layers(editor.as_ref().map(|e| &e.cos), &info.layers);
+        config.undrawn = undrawn_notes(context.no_notes, editor.as_ref().map(|e| &e.cos));
         let display = display_bytes(editor.as_mut(), &bytes, &mut signatures, &context.captions);
         let renderer = RenderPool::new(display.clone(), render_threads(), display_config(&config));
         let (form, adopted) = editor
@@ -397,6 +400,7 @@ impl Session {
             sig_cache,
             editor,
             config,
+            no_notes: context.no_notes,
             js_output: Default::default(),
             js_runtime: Default::default(),
             js_zoom: 100.0,

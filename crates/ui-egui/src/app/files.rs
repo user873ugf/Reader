@@ -413,7 +413,7 @@ impl MyAppApp {
         self.start_reading(id);
         let doc = self.session.get(id).ok_or("the document could not be opened")?;
         let pages = doc.info.pages.len();
-        // Acrobat opens straight to the Comments panel when a document has comments.
+        // A document with drawings opens with its layers beside it.
         // Read mode opens with the panes closed; the rail still opens them (#932). A right panel
         // the user closed stays closed (#1590).
         let opening_mode = self.mode_override.unwrap_or(self.default_mode);
@@ -426,7 +426,7 @@ impl MyAppApp {
                 myapp_render::AttachmentSource::Annotation { .. } => None,
             });
         let opens_with = if activate && self.left_panel().is_none() && !self.right_panel_closed && opening_mode != Mode::Read {
-            if !doc.info.annotations.is_empty() {
+            if crate::panels::drawing::count(&doc.info) > 0 {
                 Some(RightPanel::Comments)
             // A full-screen document names its panel for outside full screen, and with
             // `/NonFullScreenPageMode /UseNone` (the default) no outline is visible (Table 147).

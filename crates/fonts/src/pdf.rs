@@ -920,9 +920,11 @@ fn be(b: &[u8]) -> u32 {
 fn style_from_name(name: &str) -> (bool, bool) {
     let name = name.to_ascii_lowercase();
     let name = name.split_once('+').map_or(name.as_str(), |(_, n)| n);
+    // Computer Modern, TeX's typeface, names its styles in two letters.
+    let tex = |styles: &[&str]| name.strip_prefix("cm").is_some_and(|n| styles.iter().any(|s| n.starts_with(s)));
     (
-        ["bold", "black", "heavy", "semibold", "demi"].iter().any(|s| name.contains(s)),
-        ["italic", "oblique", "slanted"].iter().any(|s| name.contains(s)),
+        ["bold", "black", "heavy", "semibold", "demi"].iter().any(|s| name.contains(s)) || tex(&["b", "ssb"]),
+        ["italic", "oblique", "slanted"].iter().any(|s| name.contains(s)) || tex(&["ti", "sl", "bxti", "bxsl", "ssi"]),
     )
 }
 
@@ -949,8 +951,9 @@ fn number(t: &Tok) -> Option<u32> {
 /// The font's `/BaseFont` (a Type 3 font's descriptor `/FontName` when it has none), read without
 /// building its metrics, so it decodes no CMap.
 pub fn base_font_name(doc: &Document, font: &Dict) -> String {
-    font.name(b"BaseFont")
-        .map(|name| String::from_utf8_lossy(name).into_owned())
+    font.get(b"BaseFont")
+        .map(|name| doc.resolve(name))
+        .and_then(|name| name.as_name().map(|name| String::from_utf8_lossy(name).into_owned()))
         .or_else(|| {
             (font.name(b"Subtype") == Some(b"Type3"))
                 .then(|| dict(doc, font.get(b"FontDescriptor")))
@@ -1696,6 +1699,10 @@ fn glyph_component(part: &str) -> Option<String> {
     if let Ok(i) = crate::encodings::NAMES.binary_search_by(|(n, _)| (*n).cmp(part)) {
         return char::from_u32(crate::encodings::NAMES[i].1).map(String::from);
     }
+    if matches!(part, "ff" | "ffi" | "ffl") {
+        // The glyph list has them as single characters of their own.
+        return Some(part.to_owned());
+    }
     // `from_str_radix` accepts a leading `+` and lowercase digits, and the glyph list
     // specification's digits are uppercase only (`uni20ac` names nothing), so they are checked.
     let hexish = |h: &str| !h.is_empty() && h.bytes().all(|b| matches!(b, b'0'..=b'9' | b'A'..=b'F'));
@@ -1873,6 +1880,7 @@ fn unicode_map(doc: &Document, font: &Dict, composite: bool, reads: &mut Reads<'
         // A font whose `post` table names its glyphs reads by those names; one that names none
         // and keeps the Macintosh order reads as Mac OS Roman, over the WinAnsi fallback.
         if base_name.is_none() && !symbolic_builtin {
+            out.encoding.extend(type1_texts(doc, font, reads));
             out.encoding.extend(symbolic_glyph_texts(doc, font, reads));
             out.encoding.extend(symbolic_mac_roman_texts(doc, font, reads));
         }
@@ -1917,6 +1925,24 @@ fn unicode_map(doc: &Document, font: &Dict, composite: bool, reads: &mut Reads<'
         _ => {}
     }
     out
+}
+
+/// What the built-in encoding of an embedded Type 1 program says its codes are (ISO 32000-2 9.6.5.1): TeX's fonts keep
+/// their ligatures and quotation marks at codes of their own. Its clear text lists them as `dup 12 /fi put`.
+fn type1_texts(doc: &Document, font: &Dict, reads: &mut Reads<'_>) -> Vec<(u32, String)> {
+    let program = dict(doc, font.get(b"FontDescriptor")).and_then(|d| d.get(b"FontFile").map(|f| doc.resolve(f)));
+    let Some(Object::Stream(s)) = program.as_deref() else { return Vec::new() };
+    let Some(data) = reads.decode(s, MAX_SFNT) else { return Vec::new() };
+    let clear = data.windows(5).position(|w| w == b"eexec").and_then(|end| data.get(..end)).unwrap_or(&data);
+    let clear = String::from_utf8_lossy(clear);
+    let Some((_, encoding)) = clear.split_once("/Encoding") else { return Vec::new() };
+    let encoding = encoding.replace('/', " /");
+    let words: Vec<&str> = encoding.split_ascii_whitespace().take_while(|w| *w != "def" && *w != "readonly").collect();
+    let entry = |w: &[&str]| match w {
+        ["dup", code, name, "put"] => Some((code.parse().ok().filter(|c| *c < 256)?, name.strip_prefix('/').and_then(glyph_text)?)),
+        _ => None,
+    };
+    words.windows(4).filter_map(entry).collect()
 }
 
 /// A ToUnicode CMap mapping each two-byte code to the same UTF-16 code unit, leaving out the

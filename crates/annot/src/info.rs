@@ -3,7 +3,7 @@ use super::draw::set_appearance;
 use super::lookup::{annot_dict, annot_ref, annotation_flags, annots, drawn_upright, is_fill_sign, page_ref, page_refs};
 use super::modify::{callout_line, callout_text_box, fillable, touch, unlocked};
 use super::text_style;
-use super::types::{BorderShape, FLAG_LOCKED, LineEnding, Meta, NoteIcon, Rgb};
+use super::types::{BorderShape, FLAG_HIDDEN, FLAG_LOCKED, LineEnding, Meta, NoteIcon, Rgb};
 use super::{AnnotError, Dict, Document, ObjRef, Object, PdfString, appearance};
 
 // ── reading ─────────────────────────────────────────────────────────────────────────────────
@@ -32,6 +32,11 @@ pub struct Summary {
     pub state: Option<String>,
     pub quads: Vec<[f32; 8]>,
     pub locked: bool,
+    /// The Hidden flag: its layer is hidden.
+    pub hidden: bool,
+    /// The name a person gave its layer, and the group the layer is in.
+    pub layer: Option<String>,
+    pub layer_group: Option<String>,
     pub intent: Option<String>,
     /// A Fill & Sign mark ([`is_fill_sign`]).
     pub fill_sign: bool,
@@ -245,6 +250,9 @@ pub fn summaries(doc: &Document) -> Vec<Summary> {
                 }),
                 quads,
                 locked: annotation_flags(doc, d) & FLAG_LOCKED != 0,
+                hidden: annotation_flags(doc, d) & FLAG_HIDDEN != 0,
+                layer: text_value(doc, d, super::layers::NAME),
+                layer_group: text_value(doc, d, super::layers::GROUP),
                 intent: d.get(b"IT").and_then(|o| doc.resolve(o).as_name().map(|n| String::from_utf8_lossy(n).into_owned())),
                 fill_sign: is_fill_sign(doc, d),
                 no_rotate: drawn_upright(doc, d),

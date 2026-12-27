@@ -273,7 +273,7 @@ fn enabled(app: &MyAppApp, ctx: &egui::Context, command: &CommandRef) -> bool {
         SELECT_ALL | DELETE => has_doc || app.combine_showing() && !app.combine_draft.is_empty(),
         id if id.starts_with("view.zoom.") || id.starts_with("view.rotate.") => has_doc,
         menus::RAIL | menus::PAGE_BAR | menus::SIDEBAR | menus::REFLOW | menus::NEXT_PROFILE | menus::READING_PROFILE => has_doc,
-        menus::TEMPLATES | menus::PREVIEW => true,
+        menus::TEMPLATES | menus::PREVIEW | menus::NOTES_LOOK => true,
         menus::PAPER_COPY => doc.is_some_and(|d| d.paper_wanted().is_some()),
         menus::LIBRARY_SIDE => !has_doc,
         menus::LARGER | menus::SMALLER => true,

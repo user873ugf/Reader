@@ -239,7 +239,7 @@ pub struct DocView {
     pub find: Option<Find>,
     page_count: usize,
     /// Page sizes (width, height) in points (view space, unrotated by the view), for the page transforms.
-    page_sizes: Vec<(f32, f32)>,
+    pub(crate) page_sizes: Vec<(f32, f32)>,
     /// Pages that Edit already tried to turn into editable text (once each, so Undo sticks).
     pub(crate) auto_ocr_tried: std::collections::HashSet<usize>,
     /// Pages Edit looked at and found not to be a scan, with the document's edit generation then:
@@ -1051,7 +1051,7 @@ fn page_parts_of(ui: &mut egui::Ui, body: &PageBody<'_>, session: &mut PageSessi
         if cx.tool == QuickTool::Select
             || cx.unobstructed && session.comments.tool.in_flight().is_none() && session.comments.tool.drawing().is_empty()
         {
-            parts.extend(comments::parts(cx.info, &map, cx.prefs, cx.tool, pointer, &session.comments.tool, tolerance, icon_side, on_link));
+            parts.extend(comments::parts(cx.info, &map, cx.tool, pointer, &session.comments.tool, tolerance, icon_side, on_link));
         }
     }
     // Fields take the page's presses under Select only: another tool's press over a field is the tool's (a new
@@ -1918,6 +1918,7 @@ pub fn document_area_at(app: &mut MyAppApp, index: usize, rect: Rect, ui: &mut e
                 .pasteboard(surround)
                 .keep(&keep)
                 .pixel_aligned_pages()
+                .floating_scrollbars()
                 .turn_per_line_event(cfg!(target_os = "windows"))
                 // Production's Go To: the page gap above the page's top.
                 .go_to_place(GoToPlace::GapAbove)
@@ -2060,17 +2061,6 @@ pub fn document_area_at(app: &mut MyAppApp, index: usize, rect: Rect, ui: &mut e
     if let Some(e) = crate::comments::composer(ui, view, info, &app.comment_prefs) {
         view.session.pending_edit = Some(e);
     }
-    let popups = crate::comments::note_popups(ui, view, info, &app.comment_prefs, doc.comments_hidden(), allowed, body_out.hovered_comment);
-    if let Some(e) = popups {
-        let session = &mut view.session;
-        // A click on the composer's Post also takes the focus from a pop-up's box, saving what
-        // was typed there: both edits land in this pass, so both are kept, in one batch.
-        session.pending_edit = Some(match session.pending_edit.take() {
-            Some(first) => Edit::Batch { label: "Edit comment".into(), edits: vec![first, e] },
-            None => e,
-        });
-    }
-
     let refused = view.session.objects.notice.take();
     let form_notice = view.session.forms.notice.take();
     let mut tool = app.quick_tool;
@@ -2103,7 +2093,6 @@ pub fn document_area_at(app: &mut MyAppApp, index: usize, rect: Rect, ui: &mut e
             &page_menu::PageMenuCx {
                 doc,
                 info,
-                prefs: &app.comment_prefs,
                 rights: comments::MenuRights { allowed, can_modify, can_paste: app.comment_clipboard.is_some() },
                 recent: &app.recent_colours,
                 tool,
@@ -2117,12 +2106,12 @@ pub fn document_area_at(app: &mut MyAppApp, index: usize, rect: Rect, ui: &mut e
             },
         )
     };
-    let mut open_props: Option<(usize, usize)> = None;
+    let mut open_props = app.views[index].session.comments.props_request.take();
     let mut recolour: Option<myapp_engine::Rgb> = None;
     let mut image_action = pick.image;
     match pick.canvas {
         Some(comments::CanvasAction::Edit(e)) => app.views[index].session.pending_edit = Some(*e),
-        Some(comments::CanvasAction::OpenComments) => {
+        Some(comments::CanvasAction::OpenDrawing) => {
             app.comments_panel_closed = false;
             crate::side_panels::set_panel_visible(app, RightPanel::Comments.into(), true);
         }
@@ -2131,10 +2120,6 @@ pub fn document_area_at(app: &mut MyAppApp, index: usize, rect: Rect, ui: &mut e
         }
         Some(comments::CanvasAction::Properties(p, i)) => open_props = Some((p, i)),
         Some(comments::CanvasAction::Colour(c)) => recolour = Some(c),
-        Some(comments::CanvasAction::CopyText(text)) => {
-            // A refused write says why itself.
-            app.put_text(&text);
-        }
         // Other…: the picker's answer colours every selected comment, as a colour cell does.
         Some(comments::CanvasAction::ColourRequest(request)) => {
             app.open_colour_picker(crate::colour_picker::PickerHost::App, request, |app: &mut MyAppApp, ctx: &egui::Context, colour| {
@@ -2315,23 +2300,6 @@ fn apply_frame_requests(app: &mut MyAppApp, ctx: &egui::Context, index: usize, r
         Some(crate::edit_text_ui::ImageAction::Redact(page, index)) => app.redact_page_image(ctx, page, index),
         Some(crate::edit_text_ui::ImageAction::Link(page, index)) => app.link_page_image(page, index),
         Some(crate::edit_text_ui::ImageAction::Recognize(page)) => app.recognize_text_on_page(ctx, page),
-        Some(crate::edit_text_ui::ImageAction::AddComment(page, i)) => {
-            if let Some(d) = app.session.get(app.views[index].id) {
-                let images = d.page_images(page);
-                if let Some(img) = images.get(i) {
-                    let r = img.visible_rect.unwrap_or(img.rect);
-                    let center = [(r[0] + r[2]) / 2.0, (r[1] + r[3]) / 2.0];
-                    app.views[index].session.comments.context_at = Some((page, center));
-                    app.views[index].session.comments.composer = Some(crate::comments::Composer {
-                        page,
-                        at: center,
-                        kind: crate::comments::ComposerKind::Note,
-                        text: String::new(),
-                        focus: true,
-                    });
-                }
-            }
-        }
         None => {}
     }
     match page_action {
@@ -2374,10 +2342,6 @@ fn apply_frame_requests(app: &mut MyAppApp, ctx: &egui::Context, index: usize, r
         }
         Some(PageMenuAction::MarqueeZoom) => {
             app.quick_tool = QuickTool::MarqueeZoom;
-        }
-        Some(PageMenuAction::AddComment(page, at)) => {
-            app.views[index].session.comments.composer =
-                Some(crate::comments::Composer { page, at, kind: crate::comments::ComposerKind::Note, text: String::new(), focus: true });
         }
         Some(PageMenuAction::FlattenComments) => {
             app.views[index].session.comments.select(None);

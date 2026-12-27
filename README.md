@@ -13,7 +13,7 @@
   <a href="#organize-pages-like-cards-on-a-table">Organize</a> ·
   <a href="#combine-and-split-without-losing-a-thing">Combine &amp; split</a> ·
   <a href="#open-protected-documents-and-respect-their-rules">Protect</a> ·
-  <a href="#comments-forms-layers-and-attachments">Forms &amp; layers</a> ·
+  <a href="#drawings-forms-layers-and-attachments">Forms &amp; layers</a> ·
   <a href="#runs-everywhere-stays-yours">Everywhere</a> ·
   <a href="#built-for-agents-too">Agents</a> ·
   <a href="#how-its-built">How it's built</a> ·
@@ -114,7 +114,7 @@ MyApp implements the PDF standard security handler completely:
 
 Documents restricted by their author show a clear notice, and MyApp honours their permissions. Enter the owner password and the restrictions lift. Edits to encrypted documents are saved encrypted, under the same keys.
 
-## Comments, forms, layers and attachments
+## Drawings, forms, layers and attachments
 
 ## Scan pages, then read the words back before trusting them
 
@@ -284,7 +284,7 @@ MyApp is young and moving fast. The aim is a workbench where you can view, organ
 
 **Where it stands (October 2026), honestly:** MyApp is **alpha**. Most essential offline PDF features exist in some form (57% of the features tracked in [docs/target-app-parity.md](docs/target-app-parity.md), 94% of core essentials). For everyday work (viewing, commenting, filling and signing forms, organizing pages) readiness is about 55%; across all professional workflows, about 49%; for someone who only needs the essentials, about 66%. Every everyday workflow can be completed, but converting and sharing is weak: no office-document-to-PDF, and .docx export that loses layout.
 
-- **Good today:** viewing and search; organizing, combining and splitting; most kinds of comment; filling and authoring forms (with sandboxed JavaScript); passwords, redaction and sanitizing; basic digital signatures; printing; the Accessibility Checker; agent control through the CLI and MCP.
+- **Good today:** viewing and search; organizing, combining and splitting; most kinds of drawing and marking; filling and authoring forms (with sandboxed JavaScript); passwords, redaction and sanitizing; basic digital signatures; printing; the Accessibility Checker; agent control through the CLI and MCP.
 - **Still borrowed:** pages are drawn by the `hayro` crate while our own renderer is built.
 - **Thin or missing:** reliable editing of existing text (especially CJK and right-to-left), OCR beyond Latin script, office document import/export, signature tokens and online long-term validation, Preflight and PDF/X/UA, printing from the web build, physical printer fidelity, and full XFA forms.
 - **Hardening:** fuzzing still turns up crashes and hangs on hostile files; each one is fixed with a regression test. Quality has not yet been benchmarked side by side.
@@ -412,6 +412,10 @@ the Japanese fonts of [craft-fonts](https://github.com/storytold/craft-fonts/blo
 (SIL Open Font License 1.1).
 
 
-An icon rail stands at each edge. The left one has the page thumbnails, Search and, under a line, the page's tools; the right one has the bookmarks, comments, form fields, layers, attachments, signatures and tags. Each panel opens in the column beside its rail, one at a time on each side, and Tools and Notes open on the right. A new note takes half of the window. Drag a column's inner edge, or focus it and use the arrow keys, to resize it; widths are remembered. Ctrl+Shift+K shows or hides the side panel and Ctrl+Shift+T the Tools panel (also in the View menu); View ▸ Reset side panels restores the default arrangement. Settings ▸ Columns and toolbar picks the side each panel opens on, the buttons each bar shows and the tools of the toolbar, and View ▸ Interface size makes the whole window larger or smaller.
+An icon rail stands at each edge. The left one has the page thumbnails, Search and, under a line, the page's tools; the right one has the bookmarks, the drawings, form fields, layers, attachments, signatures and tags. Each panel opens in the column beside its rail, one at a time on each side, and Tools and Notes open on the right. A new note takes half of the window. The line between the book and the note moves freely, so the note can be the larger of the two. Drag a column's inner edge, or focus it and use the arrow keys, to resize it; widths are remembered. Ctrl+Shift+K shows or hides the side panel and Ctrl+Shift+T the Tools panel (also in the View menu); View ▸ Reset side panels restores the default arrangement. Settings ▸ Columns and toolbar picks the side each panel opens on, the buttons each bar shows and the tools of the toolbar, and View ▸ Interface size makes the whole window larger or smaller.
 
-**Paper** (on the page bar) sets a book's text again in a template of yours: typeface, size, spacing, margins, colours and a look for headings, notes, headers and page numbers. The template window shows a real page of the open book, and nothing changes until you apply it. The file itself is never changed; Save a Paper copy writes a PDF of the result.
+**Drawing** lists the drawings and markings of each page as layers, the front one first: hide or lock a layer, drag it to another place, rename, group or duplicate it, and change its colour, opacity and line thickness. A PDF's sticky notes, inserted text and proposed replacements are not shown, in the window or in print; they stay in the file, and the tools of `myapp-cli` still read and write them.
+
+**Notes** has a page of its own look: View ▸ Look of notes sets the type, spacing, colours, frame, page size and margins of the note and of the PDF it is exported to, and keeps your templates. Small marks show where each page of that PDF starts, and a Page break block starts one where you want it. Ctrl+A chooses the block you write in and, pressed again, the whole note; a drag in the margin chooses whole blocks.
+
+**Paper** (on the page bar) restyles a book's text where it stands: no word moves to another line, column or page. A template of yours sets the typeface, size, line, letter and word spacing, margins, colours and a look of their own for headings, notes, headers and page numbers; larger type makes a larger page. Scanned pages take the colours alone. The template window shows a real page of the open book, and nothing changes until you apply it. The file itself is never changed; Save a Paper copy writes a PDF of the result.

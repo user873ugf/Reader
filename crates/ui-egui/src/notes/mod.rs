@@ -30,78 +30,25 @@ pub mod markdown;
 mod page;
 #[cfg(not(target_arch = "wasm32"))]
 pub mod panel;
+#[cfg(not(target_arch = "wasm32"))]
+mod pick;
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) mod print;
+pub mod style;
+
+pub use style::NotesStyle;
 
 /// Seconds after the last change a note is written.
 const SAVE_AFTER_SECS: f64 = 1.0;
+/// Seconds after the last change its exported pages are worked out again.
+#[cfg(not(target_arch = "wasm32"))]
+const PAGES_AFTER_SECS: f64 = 0.35;
 /// The largest note read or kept; a bigger file is not opened (so a stray huge file can't stall the panel).
 pub const MAX_NOTE_BYTES: usize = 8 << 20;
 /// The bytes of a book read from its start and from its end for its fingerprint.
 const PRINT_BYTES: u64 = 64 * 1024;
 /// The largest picture a note's "Insert picture…" copies.
 pub const MAX_PICTURE_BYTES: u64 = 40 << 20;
-
-/// How the notes editor shows text: Settings › Notes.
-#[derive(Clone, Copy, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
-#[serde(default)]
-pub struct NotesStyle {
-    /// The text size, points.
-    pub size: f32,
-    /// The line height as a multiple of the size.
-    pub spacing: f32,
-    /// The widest a line of text grows, points; the panel's width when narrower.
-    pub width: f32,
-    /// The typeface, one installed on this computer or the interface's.
-    pub face: crate::typeface::Typeface,
-    /// A typewriter (monospace) face in place of the interface's.
-    pub mono: bool,
-    /// The colour of a quote's words; `None` takes one that suits the theme.
-    pub quote: Option<[u8; 3]>,
-    /// The room left free at each side of the text, as a share of the panel.
-    pub margin: f32,
-    /// How a citation looks, and where its colours come from.
-    pub cite: cite_look::CiteLook,
-    pub cite_ink: cite_look::CiteInk,
-}
-
-impl Default for NotesStyle {
-    fn default() -> Self {
-        Self {
-            size: 15.0,
-            spacing: 1.35,
-            width: 720.0,
-            face: crate::typeface::Typeface::OWN,
-            mono: false,
-            quote: None,
-            margin: 0.14,
-            cite: cite_look::CiteLook::default(),
-            cite_ink: cite_look::CiteInk::default(),
-        }
-    }
-}
-
-impl NotesStyle {
-    pub const SIZES: std::ops::RangeInclusive<f32> = 10.0..=28.0;
-    pub const SPACINGS: std::ops::RangeInclusive<f32> = 1.0..=2.2;
-    pub const WIDTHS: std::ops::RangeInclusive<f32> = 280.0..=1600.0;
-    pub const MARGINS: std::ops::RangeInclusive<f32> = 0.0..=0.3;
-
-    /// The style with every value in its range (settings are untrusted).
-    pub fn clamped(self) -> Self {
-        let fit = |v: f32, r: std::ops::RangeInclusive<f32>, d: f32| if v.is_finite() { v.clamp(*r.start(), *r.end()) } else { d };
-        let d = Self::default();
-        Self {
-            size: fit(self.size, Self::SIZES, d.size),
-            spacing: fit(self.spacing, Self::SPACINGS, d.spacing),
-            width: fit(self.width, Self::WIDTHS, d.width),
-            face: self.face,
-            mono: self.mono,
-            quote: self.quote,
-            margin: fit(self.margin, Self::MARGINS, d.margin),
-            cite: self.cite,
-            cite_ink: self.cite_ink,
-        }
-    }
-}
 
 /// The note of the book the panel shows.
 #[derive(Clone, Debug)]
@@ -201,12 +148,26 @@ pub struct Notes {
     pub embeds: embeds::Embeds,
     /// Export takes the quoted passages along (as quotes with their page).
     pub export_citations: bool,
+    /// How large the note shows beside its usual size.
+    pub zoom: f32,
+    /// The colour of blocks chosen in the margin and of selected words; the theme's own when none.
+    pub selection: Option<[u8; 3]>,
+    /// The looks the person saved.
+    pub templates: Vec<style::NoteTemplate>,
+    /// The fonts the window draws with, which the exported pages are laid out with too.
+    pub(crate) fonts: Option<egui::epaint::text::FontDefinitions>,
+    /// What the marks of the exported pages were last worked out for, and what they wait for since when.
+    pages: (Option<u64>, Option<(u64, f64)>),
+    pub(crate) page_jobs: JobQueue<(), (u64, Vec<usize>)>,
     pub(crate) find_jobs: JobQueue<(), Found>,
     pub(crate) save_jobs: JobQueue<(), Written>,
 }
 
 impl Notes {
-    pub(crate) fn new(find_jobs: JobQueue<(), Found>, save_jobs: JobQueue<(), Written>) -> Self {
+    /// The zooms a note shows at.
+    pub const ZOOMS: std::ops::RangeInclusive<f32> = 0.5..=3.0;
+
+    pub(crate) fn new(find_jobs: JobQueue<(), Found>, save_jobs: JobQueue<(), Written>, page_jobs: JobQueue<(), (u64, Vec<usize>)>) -> Self {
         Self {
             dir: None,
             folder: None,
@@ -224,9 +185,49 @@ impl Notes {
             #[cfg(not(target_arch = "wasm32"))]
             embeds: embeds::Embeds::default(),
             export_citations: true,
+            zoom: 1.0,
+            selection: None,
+            templates: Vec::new(),
+            fonts: None,
+            pages: (None, None),
+            page_jobs,
             find_jobs,
             save_jobs,
         }
+    }
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+impl Notes {
+    /// Makes the note larger or smaller: Ctrl (Command on a Mac) with +, - and 0 while the note has the keys, or with the
+    /// wheel over it.
+    pub(crate) fn zoom_from(&mut self, ui: &egui::Ui) {
+        use egui::{Key, Modifiers};
+        let ctx = ui.ctx();
+        if ctx.memory(|m| m.focused()).is_some_and(panel::has_keys) {
+            let pressed = |key| ctx.input_mut(|i| i.consume_key(Modifiers::COMMAND, key));
+            if pressed(Key::Plus) || pressed(Key::Equals) {
+                self.step_zoom(true);
+            }
+            if pressed(Key::Minus) {
+                self.step_zoom(false);
+            }
+            if pressed(Key::Num0) {
+                self.zoom = 1.0;
+            }
+        }
+        if ui.rect_contains_pointer(ui.available_rect_before_wrap()) {
+            let by = ctx.input(|i| i.zoom_delta());
+            if by != 1.0 {
+                self.zoom = (self.zoom * by).clamp(*Self::ZOOMS.start(), *Self::ZOOMS.end());
+            }
+        }
+    }
+
+    fn step_zoom(&mut self, larger: bool) {
+        // In tenths, as the zoom of a web page goes.
+        let tenths = (self.zoom * 10.0).round() + if larger { 1.0 } else { -1.0 };
+        self.zoom = (tenths / 10.0).clamp(*Self::ZOOMS.start(), *Self::ZOOMS.end());
     }
 }
 
@@ -710,9 +711,94 @@ impl MyAppApp {
                 }
                 bytes
             }
+            #[cfg(not(target_arch = "wasm32"))]
+            export::Format::Pdf => {
+                let asked = self.note_to_print(&open.text, &title).ok_or("Open the Notes panel on a book's note first.")?;
+                print::pdf(&asked)?.to_vec()
+            }
+            #[cfg(target_arch = "wasm32")]
             export::Format::Pdf => self.session.create_note_pdf(&title, &export::plain(&text)).map_err(|e| e.to_string())?.to_vec(),
         };
         write_atomic(path, &bytes).map_err(|e| e.to_string())
+    }
+
+    /// The note `text` as it is laid out on pages; none before the panel has shown it, which reads the fonts.
+    #[cfg(not(target_arch = "wasm32"))]
+    pub(crate) fn note_to_print(&self, text: &str, title: &str) -> Option<print::Asked> {
+        Some(print::Asked {
+            text: text.to_owned(),
+            title: title.to_owned(),
+            style: self.notes.style,
+            file: self.notes.open.as_ref().and_then(|o| o.file.clone()),
+            page: self.page_inks(),
+            citations: self.notes.export_citations,
+            fonts: self.notes.fonts.clone()?,
+        })
+    }
+
+    /// The colours of the active book's pages, when a theme gives them some.
+    pub(crate) fn page_inks(&self) -> Option<cite_look::PageInks> {
+        let (paper, words, heading) = crate::dialogs::paper_preview::inks(&self.active_look()?);
+        Some([paper, words, heading])
+    }
+
+    /// Keeps the fonts `ctx` draws with, taken again when it has others.
+    #[cfg(not(target_arch = "wasm32"))]
+    pub(crate) fn keep_note_fonts(&mut self, ctx: &egui::Context) {
+        ctx.fonts(|fonts| {
+            let now = fonts.definitions();
+            if self
+                .notes
+                .fonts
+                .as_ref()
+                .is_none_or(|kept| kept.families.len() != now.families.len() || !kept.font_data.keys().eq(now.font_data.keys()))
+            {
+                self.notes.fonts = Some(now.clone());
+            }
+        });
+    }
+
+    /// Where each exported page starts in the note (chars), once worked out.
+    fn note_pages(&self) -> Vec<usize> {
+        #[cfg(not(target_arch = "wasm32"))]
+        if let Some(open) = self.notes.open.as_ref() {
+            return self.notes.editor.breaks.iter().map(|at| markdown::char_of(&open.text, open.text.floor_char_boundary(*at))).collect();
+        }
+        Vec::new()
+    }
+
+    /// Works out again, a moment after the note last changed, where each of its exported pages starts.
+    #[cfg(not(target_arch = "wasm32"))]
+    pub(crate) fn mark_note_pages(&mut self, now: f64, ctx: &egui::Context) {
+        while let Some(done) = self.notes.page_jobs.try_recv() {
+            let (key, starts) = done.result;
+            self.notes.pages.0 = Some(key);
+            self.notes.editor.breaks = starts;
+        }
+        if !self.notes.style.breaks || self.notes.reading || self.notes.source {
+            return;
+        }
+        let Some(open) = self.notes.open.as_ref().filter(|o| o.ready()) else { return };
+        use std::hash::{Hash as _, Hasher as _};
+        let mut hasher = std::hash::DefaultHasher::new();
+        let fonts = self.notes.fonts.as_ref().map(|fonts| fonts.font_data.len());
+        (&open.text, &open.file, self.notes.style.key(), fonts, self.notes.export_citations).hash(&mut hasher);
+        let key = hasher.finish();
+        if self.notes.pages.0 == Some(key) || self.notes.page_jobs.contains(&()) {
+            return;
+        }
+        match self.notes.pages.1.filter(|(waiting, _)| *waiting == key) {
+            Some((_, since)) if now - since >= PAGES_AFTER_SECS || now < since => {
+                let title = open.file.as_deref().and_then(Path::file_stem).map_or_else(String::new, |s| s.to_string_lossy().into_owned());
+                let Some(asked) = self.note_to_print(&open.text, &title) else { return };
+                self.notes.page_jobs.submit((), Priority::VISIBLE, move |_| (key, print::starts(&asked)));
+            }
+            Some(_) => ctx.request_repaint_after(std::time::Duration::from_millis(100)),
+            None => {
+                self.notes.pages.1 = Some((key, now));
+                ctx.request_repaint_after(std::time::Duration::from_millis(100));
+            }
+        }
     }
 
     /// `ui.state`'s `notes`.
@@ -733,12 +819,18 @@ impl MyAppApp {
             "export_citations": self.notes.export_citations,
             "quote_waiting": self.notes.pending_quote.is_some(),
             "style": self.notes.style,
+            "zoom": self.notes.zoom,
+            "selection": self.notes.selection,
+            "templates": style::templates(&self.notes.templates).map(|t| t.name).collect::<Vec<_>>(),
+            "pages": self.note_pages(),
         })
     }
 
     /// `ui.set`'s notes keys: `note_text` (the whole note), `note_block` (a "/" block put at the end), `note_reading`
     /// and `note_source` (true or false), `note_follow` (goes to the words of the note's nth citation), `note_size`, `note_spacing`, `note_width`, `note_margin` (the share of the panel free at each side), `note_cite_look` and `note_cite_colours` (how
     /// citations look), `note_title` (the note's name, and its file's), `note_folder` (where new notes go), `note_font` (a family installed on this computer), `note_mono`, `note_quote` (the selected text, quoted),
+    /// `note_zoom`, `note_selection` (the colour of what is chosen), `note_style` (any part of the look, as JSON), `note_template`
+    /// (takes one by its name), `note_save_template` and `note_delete_template`,
     /// `note_citations` (export takes citations along) and `note_export` (a file path ending in .md, .html, .docx or
     /// .pdf).
     pub(crate) fn set_notes_option(&mut self, key: &str, value: &str, now: f64) -> Result<(), String> {
@@ -758,7 +850,7 @@ impl MyAppApp {
                     open.caret = None;
                 } else {
                     let block = markdown::Block::parse(value).ok_or(
-                        "note_block must be one of text, heading1, heading2, heading3, bullets, numbers, tasks, quote, callout, toggle, code, table, divider, formula, picture, video, youtube, html",
+                        "note_block must be one of text, heading1, heading2, heading3, bullets, numbers, tasks, quote, callout, toggle, code, table, divider, page_break, formula, picture, video, youtube, html",
                     )?;
                     let end = open.text.chars().count();
                     open.text = markdown::insert_block(&open.text, end, None, block).text;
@@ -798,6 +890,30 @@ impl MyAppApp {
                 self.rename_note(value);
             }
             "note_font" => self.notes.style.face = crate::typeface::Typeface::named(value),
+            "note_zoom" => self.notes.zoom = in_range(number(value)?, Notes::ZOOMS)?,
+            // The colour of what is chosen in a note; empty for the theme's.
+            "note_selection" => {
+                let colour = (!value.is_empty()).then(|| crate::comments::mark_of(value).ok_or("note_selection must be a colour such as #c8a070"));
+                self.notes.selection = colour.transpose()?;
+            }
+            // Any part of the look, as `ui.state.notes.style` lists them.
+            "note_style" => {
+                let changes = serde_json::from_str(value).map_err(|e| format!("note_style must be a JSON object: {e}"))?;
+                self.notes.style = self.notes.style.changed(&changes)?;
+            }
+            "note_template" => {
+                let found = style::templates(&self.notes.templates).find(|t| t.name == value);
+                self.notes.style = found.ok_or("note_template: there is no template of that name")?.style;
+            }
+            #[cfg(not(target_arch = "wasm32"))]
+            "note_save_template" => self.notes.keep_template(value, self.notes.style)?,
+            "note_delete_template" => {
+                let before = self.notes.templates.len();
+                self.notes.templates.retain(|t| t.name != value);
+                if self.notes.templates.len() == before {
+                    return Err("note_delete_template: you have no template of that name".into());
+                }
+            }
             "note_mono" => self.notes.style.mono = flag(value)?,
             _ => return Err(format!("unknown option {key}")),
         }

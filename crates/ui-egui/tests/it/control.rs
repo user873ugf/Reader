@@ -522,23 +522,23 @@ fn theme_commands_and_options_report_preference_and_effective_colours() {
 }
 
 #[test]
-fn lithuanian_comments_tab_panel_title_updates_through_the_control_channel() {
-    if crate::support::skip_without_catalogs("lithuanian_comments_tab_panel_title_updates_through_the_control_channel") {
+fn a_tab_panels_title_updates_to_lithuanian_through_the_control_channel() {
+    if crate::support::skip_without_catalogs("a_tab_panels_title_updates_to_lithuanian_through_the_control_channel") {
         return;
     }
     let (mut h, c) = harness();
-    ok(&mut h, &c, "ui.set", json!({ "key": "panel", "value": "comments" }));
+    ok(&mut h, &c, "ui.set", json!({ "key": "panel", "value": "attachments" }));
     h.run_steps(2);
-    h.get_by_role_and_label(egui::accesskit::Role::TabPanel, "Comments");
+    h.get_by_role_and_label(egui::accesskit::Role::TabPanel, "Attachments");
     let documents = ok(&mut h, &c, "ui.state", json!({}))["documents"].clone();
     ok(&mut h, &c, "ui.set", json!({ "key": "language", "value": "lt" }));
     h.run_steps(2);
-    h.get_by_role_and_label(egui::accesskit::Role::TabPanel, "Komentarai");
-    assert!(h.query_by_role_and_label(egui::accesskit::Role::TabPanel, "Comments").is_none());
+    h.get_by_role_and_label(egui::accesskit::Role::TabPanel, "Priedai");
+    assert!(h.query_by_role_and_label(egui::accesskit::Role::TabPanel, "Attachments").is_none());
     assert_eq!(ok(&mut h, &c, "ui.state", json!({}))["documents"], documents);
     ok(&mut h, &c, "ui.set", json!({ "key": "language", "value": "en" }));
     h.run_steps(2);
-    h.get_by_role_and_label(egui::accesskit::Role::TabPanel, "Comments");
+    h.get_by_role_and_label(egui::accesskit::Role::TabPanel, "Attachments");
 }
 
 /// Switching the interface language changes labels only: documents, their dirty state and the
@@ -1412,7 +1412,7 @@ fn drawing_a_comment_by_drag_and_its_context_menu() {
     assert_eq!(st["documents"][0]["dirty"], true);
     // A right-click on it offers the comment menu.
     ok(&mut h, &c, "ui.click", json!({ "x": (a[0] + b[0]) / 2.0, "y": (a[1] + b[1]) / 2.0, "button": "secondary" }));
-    let menu = ok(&mut h, &c, "ui.inspect", json!({ "query": "Set status" }));
+    let menu = ok(&mut h, &c, "ui.inspect", json!({ "query": "Arrange" }));
     assert!(menu["count"].as_u64().unwrap() >= 1, "{menu}");
     assert!(call(&mut h, &c, "ui.move", json!({ "x": 1 })).is_err());
 }

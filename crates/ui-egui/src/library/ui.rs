@@ -8,7 +8,7 @@ use craft::i18n::AgeStyle;
 use craft::theme::variant::{Tone, Variant};
 use craft::ui::buttons::Button;
 use craft::ui::contract::{
-    ActivateOn, Bind, CollectionEvent, Entry, Gap, Props as _, SelectMode, Show as _, ShowCollection as _, ShowContainer as _,
+    ActivateOn, Bind, CollectionEvent, Entry, Gap, Props as _, SelectMode, Show as _, ShowCollection as _, ShowContainer as _, Sizing,
 };
 use craft::ui::layout_components::Stack;
 use craft::ui::list::ThumbAspect;
@@ -20,6 +20,7 @@ use craft::ui::runtime::env::{Env, ThemeScope};
 use craft::ui::sections::{HeaderStrength, Section};
 use craft::ui::style::DataColor;
 use craft::ui::text::TextField;
+use craft::ui::tile_grid::TileGroup;
 use craft::ui::tile_grid::{GridZoom, ThumbnailSlider, Tile, TileGrid, TileZoom};
 
 use super::covers::{self, Covers};
@@ -29,8 +30,6 @@ use crate::panels::human_size;
 
 /// The most recent files "Continue reading" shows.
 const CONTINUE_MAX: usize = 8;
-/// The size "Continue reading" shows its covers at, on the card size.
-const CONTINUE_ZOOM: f64 = 0.8;
 /// A cover's shape until its first page has been measured: a book page.
 const BOOK_ASPECT: f32 = 0.7;
 
@@ -111,36 +110,78 @@ enum Row {
     Reveal,
 }
 
-/// A grid of `books`' covers named `name`, at the size `zoom` holds or the fixed small one; returns what was asked of a book: a click opens it, a right-click offers the rest.
-fn book_grid(app: &MyAppApp, ui: &mut egui::Ui, name: &str, books: &[Book], mut zoom: Option<&mut f64>, pictures: Pictures<'_>) -> Option<Ask> {
+/// A tile of the shelf's grid, or the heading of a run of them. A book being read is there twice.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+enum Spot {
+    Heading(bool),
+    Reading(u64),
+    Book(u64),
+    /// The tile at a place, of those being read or of the shelf, whichever book is there.
+    Place(usize, bool),
+}
+
+/// The covers of the books being read, then those of `books`, at the size `zoom` holds; returns what was asked of a book: a
+/// click opens it, a right-click offers the rest. The grid scrolls itself and builds only the covers in view, so a library
+/// of thousands costs as little as a small one.
+fn book_grid(app: &MyAppApp, ui: &mut egui::Ui, reading: &[Book], books: &[Book], zoom: &mut f64, pictures: Pictures<'_>) -> Option<Ask> {
     // The books lie on the page: no card behind a cover.
     let mut scope = ThemeScope::new();
     if let Some(theme) = crate::themes::shelf_theme(&app.light_theme, &app.dark_theme, &app.accent, &app.custom_themes) {
         scope = scope.theme(theme);
     }
-    Stack::new().fill_width().theme(scope).show(ui, |ui, _| shelf_grid(app, ui, name, books, zoom.as_deref_mut(), pictures)).inner.flatten()
+    Stack::new().sizing(Sizing::Fill).theme(scope).show(ui, |ui, _| shelf_grid(app, ui, reading, books, zoom, pictures)).inner.flatten()
 }
 
-fn shelf_grid(app: &MyAppApp, ui: &mut egui::Ui, name: &str, books: &[Book], zoom: Option<&mut f64>, pictures: Pictures<'_>) -> Option<Ask> {
+fn shelf_grid(app: &MyAppApp, ui: &mut egui::Ui, reading: &[Book], books: &[Book], zoom: &mut f64, pictures: Pictures<'_>) -> Option<Ask> {
     let env = Env::of(ui);
-    let out = TileGrid::<u64>::new(name.to_string())
+    // The grid keeps the tile at its top in place, wherever a new order takes it. While titles are still being read the
+    // books change places all the time, so the tiles go by their place then, and the shelf stays at its beginning.
+    let settling = books.iter().any(|b| !app.library.meta.contains_key(&b.key));
+    let tile = |(at, b): (usize, &'_ Book), read: bool| match (settling, read) {
+        (true, _) => Spot::Place(at, read),
+        (false, true) => Spot::Reading(b.key),
+        (false, false) => Spot::Book(b.key),
+    };
+    let first = reading.iter().enumerate().map(|(at, b)| (tile((at, b), true), b));
+    let tiles: Vec<(Spot, &Book)> = first.chain(books.iter().enumerate().map(|(at, b)| (tile((at, b), false), b))).collect();
+    let at: HashMap<Spot, &Book> = tiles.iter().copied().collect();
+    let groups = if reading.is_empty() {
+        Vec::new()
+    } else {
+        vec![
+            TileGroup::new(Spot::Heading(true), 0, reading.len(), tl!("Continue reading")),
+            TileGroup::new(Spot::Heading(false), reading.len(), books.len(), tl!("Books")),
+        ]
+    };
+    let out = TileGrid::<Spot>::new(tl!("Books").to_string())
         .card()
         .regular_card_padding()
         .aspect(BOOK_ASPECT)
         .detail_line()
-        .zoom(match zoom {
-            Some(zoom) => GridZoom::Bound(Bind::bound(zoom), TileZoom::Ladder),
-            None => GridZoom::Fixed(CONTINUE_ZOOM),
-        })
+        .zoom(GridZoom::Bound(Bind::bound(zoom), TileZoom::Ladder))
+        .groups(&groups)
+        .sizing(Sizing::Fill)
         .select(SelectMode::Single)
         .activate(ActivateOn::Click)
-        .natural_height(true)
-        .show_items(ui, &keyed(books, |b| b.key), &mut |key, _| match books.iter().find(|b| b.key == *key) {
+        .show_items(ui, &keyed(&tiles, |(spot, _)| *spot), &mut |key, _| match at.get(key) {
             Some(book) => book_tile(app, book, pictures, &env),
             None => Tile::new(String::new()),
         });
-    let path_of = |key: u64| books.iter().find(|b| b.key == key).map(|b| b.path.clone());
-    if let Some(path) = out.response.menu.as_ref().and_then(|request| path_of(request.key)) {
+    let path_of = |spot: Spot| at.get(&spot).map(|b| b.path.clone());
+    // The menu stays with the book it was opened on, though another may have taken its place since.
+    let menu_id = ui.scope_id().with("book-menu");
+    let kept = ui.data(|d| d.get_temp::<(Spot, String)>(menu_id));
+    let asked = out.response.menu.as_ref().and_then(|request| match kept {
+        Some((spot, path)) if spot == request.key => Some((spot, path)),
+        _ => path_of(request.key).map(|path| (request.key, path)),
+    });
+    match &asked {
+        Some(asked) => {
+            ui.data_mut(|d| d.insert_temp(menu_id, asked.clone()));
+        }
+        None => ui.data_mut(|d| d.remove::<(Spot, String)>(menu_id)),
+    }
+    if let Some((_, path)) = asked {
         let mut rows = vec![
             Entry::new(Row::Open, tl!("Open")).icon(IconId::new("book-open")),
             Entry::new(Row::Rename, tl!("Rename…")).icon(IconId::new("pencil")),
@@ -242,7 +283,9 @@ fn empty_shelf(app: &MyAppApp, books: usize) -> Option<(Tone, &'static str)> {
 pub(crate) fn shelf(app: &mut MyAppApp, ui: &mut egui::Ui) {
     let mut ask: Option<Ask> = None;
     let shelf = app.shelf_shown();
-    let recent: Vec<Book> = if app.library.section.is_empty() { app.recent_books().into_iter().take(CONTINUE_MAX).collect() } else { Vec::new() };
+    let searching = !app.library.search.trim().is_empty();
+    let recent: Vec<Book> =
+        if app.library.section.is_empty() && !searching { app.recent_books().into_iter().take(CONTINUE_MAX).collect() } else { Vec::new() };
     let mut files: HashMap<u64, String> = shelf.iter().map(|b| (b.key, b.path.clone())).collect();
     files.extend(recent.iter().map(|b| (b.key, b.path.clone())));
     let own = files.iter().filter_map(|(key, path)| Some((*key, app.library.own.picture(path)?))).collect();
@@ -250,30 +293,18 @@ pub(crate) fn shelf(app: &mut MyAppApp, ui: &mut egui::Ui) {
     let thumbs = covers::thumbnails(ui.ctx());
     let pictures = Pictures { thumbs: &thumbs, source: &source };
 
-    egui::ScrollArea::vertical().id_salt("library-main").auto_shrink([false, false]).show(ui, |ui| {
-        if !recent.is_empty() {
-            let _ = Section::fixed(tl!("Continue reading").to_string())
-                .strength(HeaderStrength::Heading)
-                .quiet_header()
-                .header_gap(Gap::Section)
-                .show(ui, |ui, _| {
-                    ask = ask.take().or(book_grid(app, ui, tl!("Continue reading"), &recent, None, pictures));
-                });
-            ui.add_space(12.0);
-        }
-        shelf_header(app, ui, shelf.len());
-        if let Some(folder) = app.library.section.strip_prefix(PINNED_PREFIX).map(str::to_owned) {
-            folder_actions(app, ui, &folder);
-        }
-        ui.add_space(8.0);
-        if let Some((tone, why)) = empty_shelf(app, shelf.len()) {
-            let _ = Notice::new(tone, why.to_string()).show(ui);
-        } else {
-            let mut zoom = app.library.zoom;
-            ask = ask.take().or(book_grid(app, ui, tl!("Books"), &shelf, Some(&mut zoom), pictures));
-            app.library.zoom = zoom;
-        }
-    });
+    shelf_header(app, ui, shelf.len());
+    if let Some(folder) = app.library.section.strip_prefix(PINNED_PREFIX).map(str::to_owned) {
+        folder_actions(app, ui, &folder);
+    }
+    ui.add_space(8.0);
+    if let Some((tone, why)) = empty_shelf(app, shelf.len()) {
+        let _ = Notice::new(tone, why.to_string()).show(ui);
+    } else {
+        let mut zoom = app.library.zoom;
+        ask = book_grid(app, ui, &recent, &shelf, &mut zoom, pictures);
+        app.library.zoom = zoom;
+    }
     match ask {
         Some(Ask::Open(path)) => app.open_recent(&path),
         Some(Ask::Rename(path)) => app.start_book_rename(ui.ctx(), &path),

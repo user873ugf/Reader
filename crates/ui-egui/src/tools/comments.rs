@@ -1,20 +1,19 @@
-//! Commenting in the document view (execution plan M5.3–M5.4; Acrobat's "Add comments").
+//! Drawing and marking in the document view. The Drawing panel lists what is made here as layers.
 //!
-//! - **Tools** ([`CommentTool`]): sticky note, text box, highlight / underline / strikethrough
-//!   (driven by text selection), freehand, line, arrow, rectangle, oval. They live in the quick
-//!   bar in three flyout groups, as in Acrobat's comment toolbar (audit `a14-*`).
+//! - **Tools** ([`CommentTool`]): text box, highlight / underline / strikethrough
+//!   (driven by text selection), freehand, line, arrow, rectangle, oval. They live in the icon rail in flyout groups.
 //! - **On the page:** drawing gestures with live previews; with the Select tool, comments can be
 //!   hovered, selected (blue frame with 8 round handles), moved, resized (rectangles, ovals and
-//!   text boxes), edited (double-click) and deleted (⌫ / Delete); a context menu offers Edit,
-//!   Reply, Set status, Colour and Delete.
-//! - **Composer:** the floating "Add a comment" card used for new notes, text boxes and edits.
+//!   text boxes), edited (double-click) and deleted (⌫ / Delete); a context menu offers their colour,
+//!   their place among the page's layers, their properties and Delete.
+//! - **Composer:** the floating card a text box's or callout's words are typed in.
 //!
 //! Everything is turned into `myapp_engine::Edit`s, queued on the view as `pending_edit` and
 //! applied by the app, so each change is one undo step.
 
 use egui::{Color32, Pos2, Rect};
-use myapp_engine::{Edit, LineEnding, Markup, NewAnnotation, NoteIcon, ReviewState, Rgb, Shape, Style};
-use myapp_render::{Annotation, DocInfo, PageInfo, PageText};
+use myapp_engine::{Edit, LineEnding, Markup, NewAnnotation, Rgb, Shape, Style};
+use myapp_render::{Annotation, DocInfo, PageInfo};
 
 use craft::review::{AnnotationKind, AnnotationTool};
 
@@ -33,30 +32,21 @@ mod composer;
 mod geometry;
 mod menu;
 mod overlay;
-mod popups;
 mod state;
 mod tool;
 
-#[cfg(test)]
-use bridge::hover_tip;
-/// The comment thread of the annotation at `(page, index)`: the key the Comments panel files it under.
-pub use bridge::thread_id;
-pub(crate) use bridge::{PageMap, delete_selected, id_of, key_of, kind_of, parts, pdf_date_seconds, rgb8};
+pub(crate) use bridge::{PageMap, delete_selected, id_of, key_of, parts};
 use colours::usual_marks;
 pub(crate) use colours::{
     MAX_MARKS, RecentColours, border_choice, colour_dot, colour_name, fill_choice, mark_bytes, mark_names, mark_of, mark_rgb, palette, swatch_bytes,
     to_rgb, to_srgba,
 };
 pub(crate) use composer::composer;
-pub(crate) use geometry::caret_snap;
 pub(crate) use geometry::page_rotation;
-#[cfg(test)]
-pub(crate) use geometry::snapped_caret;
 pub use geometry::{drawn_text_box_rect, snug_text_box_rect, text_box_rect};
 pub use menu::CanvasAction;
 pub(crate) use menu::{CommentMenuCx, MenuRights, context_rows, popover_from, quick_bar_controls};
 pub(crate) use overlay::{Hover, show};
-pub(crate) use popups::note_popups;
 pub(crate) use state::PageCx;
 #[cfg(test)]
 use state::after_delete;
@@ -72,7 +62,6 @@ const MAX_FONT_SIZE: f64 = 400.0;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum CommentTool {
-    Note,
     TextBox,
     Highlight,
     Underline,
@@ -88,8 +77,6 @@ pub enum CommentTool {
     PolyLine,
     Cloud,
     Callout,
-    Caret,
-    ReplaceText,
     Attach,
     Eraser,
 }
@@ -99,27 +86,24 @@ pub enum CommentTool {
 pub const GROUPS: [&[CommentTool]; 10] = [
     &[CommentTool::Highlight, CommentTool::FreehandHighlight],
     &[CommentTool::Underline, CommentTool::Squiggly],
-    &[CommentTool::StrikeOut, CommentTool::ReplaceText, CommentTool::Caret],
+    &[CommentTool::StrikeOut],
     &[CommentTool::Ink, CommentTool::Eraser],
     &[CommentTool::Line, CommentTool::PolyLine],
     &[CommentTool::Arrow],
     &[CommentTool::Rectangle, CommentTool::Polygon, CommentTool::Cloud],
     &[CommentTool::Oval],
     &[CommentTool::TextBox, CommentTool::Callout],
-    &[CommentTool::Note, CommentTool::Attach],
+    &[CommentTool::Attach],
 ];
 
-pub const ALL: [CommentTool; 20] = [
+pub const ALL: [CommentTool; 17] = [
     CommentTool::FreehandHighlight,
     CommentTool::Eraser,
-    CommentTool::ReplaceText,
     CommentTool::Attach,
     CommentTool::Polygon,
     CommentTool::PolyLine,
     CommentTool::Cloud,
     CommentTool::Callout,
-    CommentTool::Caret,
-    CommentTool::Note,
     CommentTool::TextBox,
     CommentTool::Highlight,
     CommentTool::Underline,
@@ -136,7 +120,6 @@ impl CommentTool {
     /// The command registry identifier (`"comment.*"`) corresponding to this tool.
     pub fn command(self) -> &'static str {
         match self {
-            Self::Note => "comment.note",
             Self::TextBox => "comment.freetext",
             Self::Highlight => "comment.highlight",
             Self::Underline => "comment.underline",
@@ -152,8 +135,6 @@ impl CommentTool {
             Self::PolyLine => "comment.polyline",
             Self::Cloud => "comment.cloud",
             Self::Callout => "comment.callout",
-            Self::Caret => "comment.caret",
-            Self::ReplaceText => "comment.replace",
             Self::Attach => "comment.attach",
             Self::Eraser => "comment.eraser",
         }
@@ -167,7 +148,6 @@ impl CommentTool {
     /// User-facing label for this commenting tool.
     pub fn label(self) -> &'static str {
         match self {
-            Self::Note => "Add a sticky note",
             Self::TextBox => "Add a text box",
             Self::Highlight => "Highlight",
             Self::Underline => "Underline",
@@ -183,8 +163,6 @@ impl CommentTool {
             Self::PolyLine => "Connected lines",
             Self::Cloud => "Cloud",
             Self::Callout => "Add a callout",
-            Self::Caret => "Insert text",
-            Self::ReplaceText => "Replace text",
             Self::Attach => "Attach file",
             Self::Eraser => "Eraser",
         }
@@ -193,7 +171,6 @@ impl CommentTool {
     /// The framework's annotation kind this tool draws; the Eraser draws none.
     pub(crate) fn kind(self) -> Option<AnnotationKind> {
         Some(match self {
-            Self::Note => AnnotationKind::Note,
             Self::TextBox => AnnotationKind::TextBox,
             Self::Highlight => AnnotationKind::Highlight,
             Self::Underline => AnnotationKind::Underline,
@@ -209,8 +186,6 @@ impl CommentTool {
             Self::PolyLine => AnnotationKind::PolyLine,
             Self::Cloud => AnnotationKind::Cloud,
             Self::Callout => AnnotationKind::Callout,
-            Self::Caret => AnnotationKind::Caret,
-            Self::ReplaceText => AnnotationKind::ReplaceText,
             Self::Attach => AnnotationKind::Attach,
             Self::Eraser => return None,
         })
@@ -229,7 +204,6 @@ impl CommentTool {
     /// Icon name for this commenting tool: a catalogue name, or a Lucide name the app's icon set serves.
     pub fn icon(self) -> &'static str {
         match self {
-            Self::Note => "message-square-plus",
             Self::TextBox => "type",
             Self::Highlight => "highlighter",
             Self::Underline => "text_underline",
@@ -245,8 +219,6 @@ impl CommentTool {
             Self::PolyLine => "spline",
             Self::Cloud => "cloud",
             Self::Callout => "message-square-quote",
-            Self::Caret => "message-square-text",
-            Self::ReplaceText => "replace",
             Self::Attach => "paperclip",
             Self::Eraser => "eraser",
         }
@@ -308,7 +280,6 @@ impl CommentTool {
     /// A placeholder shape of this kind (for per-tool default styles).
     fn sample(self) -> Shape {
         match self {
-            Self::Note => Shape::Note { at: [0.0; 2], icon: NoteIcon::Comment },
             Self::TextBox => Shape::TextBox { rect: [0.0; 4], font_size: 12.0 },
             Self::Highlight | Self::Underline | Self::StrikeOut | Self::Squiggly => {
                 Shape::TextMarkup { kind: self.markup().unwrap_or(Markup::Highlight), quads: Vec::new() }
@@ -323,8 +294,6 @@ impl CommentTool {
             Self::Cloud => Shape::Polygon { vertices: Vec::new(), cloud: true },
             Self::PolyLine => Shape::PolyLine { vertices: Vec::new(), start: LineEnding::None, end: LineEnding::None },
             Self::Callout => Shape::Callout { rect: [0.0; 4], knee: [0.0; 2], point: [0.0; 2], font_size: 10.0, ending: LineEnding::OpenArrow },
-            Self::Caret => Shape::Caret { rect: [0.0; 4] },
-            Self::ReplaceText => Shape::TextMarkup { kind: Markup::StrikeOut, quads: Vec::new() },
             Self::Eraser => Shape::Ink { strokes: Vec::new() },
             Self::Attach => Shape::Attachment { at: [0.0; 2], icon: myapp_engine::AttachIcon::PushPin, file: String::new(), data: Vec::new() },
         }
@@ -371,8 +340,6 @@ pub struct CommentPrefs {
     pub group_tool: [CommentTool; GROUPS.len()],
     /// The colours the highlighter offers.
     pub marks: Vec<[u8; 3]>,
-    /// Hide hover previews on highlight annotations when they contain no comment text beyond the author.
-    pub hide_empty_highlight_hover: bool,
 }
 
 impl Default for CommentPrefs {
@@ -382,9 +349,8 @@ impl Default for CommentPrefs {
             styles: ALL.iter().map(|t| (*t, Style::default_for(&t.sample()))).collect(),
             font_sizes: ALL.iter().filter_map(|t| t.default_font_size().map(|s| (*t, s))).collect(),
             pinned: false,
-            group_tool: GROUPS.map(|group| group.first().copied().unwrap_or(CommentTool::Note)),
+            group_tool: GROUPS.map(|group| group.first().copied().unwrap_or(CommentTool::Highlight)),
             marks: usual_marks(),
-            hide_empty_highlight_hover: false,
         }
     }
 }
@@ -500,21 +466,12 @@ pub(crate) fn made_by(a: &Annotation, tool: CommentTool) -> bool {
 /// The tool whose defaults "Make Current Properties Default" should update.
 ///
 /// Arrows are stored as Line annotations. An arrow ending belongs to the Arrow tool, so its
-/// defaults stay separate from a plain line. A Replace Text group is selected by its caret (the
-/// group's primary, ISO 32000-2 §12.5.6.2), so a caret whose group holds a Replace Text strikeout
-/// (`/IT /StrikeOutTextEdit`) belongs to the Replace Text tool; `all` is the document's listing.
-pub(crate) fn tool_for_default(all: &[Annotation], a: &Annotation, endings: Option<&[LineEnding]>) -> Option<CommentTool> {
+/// defaults stay separate from a plain line.
+pub(crate) fn tool_for_default(a: &Annotation, endings: Option<&[LineEnding]>) -> Option<CommentTool> {
     match tool_for(a) {
         Some(CommentTool::Line) if endings.is_some_and(|ends| ends.iter().copied().any(arrow_ending)) => Some(CommentTool::Arrow),
-        Some(CommentTool::Caret) if replaces_text(all, a) => Some(CommentTool::ReplaceText),
         other => other,
     }
-}
-
-/// Whether the caret `a` is the primary of a Replace Text group: a grouped strikeout with
-/// `/IT /StrikeOutTextEdit` is one of its subordinates.
-fn replaces_text(all: &[Annotation], a: &Annotation) -> bool {
-    all.iter().any(|s| s.is_group_member() && s.subtype == "StrikeOut" && s.intent.as_deref() == Some("StrikeOutTextEdit") && s.replies_to(a))
 }
 
 fn arrow_ending(ending: LineEnding) -> bool {
@@ -532,16 +489,46 @@ pub(crate) fn defaultable(a: &Annotation) -> bool {
     tool_for(a).is_some() || typed_text(a)
 }
 
+/// A drawing or a marking on a page: a layer of the Drawing panel, which the tools select and change. The notes of other
+/// apps (sticky notes, inserted text, proposed replacements, replies) are none: they stay in the file, unseen.
+pub(crate) fn is_drawing(a: &Annotation) -> bool {
+    a.is_comment() && !matches!(a.subtype.as_str(), "Text" | "Caret" | "Popup") && a.intent.as_deref() != Some("StrikeOutTextEdit")
+}
+
+/// What a drawing is called where it has no name of its own.
+pub(crate) fn kind_label(a: &Annotation) -> &str {
+    match a.intent.as_deref() {
+        Some("FreeTextCallout") => "Callout",
+        Some("PolygonCloud") => "Cloud",
+        Some("FreeTextTypeWriter") => "Typewriter",
+        Some("FreehandHighlight") if a.subtype == "Ink" => "Freehand-Highlight",
+        _ => subtype_label(&a.subtype),
+    }
+}
+
+/// Reader-friendly names of the annotation subtypes.
+pub(crate) fn subtype_label(subtype: &str) -> &str {
+    match subtype {
+        "FreeText" => "Text box",
+        "StrikeOut" => "Strikethrough",
+        "Square" => "Rectangle",
+        "Circle" => "Oval",
+        "Ink" => "Drawing",
+        "PolyLine" => "Connected lines",
+        "FileAttachment" => "Attachment",
+        "Redact" => "Redaction mark",
+        other => other,
+    }
+}
+
 /// The tool that makes comments like `a` (for Make Current Properties Default).
 pub fn tool_for(a: &Annotation) -> Option<CommentTool> {
     Some(match (a.subtype.as_str(), a.intent.as_deref()) {
-        ("Text", _) => CommentTool::Note,
         ("FreeText", Some("FreeTextCallout")) => CommentTool::Callout,
         ("FreeText", Some("FreeTextTypeWriter")) => return None,
         ("FreeText", _) => CommentTool::TextBox,
         ("Highlight", _) => CommentTool::Highlight,
         ("Underline", _) => CommentTool::Underline,
-        ("StrikeOut", Some("StrikeOutTextEdit")) | ("Caret", Some("Replace")) => CommentTool::ReplaceText,
         ("StrikeOut", _) => CommentTool::StrikeOut,
         ("Squiggly", _) => CommentTool::Squiggly,
         ("Ink", Some("FreehandHighlight")) => CommentTool::FreehandHighlight,
@@ -552,7 +539,6 @@ pub fn tool_for(a: &Annotation) -> Option<CommentTool> {
         ("Polygon", Some("PolygonCloud")) => CommentTool::Cloud,
         ("Polygon", _) => CommentTool::Polygon,
         ("PolyLine", _) => CommentTool::PolyLine,
-        ("Caret", _) => CommentTool::Caret,
         ("FileAttachment", _) => CommentTool::Attach,
         _ => return None,
     })

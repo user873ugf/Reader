@@ -356,7 +356,7 @@ pub struct OutlineItem {
     pub bold: bool,
 }
 
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, Default)]
 pub struct Annotation {
     pub page: usize,
     pub subtype: String,
@@ -388,6 +388,11 @@ pub struct Annotation {
     pub quads: Vec<[f32; 8]>,
     /// The Locked flag (`/F` bit 8): the comment can't be moved, resized, restyled or deleted.
     pub locked: bool,
+    /// The Hidden flag (`/F` bit 2): its layer is hidden, on screen and on paper.
+    pub hidden: bool,
+    /// The name a person gave its layer (`/PCLayer`), and the group of layers it is in (`/PCLayerGroup`).
+    pub layer: Option<String>,
+    pub layer_group: Option<String>,
     /// `/IT`, the intent: `FreeTextCallout`, `PolygonCloud`, `FreeTextTypeWriter`…
     pub intent: Option<String>,
     /// A Fill & Sign mark: typed text, a check, cross, dot or line, or a typed, drawn or picture
@@ -932,6 +937,9 @@ mod review_state_tests {
                 state: state.map(Into::into),
                 quads: Vec::new(),
                 locked: false,
+                hidden: false,
+                layer: None,
+                layer_group: None,
                 intent: None,
                 fill_sign: false,
                 no_rotate: false,

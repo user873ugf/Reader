@@ -179,7 +179,7 @@ pub(crate) fn panel(ui: &mut egui::Ui, state: &Option<CompareState>, id: DocId) 
             action = Some(PanelAction::SideBySide(side));
         }
         Row::new().show(ui, |ui, _| {
-            if Button::new(tl!("Mark as comments").to_string()).show(ui).clicked() {
+            if Button::new(tl!("Mark on the pages").to_string()).show(ui).clicked() {
                 action = Some(PanelAction::Mark);
             }
             if Button::new(tl!("Report…").to_string()).show(ui).clicked() {
@@ -303,9 +303,9 @@ impl MyAppApp {
                         self.views[index].document_changed(ctx, &info);
                     }
                     self.notify(if n == 1 {
-                        tl!("Added 1 comment").to_string()
+                        tl!("Added 1 mark").to_string()
                     } else {
-                        crate::i18n::fmt(tl!("Added {n} comments"), &[("n", &n.to_string())])
+                        crate::i18n::fmt(tl!("Added {n} marks"), &[("n", &n.to_string())])
                     });
                 }
                 Err(e) => self.notify_error(e),

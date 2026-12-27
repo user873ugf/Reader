@@ -13,7 +13,7 @@ use crate::comments::{self, CommentPrefs, CommentTool, MAX_LINE_WIDTH, MAX_MARKS
 
 /// The tools whose look is set here: all but the ones that leave a plain icon or nothing.
 fn looks() -> impl Iterator<Item = CommentTool> {
-    comments::GROUPS.into_iter().flatten().copied().filter(|tool| !matches!(tool, CommentTool::Eraser | CommentTool::Attach | CommentTool::Caret))
+    comments::GROUPS.into_iter().flatten().copied().filter(|tool| !matches!(tool, CommentTool::Eraser | CommentTool::Attach))
 }
 
 fn ink([r, g, b]: [u8; 3], opacity: f64) -> Color32 {
@@ -54,7 +54,7 @@ fn drawn(painter: &egui::Painter, at: Rect, tool: CommentTool, prefs: &CommentPr
         CommentTool::Highlight => _ = painter.rect_filled(at.expand2(vec2(2.0, 1.0)), 0.0, color),
         CommentTool::FreehandHighlight => _ = painter.add(Shape::line(wave(0.12, 1.5, at.center().y), stroke)),
         CommentTool::Underline => _ = painter.hline(at.x_range(), at.bottom(), Stroke::new(1.5, color)),
-        CommentTool::StrikeOut | CommentTool::ReplaceText => _ = painter.hline(at.x_range(), at.center().y + 1.0, Stroke::new(1.5, color)),
+        CommentTool::StrikeOut => _ = painter.hline(at.x_range(), at.center().y + 1.0, Stroke::new(1.5, color)),
         CommentTool::Squiggly => _ = painter.add(Shape::line(wave(1.2, 1.6, at.bottom() + 1.0), Stroke::new(1.3, color))),
         CommentTool::Ink => _ = painter.add(Shape::line(wave(0.33, 9.0, at.center().y), stroke)),
         CommentTool::Line | CommentTool::PolyLine => _ = painter.line_segment([shape.left_bottom(), shape.right_top()], stroke),
@@ -63,7 +63,6 @@ fn drawn(painter: &egui::Painter, at: Rect, tool: CommentTool, prefs: &CommentPr
             let around = egui::epaint::EllipseShape { center: shape.center(), radius: shape.size() / 2.0, fill, stroke, angle: 0.0 };
             _ = painter.add(around);
         }
-        CommentTool::Note => _ = painter.rect_filled(Rect::from_center_size(shape.left_top() + vec2(4.0, 6.0), vec2(16.0, 14.0)), 3.0, color),
         CommentTool::Cloud => _ = painter.rect(shape, 14.0, fill, stroke, StrokeKind::Middle),
         _ => _ = painter.rect(shape, 0.0, fill, stroke, StrokeKind::Middle),
     }

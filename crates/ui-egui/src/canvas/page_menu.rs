@@ -25,7 +25,6 @@ pub(crate) enum PageMenuAction {
     Paste(usize, [f64; 2]),
     /// Paste the copied comments, centred at this point of the page.
     PasteComments(usize, [f64; 2]),
-    AddComment(usize, [f64; 2]),
     AddBookmark,
     TakeSnapshot,
     EditPdf,
@@ -43,7 +42,6 @@ pub(crate) enum PageMenuAction {
 pub(crate) struct PageMenuPerms {
     pub can_modify: bool,
     pub can_assemble: bool,
-    pub can_annotate: bool,
     pub can_print: bool,
     pub can_copy: bool,
     pub can_copy_items: bool,
@@ -100,7 +98,6 @@ pub(crate) struct PageMenuPick {
 pub(crate) struct PageMenuCx<'a> {
     pub doc: &'a myapp_engine::Document,
     pub info: &'a DocInfo,
-    pub prefs: &'a comments::CommentPrefs,
     pub rights: comments::MenuRights,
     pub recent: &'a comments::RecentColours,
     pub tool: QuickTool,
@@ -156,12 +153,11 @@ pub(crate) fn default_rows(perms: &PageMenuPerms, page: usize, at: [f64; 2], pic
         chord_of: Some("edit.paste"),
     });
     if perms.can_paste_comments {
-        rows.push(item(tl!("Paste comments").to_string(), true, A::PasteComments(page, at)));
+        rows.push(item(tl!("Paste drawings").to_string(), true, A::PasteComments(page, at)));
     }
     rows.push(PageMenuRow::Separator);
-    rows.push(item(tl!("Add comment").to_string(), perms.can_annotate, A::AddComment(page, at)));
     if perms.has_annotations {
-        rows.push(item(tl!("Flatten comments").to_string(), perms.can_modify, A::FlattenComments));
+        rows.push(item(tl!("Flatten drawings").to_string(), perms.can_modify, A::FlattenComments));
     }
     rows.push(item(tl!("Add bookmark").to_string(), perms.can_assemble, A::AddBookmark));
     if perms.can_quote {
@@ -368,7 +364,6 @@ fn rows(ui: &mut egui::Ui, view: &mut DocView, cx: &PageMenuCx<'_>, menu_for: Op
                 view,
                 info: cx.info,
                 deletable: &|page, index| cx.doc.annotation_deletable(page, index),
-                prefs: cx.prefs,
                 rights: cx.rights,
                 recent: cx.recent,
                 tool,
@@ -387,7 +382,6 @@ fn rows(ui: &mut egui::Ui, view: &mut DocView, cx: &PageMenuCx<'_>, menu_for: Op
     let perms = PageMenuPerms {
         can_modify,
         can_assemble: cx.doc.allows_assembly(),
-        can_annotate: cx.rights.allowed,
         can_print: cx.doc.allows_printing(),
         can_copy: cx.can_copy,
         can_copy_items,

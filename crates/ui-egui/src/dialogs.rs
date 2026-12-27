@@ -14,6 +14,8 @@ pub(super) mod hairlines_ui;
 pub(crate) mod host;
 pub(super) mod marks_picture;
 pub(super) mod marks_ui;
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) mod notes_look;
 pub(crate) mod page_dialogs;
 pub(crate) mod page_props;
 pub(super) mod pageboxes;
@@ -29,7 +31,6 @@ pub(crate) mod rename_ui;
 pub(crate) mod shortcuts;
 pub(crate) mod signature;
 pub(super) mod standards_ui;
-pub(crate) mod summarize;
 pub(crate) mod toolbar_editor;
 pub(super) mod word_count_ui;
 

@@ -549,13 +549,6 @@ impl MyAppApp {
                     _ => return Err("comment-tool-pinned must be true or false".into()),
                 };
             }
-            ("hide-empty-highlight-hover", _) => {
-                self.comment_prefs.hide_empty_highlight_hover = match value {
-                    "true" => true,
-                    "false" => false,
-                    _ => return Err("hide-empty-highlight-hover must be true or false".into()),
-                };
-            }
             ("page-boxes", _) => {
                 self.show_page_boxes = match value {
                     "on" => true,
@@ -681,6 +674,8 @@ impl MyAppApp {
             "preferences" => self.open_preferences(),
             "toolbar" => self.open_toolbar_editor(),
             "paper_templates" => self.open_paper_editor(),
+            #[cfg(not(target_arch = "wasm32"))]
+            "notes_look" => self.open_notes_look(),
             "paper_preview" => self.preview_template(None),
             // The preview on one template: `paper_preview/sepia`.
             page if page.starts_with("paper_preview/") => self.preview_template(Some(page.trim_start_matches("paper_preview/"))),

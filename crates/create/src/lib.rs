@@ -5,6 +5,7 @@
 use myapp_cos::{Dict, Document, ObjRef, Object, PdfString, Stream, serialize};
 
 mod extract;
+pub mod sheets;
 mod text_font;
 mod upright_image;
 #[cfg(test)]

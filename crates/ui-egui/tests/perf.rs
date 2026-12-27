@@ -44,7 +44,7 @@ fn pdf(objs: Vec<String>) -> Vec<u8> {
     out
 }
 
-/// Named roots, none with replies: the panel still looks up every root's thread.
+/// `n` named squares on one page.
 fn named_comments(n: usize) -> Vec<u8> {
     let annots: Vec<String> = (0..n).map(|i| format!("{} 0 R", i + 4)).collect();
     let mut objs = vec![
@@ -112,30 +112,18 @@ fn most_work(
     most
 }
 
-/// A folded page builds no comment cards, and an open one builds cards for the rows in view only, not for all 10,000 roots.
+/// The Drawing panel builds the layers in view only: ten thousand of them cost what a hundred do.
 #[test]
-fn a_folded_page_builds_no_comment_cards_and_an_open_one_builds_only_the_rows_in_view() {
-    const ROOTS: u32 = 10_000;
-    let mut h = harness(named_comments(ROOTS as usize), &[("left", "closed"), ("panel", "comments")]);
-    h.state_mut().views[0].session.comments.panel.collapsed_pages = vec![0];
-    {
+fn the_drawing_panel_builds_only_the_layers_in_view() {
+    let work = |drawings: usize, panel: &str| {
+        let mut h = harness(named_comments(drawings), &[("left", "closed"), ("panel", panel)]);
         let state = h.state();
-        let info = &state.session.get(state.views[0].id).unwrap().info;
-        assert_eq!(info.pages.len(), 1);
-        assert_eq!(info.annotations.len(), ROOTS as usize);
-        for a in &info.annotations {
-            assert_eq!(a.name.as_deref(), Some(format!("root-{}", a.index).as_str()));
-            assert!(a.in_reply_to.is_none());
-            assert!(a.state.is_none());
-        }
-        assert_eq!(state.views[0].session.comments.panel.collapsed_pages, [0]);
-    }
-    let (folded, _) = most_work(&mut h, Some("CommentRow"), 6, |_, _| {});
-    assert_eq!(folded, 1, "a folded page builds only its heading row, no cards");
-    h.state_mut().views[0].session.comments.panel.collapsed_pages.clear();
-    let (open, _) = most_work(&mut h, Some("CommentRow"), 6, |_, _| {});
-    assert!(open > 0, "the open page builds the cards in view");
-    assert!(open < ROOTS, "{open} cards for {ROOTS} roots: only the rows in view are built");
+        assert_eq!(state.session.get(state.views[0].id).unwrap().info.annotations.len(), drawings);
+        most_work(&mut h, None, 6, |_, _| {}).0
+    };
+    let (closed, few, many) = (work(100, "none"), work(100, "comments"), work(10_000, "comments"));
+    assert!(few > closed, "the panel shows its layers: {few} runs against {closed}");
+    assert!(many <= few + few / 10, "{many} runs for ten thousand layers, {few} for a hundred: only the rows in view are built");
 }
 
 /// Jumping through a long document costs work for the pages in view only: the work at 500 pages is no more than at 50.
@@ -181,12 +169,12 @@ fn wheel_frames_build_only_the_pages_in_view() {
     assert!(large.1 <= small.1, "passes in one frame: {} at 500 pages, {} at 50", large.1, small.1);
 }
 
-/// The Comments, Pages and Fields panels build rows for the rows in view, not for every item: the most row runs in one
+/// The Pages and Fields panels build rows for the rows in view, not for every item: the most row runs in one
 /// frame at 500 pages are no more than at 50.
 #[test]
 fn panels_build_only_the_rows_in_view() {
-    // The Fields panel has no field in this document, so only the relation holds there; the others must build rows.
-    for (panel, row, builds) in [("comments", "CommentRow", true), ("pages", "Tile", true), ("fields", "ListRow", false)] {
+    // The Fields panel has no field in this document, so only the relation holds there; the other must build rows.
+    for (panel, row, builds) in [("pages", "Tile", true), ("fields", "ListRow", false)] {
         let work = |n: usize| {
             let mut h = harness(big(n), &[("panel", panel)]);
             most_work(&mut h, Some(row), 60, |h, f| h.state_mut().views[0].view.go_to = Some(GoTo::Top { page: (f * 5) % 50, fraction: 0.3 })).0
