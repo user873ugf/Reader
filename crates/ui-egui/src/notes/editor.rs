@@ -135,6 +135,9 @@ pub(crate) struct State {
     pub(super) breaks: Vec<usize>,
     /// Where the menu of a block was asked for with a press on the block itself.
     menu_at: Option<egui::Pos2>,
+    /// The block the right button went down on. The caret goes there too and may unfold a block above, so by the time the
+    /// button is up the pointer can be over another one.
+    pressed_on: Option<usize>,
     /// The block whose edge is being dragged.
     pub(super) sizing: Option<super::size::Sizing>,
     /// The blocks that show all their lines whatever height they were given.
@@ -1858,8 +1861,15 @@ impl Editor<'_> {
 
     /// A right-click on a block opens its menu there. The cells of a table have one of their own.
     fn press_for_menu(&mut self, ui: &Ui, page: &Page, over_page: Option<egui::Pos2>, origin: egui::Pos2) {
-        let Some(at) = over_page.filter(|at| at.x >= origin.x - 4.0 && ui.input(|i| i.pointer.secondary_clicked())) else { return };
-        let on = page.parts.iter().position(|p| (p.top..=p.bottom).contains(&(at.y - origin.y)));
+        let Some(at) = over_page.filter(|at| at.x >= origin.x - 4.0) else { return };
+        let (down, up) = ui.input(|i| (i.pointer.button_pressed(egui::PointerButton::Secondary), i.pointer.secondary_clicked()));
+        if down {
+            self.state.pressed_on = page.part_at(at.y - origin.y);
+        }
+        if !up {
+            return;
+        }
+        let on = self.state.pressed_on.take().or_else(|| page.part_at(at.y - origin.y));
         let Some((index, part)) = on.and_then(|n| Some((n, page.parts.get(n)?))) else { return };
         if part.part.kind != Kind::Table || part.live {
             (self.state.menu, self.state.menu_at) = (Some(index), Some(at));

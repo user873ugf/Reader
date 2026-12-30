@@ -760,6 +760,14 @@ impl Page {
         self.lines.iter().find(|line| at <= line.range.end)
     }
 
+    /// The block at `y`, or the closer one of the two that `y` is between; none below the last.
+    pub fn part_at(&self, y: f32) -> Option<usize> {
+        let below = self.parts.iter().position(|p| y <= p.bottom)?;
+        let above = below.checked_sub(1);
+        let nearer = |a: &usize| self.parts.get(*a).zip(self.parts.get(below)).is_some_and(|(a, b)| y - a.bottom < b.top - y);
+        Some(above.filter(nearer).unwrap_or(below))
+    }
+
     /// The block at height `y`: the one it is on, or the nearest.
     pub fn part_near(&self, y: f32) -> Option<usize> {
         self.parts.iter().position(|p| y < p.bottom + 1.0).or(self.parts.len().checked_sub(1))

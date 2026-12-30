@@ -59,6 +59,34 @@ fn a_right_click_aligns_the_blocks_chosen() {
     assert_eq!((one.matches("right").count(), one.matches("center").count()), (1, 2), "{one}");
 }
 
+/// The menu is of the block that was pressed, though the press puts the caret in the folded code above it and unfolds that.
+#[test]
+fn a_right_click_under_folded_code_is_for_the_block_pressed() {
+    let lines = (0..12).map(|n| format!("let line_{n} = {n};\n")).collect::<String>();
+    let (_shelf, mut s) = note("menu-folded", "");
+    s.h.get_by_role_and_label(Role::MultilineTextInput, "Note").focus();
+    s.h.run_steps(2);
+    s.h.event(egui::Event::PasteImage(std::sync::Arc::new(egui::ColorImage::filled([200, 160], egui::Color32::RED))));
+    s.h.run_steps(4);
+    let picture = text(&s);
+    s.h.set_option("note_text", &format!("```rust size=300x90\n{lines}```\n\n{}\n\nafter", picture.trim())).unwrap();
+    s.settle();
+    s.h.run_steps(6);
+    // The caret leaves the code, which folds.
+    let end = note_rect(&s).center_bottom() - egui::vec2(0.0, 6.0);
+    click_at(&mut s.h, end);
+    s.h.run_steps(4);
+    s.h.get_by(|n| n.role() == Role::Button && n.label().is_some_and(|l| l.contains("more lines")));
+    let code = s.h.get_by_label("Language of the code: Rust").rect();
+    let words = note_rect(&s);
+    right_click(&mut s, egui::pos2(words.left() + 60.0, code.top() + 190.0));
+    assert!(s.h.query_by_role_and_label(Role::MenuItem, "Language of the code…").is_none(), "not the code's menu");
+    choose(&mut s, "Centre");
+    let all = text(&s);
+    let line = all.lines().find(|l| l.starts_with("![")).expect("the picture");
+    assert!(line.contains("center"), "{all}");
+}
+
 /// An edge of a block of code is dragged to a size the note keeps, with the lines it hides one press away.
 #[test]
 fn the_edges_of_a_block_are_dragged() {
