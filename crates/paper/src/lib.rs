@@ -1,23 +1,26 @@
-//! The Paper view: a book's pages set anew for reading, in the reader's own typefaces, sizes, spacing, margins and
-//! colours. The text of a page stays on that page: what no longer fits is set tighter, and a page whose text can't be set
-//! again faithfully (columns, a scan, text over a drawing) is left as it is and says why.
+//! The Paper view: a book's pages restyled for reading, in the reader's own typefaces, sizes, spacing, margins and colours.
+//! No word changes its line and no line its page: each stays where the book puts it, in columns and tables too, and the page
+//! grows with larger text. A page whose text can't be set again faithfully (a scan, text over a drawing) is left as it is and
+//! says why.
 //!
 //! [`Book::learn`] reads how the book is set, [`Sheet::read`] what a page holds and the part each paragraph plays,
-//! [`set()`] places it in a [`PaperText`], and [`rewrite`] draws the result on a copy of the document. The book's own file is
-//! never written.
+//! [`set()`] places it as a [`PaperText`] says, and [`rewrite`] draws the result on a copy of the document. The book's own
+//! file is never written.
 
 #![deny(clippy::unwrap_used, clippy::expect_used, clippy::panic, clippy::unimplemented, clippy::todo, clippy::unreachable)]
 
 mod face;
+mod place;
 mod read;
 mod set;
 mod style;
 mod write;
 
-pub use face::{Face, Faces, MONO, alone};
+pub use face::{BOOK, Face, Faces, MONO, alone};
+pub use place::PageMap;
 pub use read::{Block, Book, Content, Reason, Sheet};
-pub use set::{Kept, Placed, SetPage, Squeeze, set};
-pub use style::{Align, Fix, Look, MARGINS, PaperText, Role, SIZES};
+pub use set::{Kept, Placed, SetPage, Setting, Shape, set};
+pub use style::{Align, Border, Case, Fit, Fix, HeaderText, Look, MARGINS, NumberPlace, NumberStyle, Ornament, PaperText, Role, SIZES};
 pub use write::{Fonts, embed, look_of, rewrite};
 
 /// A box on the page in points, y down from its top left: `[left, top, right, bottom]`.

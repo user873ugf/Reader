@@ -256,7 +256,7 @@ fn preferences_theme_rows_and_use_system_setting_stay_in_sync() {
     use egui::accesskit::Role;
     /// Whether `choice` is the mode picked.
     fn chosen(h: &Harness<'static, MyAppApp>, choice: &str) -> bool {
-        h.get_by_role_and_label(Role::RadioButton, choice).accesskit_node().toggled() == Some(egui::accesskit::Toggled::True)
+        h.get_by_role_and_label(Role::ComboBox, "Appearance mode").value().as_deref() == Some(choice)
     }
     /// Whether the card of the theme `name` is the one chosen.
     fn wears(h: &Harness<'static, MyAppApp>, name: &str) -> bool {
@@ -264,9 +264,11 @@ fn preferences_theme_rows_and_use_system_setting_stay_in_sync() {
         card.accesskit_node().is_selected() == Some(true) || card.accesskit_node().toggled() == Some(egui::accesskit::Toggled::True)
     }
     fn pick(h: &mut Harness<'static, MyAppApp>, choice: &str) {
-        h.get_by_role_and_label(Role::RadioButton, choice).scroll_to_me();
-        h.run_steps(2);
-        h.get_by_role_and_label(Role::RadioButton, choice).click();
+        h.get_by_role_and_label(Role::ComboBox, "Appearance mode").scroll_to_me();
+        h.run_steps(4);
+        h.get_by_role_and_label(Role::ComboBox, "Appearance mode").click();
+        h.run_steps(3);
+        h.get_by_role_and_label(Role::ListBoxOption, choice).click();
         h.run_steps(3);
     }
     /// Picks the theme `choice` by its card.

@@ -1,9 +1,4 @@
-//! The page view's scroll bar: a usable width, not a sliver the user must preempt (#9001).
-//!
-//! A 3-pixel floating sliver is a target the user must preempt; a scroll bar is interacted with
-//! more than a button and should be a comparable, reachable size. The docked bar (18 pt) is
-//! stable in every state — it does not grow when the pointer moves onto it — whereas the
-//! floating bar's thumb grows from 2 pt to 6 pt on hover.
+//! The page view's scroll bar: thin, over the page, and taking no room from it. Dragging it is checked in `viewer`.
 
 use egui_kittest::Harness;
 use egui_kittest::kittest::Queryable;
@@ -34,9 +29,11 @@ fn vertical_bar(h: &Harness<'static, MyAppApp>) -> egui::Rect {
     h.get_by_role_and_label(egui::accesskit::Role::ScrollBar, "Vertical scroll bar").rect()
 }
 
+/// The bar stands thin over the page and takes no room from it.
 #[test]
-fn the_vertical_scroll_bar_is_a_usable_width() {
+fn the_vertical_scroll_bar_stands_over_the_page() {
     let h = harness();
-    let track = vertical_bar(&h);
-    assert!(track.width() >= 16.0, "the scroll bar is a usable width ({:.1} pt), not a sliver the user must preempt", track.width());
+    let (track, view) = (vertical_bar(&h), h.state().views[0].viewport_rect());
+    assert!(view.contains_rect(track), "{track:?} in {view:?}");
+    assert!(track.width() < 14.0, "a thin bar: {track:?}");
 }

@@ -2944,46 +2944,6 @@ fn full_screen_press_made_during_a_transition_opens_nothing_when_released() {
     assert!(h.state().views[0].session.forms.focus.is_none(), "released on the field once page 2 is in: nothing opens");
 }
 
-/// In full screen a double-click on a note opens its pop-up, and turns no page: the pointer stays
-/// active "so that you can click links and open notes" (*Adobe Acrobat Help*, 2019, p. 65).
-#[test]
-fn full_screen_double_click_on_a_note_opens_it_and_turns_no_page() {
-    const NOTE: &[u8] = b"%PDF-1.7
-1 0 obj << /Type /Catalog /Pages 2 0 R >> endobj
-2 0 obj << /Type /Pages /Kids [3 0 R 5 0 R] /Count 2 /MediaBox [0 0 300 400] >> endobj
-3 0 obj << /Type /Page /Parent 2 0 R /Annots [4 0 R] >> endobj
-4 0 obj << /Type /Annot /Subtype /Text /Rect [100 100 124 124] /Contents (Hello) /T (A) /F 4 >> endobj
-5 0 obj << /Type /Page /Parent 2 0 R >> endobj
-trailer << /Root 1 0 R >>
-%%EOF";
-    let mut h = harness_stepping(1.0 / 60.0, &[]);
-    let ctx_h = h.ctx.clone();
-    h.state_mut().open_bytes(&ctx_h, "note.pdf", None, NOTE.to_vec()).expect("opens");
-    h.run_steps(8);
-    h.key_press_modifiers(Modifiers::COMMAND, Key::L);
-    h.run_steps(6);
-    // Until the page's raster is in: before it, full screen takes no press on the page.
-    settle(&mut h);
-    let n = h.state().views.len() - 1;
-    let r = h.state().views[n].page_screen_rect(0).expect("page 1 on screen");
-    let p = egui::pos2(r.left() + r.width() * 112.0 / 300.0, r.top() + r.height() * (400.0 - 112.0) / 400.0);
-    h.hover_at(p);
-    h.run_steps(2);
-    for _ in 0..2 {
-        for pressed in [true, false] {
-            h.event(egui::Event::PointerButton { pos: p, button: egui::PointerButton::Primary, pressed, modifiers: Modifiers::NONE });
-        }
-        h.step();
-    }
-    // Past the double-click time, when a turn would have come.
-    h.run_steps(30);
-    assert_eq!(h.state().views[n].current(), 0, "no page turned");
-    // A double-click on a note opens its pop-up window, as in Acrobat (comment.popups).
-    let note =
-        h.state().session.get(h.state().views[n].id).unwrap().info.annotations.iter().find(|a| a.subtype == "Text").cloned().expect("the note");
-    assert_eq!(note.popup.map(|w| w.open), Some(true), "the note's pop-up is open");
-}
-
 /// Escape leaves full screen while a transition plays and while a display time counts, and the
 /// display time stops with it: the page reached stays.
 #[test]

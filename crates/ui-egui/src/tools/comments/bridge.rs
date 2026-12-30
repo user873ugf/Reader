@@ -5,18 +5,18 @@
 
 use std::collections::HashMap;
 
-use chrono::NaiveDate;
 use craft::behavior::kurbo::{Point, Rect, Vec2};
 use craft::behavior::{CanvasView, Cursor, CursorIcon};
 use craft::pages::ui::PlacedPage;
-use craft::review::annotate::{marker_rect, pick_at};
+use craft::review::annotate::pick_at;
 use craft::review::ui::AnnotateTool;
-use craft::review::{Annotation as Marked, AnnotationEdit, AnnotationId, AnnotationKind, HandleRule, Placement, ThreadId};
+use craft::review::{Annotation as Marked, AnnotationEdit, AnnotationId, AnnotationKind, HandleRule, Placement};
 
-use super::geometry::{CARET_SIZE, frame, on_text, reshapable, resizable};
-use super::popups::has_popup;
-use super::state::{CommentView, Composer, ComposerKind, PageCx};
-use super::{Annotation, CommentPrefs, CommentTool, DocInfo, Edit, LineEnding, NewAnnotation, PageInfo, QuickTool, Shape, tool_for_default};
+use super::geometry::{frame, on_text, reshapable, resizable};
+use super::state::{CommentView, Composer, ComposerKind};
+use super::{
+    Annotation, CommentPrefs, CommentTool, DocInfo, Edit, LineEnding, NewAnnotation, PageInfo, QuickTool, Shape, is_drawing, tool_for_default,
+};
 // PLAN: assumed `PagePart::new(owner, page, shape: Vec<egui::Rect>, layer)` with `.passes_drag()`, `.tip(String)` and
 // `.cursor(CursorIcon)`, and `Owner::Comment { index }` (pdf-canvas-w9, `canvas/page_parts.rs`).
 use crate::canvas::page_parts::{Owner, PageLayer, PagePart};
@@ -31,17 +31,6 @@ pub(crate) fn id_of(page: usize, index: usize) -> AnnotationId {
 pub(crate) fn key_of(id: AnnotationId) -> (usize, usize) {
     let half = |v: u64| usize::try_from(v).unwrap_or(usize::MAX);
     (half(id.0 >> 32), half(id.0 & u64::from(u32::MAX)))
-}
-
-/// The panel's thread id of the comment at `(page, index)`: the comment's own annotation id. The one mapping the
-/// panel, the pop-ups and the tests use.
-pub fn thread_id(page: usize, index: usize) -> ThreadId {
-    ThreadId(id_of(page, index).0)
-}
-
-/// The `(page, index)` of a thread's root comment.
-pub(crate) fn thread_key(thread: ThreadId) -> (usize, usize) {
-    key_of(AnnotationId(thread.0))
 }
 
 /// The pages on screen this pass with the document's page geometry and the canvas view that shows them: the maps
@@ -234,12 +223,12 @@ fn bounds(points: &[Point]) -> Option<Rect> {
 /// The annotation as the framework's `AnnotationKind`: the kind of tool that makes it, and for what no tool makes (a
 /// stamp, typed text, a sound) the nearest that behaves alike.
 // PLAN: `DocInfo` carries no line endings, so an arrow reads as a Line here.
-pub(crate) fn kind_of(all: &[Annotation], a: &Annotation) -> AnnotationKind {
+pub(crate) fn kind_of(a: &Annotation) -> AnnotationKind {
     // A drawn signature is picked by its box, including the spaces between its strokes.
     if a.fill_sign && a.subtype == "Ink" {
         return AnnotationKind::Rectangle;
     }
-    tool_for_default(all, a, None).and_then(CommentTool::kind).unwrap_or(match a.subtype.as_str() {
+    tool_for_default(a, None).and_then(CommentTool::kind).unwrap_or(match a.subtype.as_str() {
         "FreeText" => AnnotationKind::TextBox,
         "Stamp" => AnnotationKind::Rectangle,
         _ => AnnotationKind::Note,
@@ -257,7 +246,7 @@ pub(crate) fn rgb8(c: [f32; 3]) -> [u8; 3] {
 pub(super) fn marked(map: &PageMap<'_>, a: &Annotation, members: &[&Annotation], allowed: bool) -> Option<Marked> {
     let info = map.info;
     let page = info.pages.get(a.page)?;
-    let kind = kind_of(&info.annotations, a);
+    let kind = kind_of(a);
     let rotation = page.rotation;
     let mut rect = map.doc_rect(a.page, frame(a, rotation));
     for m in members {
@@ -267,21 +256,12 @@ pub(super) fn marked(map: &PageMap<'_>, a: &Annotation, members: &[&Annotation],
     let points = if kind.is_pointwise() || kind == AnnotationKind::Callout {
         a.points.iter().map(|q| doc(*q)).collect()
     } else if kind.is_markup() {
-        let mut pts: Vec<Point> = std::iter::once(a)
+        std::iter::once(a)
             .chain(members.iter().copied())
             .flat_map(|m| m.quads.iter())
             .flat_map(|q| [[q[0], q[1]], [q[2], q[3]], [q[4], q[5]], [q[6], q[7]]])
             .map(doc)
-            .collect();
-        // A Replace Text proposal pairs a strikeout (quads) with a caret (rect only): include the
-        // caret's box as a quad so `body_hit` / `pick_at` hits the caret directly too.
-        if kind == AnnotationKind::ReplaceText {
-            for c in std::iter::once(a).chain(members.iter().copied()).filter(|m| m.subtype == "Caret") {
-                let r = frame(c, rotation);
-                pts.extend([[r[0], r[3]], [r[2], r[3]], [r[0], r[1]], [r[2], r[1]]].into_iter().map(doc));
-            }
-        }
-        pts
+            .collect()
     } else {
         Vec::new()
     };
@@ -304,7 +284,8 @@ pub(super) fn marked(map: &PageMap<'_>, a: &Annotation, members: &[&Annotation],
         color: a.color.map_or([255, 240, 0], rgb8),
         opacity: 1.0,
         stroke_width: 1.0,
-        text: a.contents.clone().unwrap_or_default(),
+        // Only text drawn on the page: what another app wrote about a drawing is not shown, nor marked with an icon.
+        text: a.contents.clone().filter(|_| a.subtype == "FreeText").unwrap_or_default(),
         locked: a.locked || !allowed,
         aspect: drawn_signature.then(|| rect.width() / rect.height()),
         handle_rule,
@@ -322,8 +303,7 @@ fn reach(tool: QuickTool) -> Option<fn(&Annotation) -> bool> {
     }
 }
 
-/// Every comment on the placed pages that `tool` reaches, except pop-ups. A group (`/RT /Group`, or a Replace Text
-/// pair) is one annotation under its primary's id with its members' shapes joined to it.
+/// Every drawing on the placed pages that `tool` reaches, except those of hidden layers. A group (`/RT /Group`) is one annotation under its primary's id with its members' shapes joined to it.
 pub(crate) fn annotations(info: &DocInfo, map: &PageMap<'_>, tool: QuickTool, allowed: bool) -> Vec<Marked> {
     let Some(pick) = reach(tool) else { return Vec::new() };
     let all = &info.annotations;
@@ -335,51 +315,10 @@ pub(crate) fn annotations(info: &DocInfo, map: &PageMap<'_>, tool: QuickTool, al
         }
     }
     let mut shown: Vec<(usize, &Annotation)> =
-        all.iter().enumerate().filter(|(_, a)| a.is_comment() && a.subtype != "Popup" && map.shows(a.page) && pick(a)).collect();
+        all.iter().enumerate().filter(|(_, a)| is_drawing(a) && !a.hidden && map.shows(a.page) && pick(a)).collect();
     // In paint order (`/Annots`), not the inspection's: the framework takes the last listed as the topmost.
     shown.sort_by_key(|(_, a)| (a.page, a.index));
     shown.into_iter().filter_map(|(i, a)| marked(map, a, members.get(&i).map_or(&[][..], Vec::as_slice), allowed)).collect()
-}
-
-fn marker_boxes(map: &PageMap<'_>, anns: &[Marked], icon_side: f64) -> Vec<(AnnotationId, Rect)> {
-    anns.iter().filter_map(|a| marker_rect(a, map.page_rect(a.page)?, icon_side).map(|r| (a.id, r))).collect()
-}
-
-/// The markers of commented text markup, in document units, an `icon_side` square.
-pub(crate) fn markers(info: &DocInfo, map: &PageMap<'_>, icon_side: f64) -> Vec<(AnnotationId, Rect)> {
-    marker_boxes(map, &annotations(info, map, QuickTool::Select, true), icon_side)
-}
-
-/// Whether `tool` shows tips at all: not with Fill & Sign, whose placement stays clear, and not while drawing
-/// freehand, where a tip would cover the next stroke (#429).
-fn tool_tips(tool: QuickTool) -> bool {
-    let freehand = matches!(tool, QuickTool::Comment(CommentTool::Ink | CommentTool::FreehandHighlight | CommentTool::Eraser));
-    !(matches!(tool, QuickTool::Fill(_)) || freehand)
-}
-
-/// What hovering `a` says, as Acrobat's popups do. Replies and Fill & Sign's marks (typed text, checks, signatures)
-/// say nothing: they are page content being edited, not comments. Neither does a highlight with no text of its own,
-/// when the preferences say so.
-pub(super) fn hover_tip(a: &Annotation, prefs: &CommentPrefs) -> Option<String> {
-    let empty_highlight = a.subtype == "Highlight" && a.contents.as_deref().is_none_or(str::is_empty);
-    if a.is_reply() || a.fill_sign || prefs.hide_empty_highlight_hover && empty_highlight {
-        return None;
-    }
-    let who = a.author.clone().unwrap_or_else(|| a.subtype.clone());
-    let body = a.contents.clone().unwrap_or_default();
-    Some(if body.is_empty() { who } else { format!("{who}\n{body}") })
-}
-
-/// The tips of the comments with something to say; an open pop-up already shows its comment, so it has none.
-pub(crate) fn tips(info: &DocInfo, prefs: &CommentPrefs, tool: QuickTool) -> Vec<(AnnotationId, String)> {
-    if !tool_tips(tool) {
-        return Vec::new();
-    }
-    info.annotations
-        .iter()
-        .filter(|a| a.is_comment() && a.subtype != "Popup" && !a.popup.is_some_and(|w| w.open))
-        .filter_map(|a| hover_tip(a, prefs).map(|t| (id_of(a.page, a.index), t)))
-        .collect()
 }
 
 /// The one part for the comment under the screen point `pointer`, as `pick_at` finds it (so overlapping comments
@@ -391,7 +330,6 @@ pub(crate) fn tips(info: &DocInfo, prefs: &CommentPrefs, tool: QuickTool) -> Vec
 pub(crate) fn parts(
     info: &DocInfo,
     map: &PageMap<'_>,
-    prefs: &CommentPrefs,
     tool: QuickTool,
     pointer: Option<Point>,
     annotate: &AnnotateTool,
@@ -399,28 +337,18 @@ pub(crate) fn parts(
     icon_side: f64,
     on_link: bool,
 ) -> Vec<PagePart> {
+    if tool != QuickTool::Select {
+        return Vec::new();
+    }
     let Some(screen) = pointer else { return Vec::new() };
     let Some(page) = map.page_at(screen) else { return Vec::new() };
     let Some(at) = map.to_page(page, screen) else { return Vec::new() };
     let anns: Vec<Marked> = annotations(info, map, QuickTool::Select, true).into_iter().filter(|a| a.page == page).collect();
-    let markers = marker_boxes(map, &anns, icon_side);
-    let Some(id) = pick_at(&anns, at, tolerance, icon_side, &markers) else { return Vec::new() };
+    let Some(id) = pick_at(&anns, at, tolerance, icon_side, &[]) else { return Vec::new() };
     let Some(found) = anns.iter().find(|a| a.id == id) else { return Vec::new() };
     // A markup's lines, or its box when it has none (a highlight with no /QuadPoints is picked by its box too).
     let lines: Vec<Rect> = if found.kind.is_markup() { found.points.chunks(4).filter_map(bounds).collect() } else { Vec::new() };
-    let mut shapes = if lines.is_empty() { vec![found.extent(icon_side)] } else { lines };
-    // A Replace Text group pairs a strikeout (its quads) with a caret: keep the caret's box clickable too.
-    if found.kind == AnnotationKind::ReplaceText
-        && let Some(rotation) = info.pages.get(page).map(|p| p.rotation)
-    {
-        let primary_key = key_of(id);
-        let carets = info
-            .annotations
-            .iter()
-            .filter(|a| a.subtype == "Caret" && ((a.page, a.index) == primary_key || (a.grouped && a.parent == Some(primary_key))));
-        shapes.extend(carets.map(|c| map.doc_rect(page, frame(c, rotation))));
-    }
-    shapes.extend(markers.iter().filter(|(m, _)| *m == id).map(|(_, r)| *r));
+    let shapes = if lines.is_empty() { vec![found.extent(icon_side)] } else { lines };
     let screen_shapes: Vec<egui::Rect> = shapes
         .iter()
         .filter_map(|r| Some(egui::Rect::from_two_pos(map.to_screen(page, Point::new(r.x0, r.y0))?, map.to_screen(page, Point::new(r.x1, r.y1))?)))
@@ -431,30 +359,22 @@ pub(crate) fn parts(
     };
     let index = key_of(id).1;
     let owner = Owner::Comment { index };
-    // A part has one shape, and the page parts keep one per comment: the line (or marker) the pointer is on, which
+    // A part has one shape, and the page parts keep one per comment: the line the pointer is on, which
     // `pick_at` took the comment from. A markup's other lines get theirs when the pointer reaches them.
     let pointer = egui::pos2(screen.x as f32, screen.y as f32);
     let Some(shape) = screen_shapes.into_iter().min_by(|a, b| a.distance_sq_to_pos(pointer).total_cmp(&b.distance_sq_to_pos(pointer))) else {
         return Vec::new();
     };
-    if on_link && tool == QuickTool::Select && engine(info, page, index).is_some_and(|a| a.subtype == "Highlight") {
+    if on_link && engine(info, page, index).is_some_and(|a| a.subtype == "Highlight") {
         // The link's hand and tip show there.
         return vec![PagePart::new(owner, page, shape, PageLayer::Comment).context_only()];
     }
-    let tip = tips(info, prefs, tool).into_iter().find(|(t, _)| *t == id).map(|(_, tip)| tip);
     let layer = if found.kind.is_markup() && !engine(info, page, index).is_some_and(|a| a.fill_sign) {
         PageLayer::Comment
     } else {
         PageLayer::MovableComment
     };
-    if tool != QuickTool::Select {
-        return tip.map(|tip| vec![PagePart::new(owner, page, shape, layer).hover_only().tip_now(tip)]).unwrap_or_default();
-    }
-    let part = PagePart::new(owner, page, shape, layer).passes_drag().cursor(icon);
-    vec![match tip {
-        Some(tip) => part.tip_now(tip),
-        None => part,
-    }]
+    vec![PagePart::new(owner, page, shape, layer).passes_drag().cursor(icon)]
 }
 
 fn engine(info: &DocInfo, page: usize, index: usize) -> Option<&Annotation> {
@@ -511,10 +431,10 @@ pub(crate) fn edit(e: AnnotationEdit, map: &PageMap<'_>, view: &mut CommentView,
         AnnotationEdit::Open(id) => {
             let (page, index) = key_of(id);
             let a = engine(info, page, index)?;
-            // A double-click opens the comment's pop-up window, as in Acrobat; a text box, whose text is the comment
-            // itself, is edited in place.
-            if has_popup(a) {
-                return (!a.popup.is_some_and(|p| p.open)).then_some(Edit::SetAnnotationPopup { page, index, rect: None, open: Some(true) });
+            // A double-click edits a text box's words in place, and opens the properties of anything else.
+            if a.subtype != "FreeText" {
+                view.props_request = Some((page, index));
+                return None;
             }
             view.composer = Some(Composer {
                 page,
@@ -548,7 +468,7 @@ fn moved(ids: &[AnnotationId], delta: Vec2, map: &PageMap<'_>, info: &DocInfo) -
             new
         })
         .filter_map(|(page, index)| {
-            // Text markup and a Replace Text caret are where their text is, a locked comment stays, and a reply is
+            // Text markup is where its text is, a locked comment stays, and a reply is
             // moved with its comment.
             engine(info, page, index).filter(|a| !a.is_reply() && !on_text(a) && !a.locked)?;
             info.pages.get(page)?;
@@ -563,7 +483,7 @@ fn moved(ids: &[AnnotationId], delta: Vec2, map: &PageMap<'_>, info: &DocInfo) -
     match edits.len() {
         0 => None,
         1 => edits.pop(),
-        _ => Some(Edit::Batch { label: tl!("Move comments").to_owned(), edits }),
+        _ => Some(Edit::Batch { label: tl!("Move drawings").to_owned(), edits }),
     }
 }
 
@@ -577,7 +497,7 @@ fn delete_edit(raw: Vec<(usize, usize)>, info: &DocInfo) -> Option<Edit> {
         [] => None,
         [(page, index)] => Some(Edit::DeleteAnnotation { page: *page, index: *index }),
         _ => Some(Edit::Batch {
-            label: tl!("Delete comments").to_owned(),
+            label: tl!("Delete drawings").to_owned(),
             edits: keys.into_iter().map(|(page, index)| Edit::DeleteAnnotation { page, index }).collect(),
         }),
     }
@@ -650,12 +570,11 @@ fn create(a: &Marked, map: &PageMap<'_>, prefs: &CommentPrefs) -> Option<Edit> {
     Some(new_comment(a.page, prefs, tool, shape, String::new()))
 }
 
-/// A placement opens its composer draft (a note, a text box, a callout, an insertion), or asks for an attachment's
+/// A placement opens its composer draft (a text box, a callout), or asks for an attachment's
 /// file, and leaves nothing selected.
 fn place(p: &Placement, map: &PageMap<'_>, view: &mut CommentView) {
     let mut at = map.to_user(p.page, p.at);
     let kind = match p.kind {
-        AnnotationKind::Note => ComposerKind::Note,
         AnnotationKind::TextBox => {
             let size = match (p.size, map.info.pages.get(p.page)) {
                 (Some(s), Some(page)) => {
@@ -672,7 +591,6 @@ fn place(p: &Placement, map: &PageMap<'_>, view: &mut CommentView) {
             let Some(from) = p.from else { return };
             ComposerKind::Callout { point: map.to_user(p.page, from) }
         }
-        AnnotationKind::Caret => ComposerKind::Caret { size: p.size.map_or(CARET_SIZE, |s| map.shown_len(p.page, s.y)) },
         AnnotationKind::Attach => {
             view.attach_at = Some((p.page, at));
             view.select(None);
@@ -686,7 +604,7 @@ fn place(p: &Placement, map: &PageMap<'_>, view: &mut CommentView) {
 
 /// The edit adding a comment made with `tool`, styled by the preferences.
 pub(super) fn new_comment(page: usize, prefs: &CommentPrefs, tool: CommentTool, shape: Shape, contents: String) -> Edit {
-    Edit::AddAnnotation(NewAnnotation { page, shape, style: prefs.style(tool), contents, author: prefs.author.clone() })
+    Edit::AddAnnotation(NewAnnotation { page, shape, style: prefs.style(tool), contents, author: String::new() })
 }
 
 /// Where the composer for editing `a` opens: the top-right corner of the comment as drawn on the displayed page.
@@ -695,43 +613,4 @@ pub(crate) fn edit_anchor(info: &DocInfo, a: &Annotation) -> [f64; 2] {
     let r = a.shown_rect(p.rotation);
     let (u, v) = (p.user_to_view(r[0], r[1]), p.user_to_view(r[2], r[3]));
     p.view_to_user(u[0].max(v[0]), u[1].min(v[1])).map(f64::from)
-}
-
-/// The user-space box of the screen rectangle `r`: the bounds of its corners' user points, for a pop-up's `/Rect`.
-pub(crate) fn screen_to_user_rect(cx: &PageCx<'_>, r: egui::Rect) -> [f64; 4] {
-    let corners = [r.left_top(), r.right_top(), r.right_bottom(), r.left_bottom()].map(|c| cx.to_user(c));
-    corners.iter().fold([f64::MAX, f64::MAX, f64::MIN, f64::MIN], |b, c| [b[0].min(c[0]), b[1].min(c[1]), b[2].max(c[0]), b[3].max(c[1])])
-}
-
-/// A PDF date (`D:YYYYMMDDHHmmSS` with an optional `Z` or `±HH'mm'` zone) as Unix seconds. Missing parts take the PDF
-/// defaults (month and day 1, time 0, zone UTC); text that is not a date gives `None`.
-pub(crate) fn pdf_date_seconds(text: &str) -> Option<i64> {
-    let text = text.trim();
-    let body = text.strip_prefix("D:").unwrap_or(text);
-    let digits_len = body.bytes().take_while(u8::is_ascii_digit).count();
-    let (digits, zone) = body.split_at_checked(digits_len)?;
-    if digits_len < 4 || digits_len % 2 != 0 {
-        return None;
-    }
-    let part = |from: usize, len: usize, default: u32| -> Option<u32> {
-        if digits_len <= from { Some(default) } else { digits.get(from..from + len)?.parse().ok() }
-    };
-    let year: i32 = digits.get(..4)?.parse().ok()?;
-    let local = NaiveDate::from_ymd_opt(year, part(4, 2, 1)?, part(6, 2, 1)?)?.and_hms_opt(part(8, 2, 0)?, part(10, 2, 0)?, part(12, 2, 0)?)?;
-    local.and_utc().timestamp().checked_sub(zone_seconds(zone)?)
-}
-
-/// The seconds a PDF date's zone (`Z`, `+HH'mm'`, `-HH'mm'`, or none) lies east of UTC.
-fn zone_seconds(zone: &str) -> Option<i64> {
-    let mut chars = zone.chars();
-    let sign = match chars.next() {
-        None | Some('Z') => return Some(0),
-        Some('+') => 1,
-        Some('-') => -1,
-        Some(_) => return None,
-    };
-    let digits: String = chars.filter(char::is_ascii_digit).collect();
-    let part = |from: usize| -> Option<i64> { if digits.len() <= from { Some(0) } else { digits.get(from..from + 2)?.parse().ok() } };
-    let (hours, minutes) = (part(0)?, part(2)?);
-    (hours < 24 && minutes < 60).then_some(sign * (hours * 3600 + minutes * 60))
 }

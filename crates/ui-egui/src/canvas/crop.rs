@@ -126,7 +126,6 @@ impl CanvasTool for CropTool<'_> {
         let over = cx.pointer.is_some_and(|p| page_under(&self.placed, p.pos).is_some());
         match (over, self.allowed) {
             (true, true) => Cursor::System(CursorIcon::Crosshair),
-            (true, false) => Cursor::System(CursorIcon::NotAllowed),
             _ => Cursor::System(CursorIcon::Default),
         }
     }

@@ -59,7 +59,7 @@ fn callout(h: &mut Harness<'static, MyAppApp>, y: f32) {
     h.run_steps(3);
     h.query_all_by(|node| node.placeholder() == Some("Type text")).next().unwrap().type_text("Remember this");
     h.run_steps(2);
-    h.get_by_label("Post").click();
+    h.get_by_label("Add to page").click();
     h.run_steps(3);
 }
 

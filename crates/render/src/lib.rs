@@ -14,6 +14,7 @@ mod link_area;
 mod pixels;
 mod raster;
 mod reading;
+mod scan;
 mod structure;
 mod system_font;
 pub mod text;

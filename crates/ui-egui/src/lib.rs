@@ -112,6 +112,7 @@ pub(crate) mod notices;
 mod paper_view;
 mod persist;
 mod platform;
+mod quiet;
 pub mod reading;
 pub mod reflow;
 #[cfg(not(target_arch = "wasm32"))]
@@ -143,7 +144,6 @@ pub use home::folders_ui;
 pub use hooks::{HostDirtyFn, HostSaveFn};
 use menus::tab_context;
 use panels::all_tools_ui;
-use panels::comments_panel;
 use panels::format_text_ui;
 use panels::organize_panel;
 pub use panels::side_panels;
@@ -261,8 +261,13 @@ pub struct MyAppApp {
     pub(crate) prompts: dialogs::prompts::OpenPrompts,
     /// Preferences, while its window is open.
     pub(crate) preferences: Option<dialogs::preferences::PreferencesSession>,
+    /// The window that arranges the toolbar is open.
+    pub(crate) toolbar_editor: bool,
     /// The Paper template editor, while it is open.
     pub(crate) paper_editor: Option<dialogs::paper_editor::PaperEditor>,
+    /// The look of notes, while its window is open.
+    #[cfg(not(target_arch = "wasm32"))]
+    pub(crate) notes_look: Option<dialogs::notes_look::NotesLook>,
     /// Keyboard Shortcuts, while its window is open.
     pub(crate) shortcuts: Option<dialogs::shortcuts::ShortcutsSession>,
     /// Split view (`panes`); which pane shows each tab is its view's.
@@ -318,7 +323,7 @@ pub struct MyAppApp {
     /// Explicit CLI/control mode lasts for this session and is never persisted.
     mode_override: Option<Mode>,
     pub left: LeftPanel,
-    /// The side panel F4 reopens: the one open last.
+    /// The side panel its command reopens: the one open last.
     pub(crate) last_right: RightPanel,
     /// The height of the notice bars over the document, as the last pass drew them.
     pub(crate) notice_inset: f32,
@@ -358,6 +363,8 @@ pub struct MyAppApp {
     /// Settings ▸ Keyboard shortcuts: the keys the person changed, over the catalog's defaults. A new `Arc` rebuilds
     /// the keymap the keys run on.
     pub(crate) shortcut_overrides: std::sync::Arc<craft::keymap::Overrides>,
+    /// The overrides the runtime was last given, and the person's own they were made from.
+    keys_in_effect: Option<(std::sync::Arc<craft::keymap::Overrides>, std::sync::Arc<craft::keymap::Overrides>)>,
     /// Preferences ▸ Appearance: light, dark, or as the system says.
     pub theme_preference: craft::theme::ModeChoice,
     /// Settings ▸ Appearance ▸ Light theme: the id of one of [`themes`]' light themes.
@@ -375,7 +382,7 @@ pub struct MyAppApp {
     pub reading_colors: myapp_render::ReadingColors,
     /// The reading profiles the person saved (Settings ▸ Reading), after the built-in ones.
     pub reading_profiles: Vec<reading::ReadingProfile>,
-    /// The profile picked for a file (View ▸ Reading profile), which it opens with again.
+    /// The profile picked for a file (View ▸ Paper), which it opens with again.
     pub(crate) remembered_profiles: reading::RememberedProfiles,
     /// How the reflow view sets text (Settings ▸ Reading ▸ Reflow view).
     /// How the default profile sets the text, when it does.
@@ -593,7 +600,7 @@ pub struct MyAppApp {
     /// Standard, full screen with the menu bar, or full screen.
     pub screen_mode: craft::ui::shell::ScreenMode,
     /// The mode full screen mode (⌘L) was entered from, given back on leaving it, so a window
-    /// already full screen with its menu bar (F11) stays so.
+    /// already full screen with its menu bar stays so.
     screen_mode_before_full_screen: craft::ui::shell::ScreenMode,
     /// Saves documents through a connected embedding page instead of the browser picker.
     pub host_save: Option<HostSaveFn>,
@@ -608,10 +615,6 @@ pub struct MyAppApp {
     pub(crate) close_guard_dialog: Option<craft::ui::dialog::DialogId>,
     /// Original values and document revision for the editable Properties tabs.
     pub(crate) props_session: Option<properties_session::Draft>,
-    /// Summarize Comments: sort order.
-    pub summary_sort: myapp_engine::SummarySort,
-    /// The Summarize Comments dialog, while it is open.
-    pub(crate) summarize_dialog: Option<craft::ui::dialog::DialogId>,
     /// The signing dialogs' state.
     pub sign_draft: Option<SignDraft>,
     /// A dynamic form's preSign step, run when signing a field began: the document and its undo

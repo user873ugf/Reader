@@ -1495,7 +1495,7 @@ mod tests {
         (id, v)
     }
 
-    /// F8/Shift+F8 walk the uncertain words: wrap around, skip removed words, and a page
+    /// Ctrl+J and Ctrl+Shift+J walk the uncertain words: wrap around, skip removed words, and a page
     /// marked verified drops out entirely. With nothing to show, the walk is a no-op.
     #[test]
     fn uncertain_walk_wraps_and_skips_removed_and_verified() {

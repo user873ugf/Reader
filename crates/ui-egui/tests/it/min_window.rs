@@ -22,7 +22,7 @@ fn harness(size: egui::Vec2) -> Harness<'static, MyAppApp> {
 #[test]
 fn the_all_tools_heading_aligns_with_its_list_on_home() {
     let mut h = harness(egui::vec2(1400.0, 900.0));
-    h.key_press_modifiers(egui::Modifiers::SHIFT, egui::Key::F4);
+    h.key_press_modifiers(egui::Modifiers::COMMAND | egui::Modifiers::SHIFT, egui::Key::T);
     h.run_steps(4);
     let panel = h.get_by_role_and_label(Role::TabPanel, "All tools").rect();
     let title = h.get_by_role_and_label(Role::Label, "All tools").rect();

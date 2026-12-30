@@ -755,9 +755,9 @@ fn an_area_highlight_ended_with_escape_stays_a_highlight() {
 }
 
 /// Review of #5017: a highlight across pages is followed up as one on a single page is: the
-/// comment where the selection ends is selected and its note opens for typing.
+/// drawing where the selection ends is selected.
 #[test]
-fn a_highlight_across_pages_selects_its_last_part_and_opens_its_note() {
+fn a_highlight_across_pages_selects_its_last_part() {
     let mut h = three_pages();
     let (from, to) = (glyph_on(&h, 0, 7), glyph_on(&h, 1, 10));
     drag(&mut h, from, to);
@@ -768,20 +768,10 @@ fn a_highlight_across_pages_selects_its_last_part_and_opens_its_note() {
     let doc = app.session.get(app.views[0].id).unwrap();
     let on_page_2 = doc.info.annotations.iter().find(|a| a.page == 1 && a.subtype == "Highlight").map(|a| a.index).expect("a highlight on page 2");
     assert_eq!(app.views[0].session.comments.primary(), Some((1, on_page_2)), "the part where the selection ends is selected");
-    assert!(
-        app.views[0]
-            .session
-            .comments
-            .panel
-            .editing
-            .as_ref()
-            .is_some_and(|(thread, _, _)| *thread == myapp_ui_egui::comments::thread_id(1, on_page_2)),
-        "its note is open"
-    );
 }
 
 /// Review of #5017: dragged back up, from page 2 to page 1, the selection ends on page 1: the
-/// highlight's part there is the one selected, with its note open.
+/// highlight's part there is the one selected.
 #[test]
 fn a_highlight_dragged_back_across_pages_selects_its_part_where_the_drag_ended() {
     let mut h = three_pages();
@@ -794,21 +784,10 @@ fn a_highlight_dragged_back_across_pages_selects_its_part_where_the_drag_ended()
     let doc = app.session.get(app.views[0].id).unwrap();
     let on_page_1 = doc.info.annotations.iter().find(|a| a.page == 0 && a.subtype == "Highlight").map(|a| a.index).expect("a highlight on page 1");
     assert_eq!(app.views[0].session.comments.primary(), Some((0, on_page_1)), "the part where the drag ended is selected");
-    assert!(
-        app.views[0]
-            .session
-            .comments
-            .panel
-            .editing
-            .as_ref()
-            .is_some_and(|(thread, _, _)| *thread == myapp_ui_egui::comments::thread_id(0, on_page_1)),
-        "its note is open"
-    );
 }
 
 /// Review of #5017: only markup on a text selection across pages is followed up as one markup.
-/// Redact ▸ Mark Page Range, also one comment per page in one batch, selects nothing and leaves
-/// the comment editor alone, as before.
+/// Redact ▸ Mark Page Range, also one comment per page in one batch, selects nothing.
 #[test]
 fn a_page_range_redaction_is_not_followed_up_as_a_selection() {
     let mut h = three_pages();
@@ -819,5 +798,4 @@ fn a_page_range_redaction_is_not_followed_up_as_a_selection() {
     let doc = app.session.get(app.views[0].id).unwrap();
     assert_eq!(doc.redaction_marks(), 3, "a mark on every page");
     assert_eq!(app.views[0].session.comments.primary(), None, "no mark selected");
-    assert!(app.views[0].session.comments.panel.editing.is_none(), "no editor opened");
 }

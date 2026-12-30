@@ -146,6 +146,7 @@ impl MyAppApp {
             library_zoom: Some(self.library.zoom),
             library_folded: Some(self.library.folded.iter().cloned().collect()),
             library_side_hidden: Some(self.library.side_hidden),
+            library_side_width: Some(self.library.side_width),
             theme: Some(self.theme_preference),
             light_theme: Some(self.light_theme.clone()),
             dark_theme: Some(self.dark_theme.clone()),
@@ -213,13 +214,15 @@ impl MyAppApp {
             reading_text: Some(self.reading_text.clone()),
             reflow_style: Some(self.reflow_style),
             notes_style: Some(self.notes.style),
+            note_templates: Some(self.notes.templates.clone()),
+            notes_zoom: Some(f64::from(self.notes.zoom)),
+            notes_selection: Some(self.notes.selection.map_or_else(Vec::new, Vec::from)),
             notes_reading: Some(self.notes.reading),
             notes_folder: Some(self.notes.folder.as_ref().map(|f| f.to_string_lossy().into_owned()).unwrap_or_default()),
             ui_scale: self.ui_scale.map(f64::from),
             date_format: Some(self.session.date_format().to_string()),
             date_language: self.session.date_language().map(str::to_string),
             author: Some(self.comment_prefs.author.clone()),
-            hide_empty_highlight_hover: Some(self.comment_prefs.hide_empty_highlight_hover),
             comment_tool_pinned: Some(self.comment_prefs.pinned),
         };
         let styles: Vec<serde_json::Value> = self
@@ -241,7 +244,11 @@ impl MyAppApp {
             .collect();
         let font_sizes: Vec<serde_json::Value> =
             self.comment_prefs.font_sizes().map(|(t, size)| serde_json::json!({ "tool": t.command(), "font_size": size })).collect();
-        let comment = settings::Comment { comment_styles: json_text(&styles), comment_font_sizes: json_text(&font_sizes) };
+        let comment = settings::Comment {
+            comment_styles: json_text(&styles),
+            comment_font_sizes: json_text(&font_sizes),
+            mark_colours: Some(crate::comments::mark_names(&self.comment_prefs.marks)),
+        };
         let signature = settings::Signature {
             pad_coordinates: Some(true),
             signatures: Some({
@@ -267,7 +274,12 @@ impl MyAppApp {
             recent_view: name_of(&self.recent_view),
             recent_sort: name_of(&self.recent_sort),
         };
-        let hotbar = settings::Hotbar { tools: Some(self.hotbar.tools.clone()) };
+        let hotbar = settings::Hotbar {
+            tools: Some(self.hotbar.tools.clone()),
+            hidden: Some(self.hotbar.hidden.clone()),
+            order: Some(self.hotbar.order.clone()),
+            lines: self.hotbar.lines.clone(),
+        };
         // Kept only while the preference is on.
         let session = settings::Session { last_session: self.reopen_last_session.then(|| json_text(&self.session_to_save())).flatten() };
         let shortcuts = settings::Shortcuts { overrides: (*self.shortcut_overrides).clone() };
@@ -303,6 +315,10 @@ impl MyAppApp {
         if let Some(tools) = &s.tools {
             self.hotbar.tools = tools.clone();
         }
+        self.hotbar.hidden = s.hidden.clone().unwrap_or_default();
+        self.hotbar.order = s.order.clone().unwrap_or_default();
+        self.hotbar.lines = s.lines.clone();
+        self.hotbar.normalize();
     }
 
     /// The recent files, how Home lists them and how many are kept.
@@ -373,6 +389,7 @@ impl MyAppApp {
             self.library.folded = folded.iter().cloned().collect();
         }
         self.library.side_hidden = s.library_side_hidden.unwrap_or(self.library.side_hidden);
+        self.library.side_width = s.library_side_width.filter(|w| crate::home::side::WIDTHS.contains(w)).unwrap_or(self.library.side_width);
         if let Some(items) = &s.pinned_tools {
             let mut tools: Vec<String> = Vec::new();
             for id in items {
@@ -612,7 +629,11 @@ impl MyAppApp {
             }
             let known = |path: &String| self.remembered_profiles.files.contains_key(path);
             let fixes = files.fixes.iter().filter(|(path, _)| known(path));
-            let fixes = fixes.map(|(path, list)| (path.clone(), list.iter().take(crate::reading::MAX_FIXES).cloned().collect())).collect();
+            let fixes = fixes
+                .map(|(path, list)| {
+                    (path.clone(), list.iter().take(crate::reading::MAX_FIXES).cloned().map(myapp_engine::paper_text::Fix::clamped).collect())
+                })
+                .collect();
             self.remembered_profiles.fixes = fixes;
         }
         if let Some(text) = &v.reading_text {
@@ -623,6 +644,18 @@ impl MyAppApp {
         }
         if let Some(style) = v.notes_style {
             self.notes.style = style.clamped();
+        }
+        if let Some(templates) = &v.note_templates {
+            // Settings are untrusted: a long list or name is cut, and every value brought into its range.
+            let named = templates.iter().filter(|t| !t.name.trim().is_empty() && t.name.chars().count() <= crate::notes::style::MAX_TEMPLATE_NAME);
+            let kept = named.take(crate::notes::style::MAX_TEMPLATES).cloned();
+            self.notes.templates = kept.map(|t| crate::notes::style::NoteTemplate { style: t.style.clamped(), ..t }).collect();
+        }
+        if let Some(zoom) = v.notes_zoom.map(|z| z as f32).filter(|z| crate::notes::Notes::ZOOMS.contains(z)) {
+            self.notes.zoom = zoom;
+        }
+        if let Some(colour) = &v.notes_selection {
+            self.notes.selection = <[u8; 3]>::try_from(colour.as_slice()).ok();
         }
         if let Some(folder) = &v.notes_folder {
             self.notes.folder = Some(std::path::PathBuf::from(folder)).filter(|f| f.is_absolute());
@@ -644,9 +677,6 @@ impl MyAppApp {
         if let Some(author) = v.author.as_deref().map(str::trim).filter(|a| !a.is_empty()) {
             self.comment_prefs.author = author.chars().take(MAX_AUTHOR_CHARS).collect();
         }
-        if let Some(hide) = v.hide_empty_highlight_hover {
-            self.comment_prefs.hide_empty_highlight_hover = hide;
-        }
         if let Some(pinned) = v.comment_tool_pinned {
             self.comment_prefs.pinned = pinned;
         }
@@ -654,6 +684,9 @@ impl MyAppApp {
 
     /// The per-tool comment styles and font sizes.
     fn apply_comment(&mut self, c: &settings::Comment) {
+        if let Some(colours) = &c.mark_colours {
+            self.comment_prefs.set_marks(colours.iter().filter_map(|text| crate::comments::mark_of(text)).collect());
+        }
         // Per-tool comment styles (#340): each field goes through its clamping setter, so a
         // malformed or hostile entry is clamped or ignored rather than trusted.
         if let Some(styles) = parsed(&c.comment_styles).as_ref().and_then(serde_json::Value::as_array) {

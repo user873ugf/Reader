@@ -233,7 +233,25 @@ impl MyAppApp {
         }
     }
 
-    /// F4: closes the side panel, or reopens the one open last.
+    /// The search button: opens the bar that finds words in the document, or closes it.
+    pub(crate) fn toggle_find(&mut self) {
+        let Some(index) = self.active.filter(|index| *index < self.views.len()) else { return };
+        if side_panels::panel_shows(self, RightPanel::Search) {
+            side_panels::close_side_panel(self, RightPanel::Search);
+        }
+        let view = &mut self.views[index];
+        match &mut view.find {
+            Some(find) if !find.in_panel => view.find = None,
+            open => {
+                if let Some(find) = open {
+                    find.in_panel = false;
+                }
+                view.open_find();
+            }
+        }
+    }
+
+    /// Closes the side panel, or reopens the one open last.
     pub(crate) fn toggle_side_panel(&mut self) {
         self.choose_right_panel(if self.right().is_some() { None } else { Some(self.last_right) });
     }

@@ -5656,7 +5656,7 @@ fn comments_lock_take_checkmarks_hide_and_summarize() {
     s.apply(id, rect_comment(1, [80.0, 80.0, 120.0, 120.0])).unwrap();
     s.apply(id, Edit::ReplyToAnnotation { page: 1, index: 0, text: "Agreed".into(), author: "Ada".into() }).unwrap();
     s.apply(id, Edit::LockAnnotation { page: 1, index: 0, locked: true }).unwrap();
-    assert_eq!(s.get(id).unwrap().can_undo(), Some("Lock comment"));
+    assert_eq!(s.get(id).unwrap().can_undo(), Some("Lock drawing"));
     assert!(s.get(id).unwrap().info.annotations[0].locked);
     assert!(s.apply(id, Edit::MoveAnnotation { page: 1, index: 0, dx: 5.0, dy: 0.0 }).is_err(), "locked comments stay put");
     assert!(s.apply(id, Edit::DeleteAnnotation { page: 1, index: 0 }).is_err(), "and can't be deleted");
@@ -14683,7 +14683,7 @@ fn pasting_copied_comments_adds_copies_that_undo_as_one_step() {
     assert_eq!(reply.in_reply_to, parent.name, "the reply follows its copied parent");
     assert_ne!(parent.name, s.get(id).unwrap().info.annotations[0].name, "a name of its own");
     assert_eq!(parent.contents.as_deref(), Some("Look here"));
-    assert_eq!(s.get(other).unwrap().can_undo(), Some("Paste comments"));
+    assert_eq!(s.get(other).unwrap().can_undo(), Some("Paste drawings"));
     s.apply(other, Edit::PasteComments { xfdf: xfdf.clone(), page: 1, offset: Some([30.0, -10.0]) }).unwrap();
     let a = s.get(other).unwrap().info.annotations.clone();
     assert_eq!(a.len(), 4, "a second set");

@@ -29,6 +29,9 @@ pub fn rasterize(doc: &Document, pages: &[usize], raster: &Raster, content: Cont
     let (printed, layers) = guard(|| -> Result<(Vec<u8>, Option<Vec<myapp_render::Layer>>), String> {
         let mut cos = myapp_cos::Document::open_with_password(src.bytes.clone(), config.password.as_deref()).map_err(|e| e.to_string())?;
         myapp_print::keep_printed(&mut cos, content);
+        if doc.no_notes {
+            myapp_annot::drop_notes(&mut cos).map_err(|e| e.to_string())?;
+        }
         // The layers as the vector print sets them: as shown, then the Print event's auto state.
         let layers = print_layer_states(&cos, &doc.info.layers);
         Ok((write_incremental(&cos, &SaveOptions::default()).map_err(|e| e.to_string())?, layers))

@@ -324,6 +324,23 @@ pub enum Edit {
         index: usize,
         shape: BorderShape,
     },
+    /// The layers of a page's drawings: the ones at `order` in that order, the first at the back.
+    OrderAnnotations {
+        page: usize,
+        order: Vec<usize>,
+    },
+    /// Copy a drawing just above itself, `by` away (user space).
+    DuplicateAnnotation {
+        page: usize,
+        index: usize,
+        by: [f64; 2],
+    },
+    /// Hide or show a drawing's layer, name it or put it in a group.
+    SetAnnotationLayer {
+        page: usize,
+        index: usize,
+        change: myapp_annot::LayerChange,
+    },
     /// Comment properties ▸ General / note icon.
     SetAnnotationInfo {
         page: usize,

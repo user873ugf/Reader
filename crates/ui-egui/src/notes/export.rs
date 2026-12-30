@@ -4,8 +4,11 @@
 use std::path::Path;
 
 use super::MAX_PICTURE_BYTES;
+use super::blocks::{self, Embed, Kind};
 use super::cite;
+use super::frame::{self, Frame};
 use super::markdown::{self, Line, Look};
+use super::style::NoteAlign;
 
 /// A note's export formats, by file extension.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -123,13 +126,73 @@ pub fn plain(text: &str) -> String {
     out
 }
 
-/// The note as Word's Markdown reader takes it: marks it does not read (underline, highlight, colour) taken off.
+/// The note as Word's Markdown reader takes it: marks it does not read (underline, highlight, colour, size, alignment, page
+/// breaks) taken off.
 pub fn for_word(text: &str) -> String {
-    let mut out = text.replace("<u>", "").replace("</u>", "").replace("</span>", "").replace("==", "");
-    while let Some(open) = out.find("<span style=") {
+    let text = sizes_dropped(text);
+    let kept: Vec<&str> = text.split('\n').filter(|line| !blocks::is_page_break(line)).map(frame::bare).collect();
+    let mut out = kept.join("\n").replace("<u>", "").replace("</u>", "").replace("</span>", "").replace("</mark>", "").replace("==", "");
+    while let Some(open) = out.find("<span style=").or_else(|| out.find("<mark style=")) {
         let Some(close) = out[open..].find('>') else { break };
         out.replace_range(open..open + close + 1, "");
     }
+    out
+}
+
+/// The note with its pictures and videos at their own size and place, and its code naming only its language: other programs
+/// read a size as a part of a picture's words.
+fn sizes_dropped(text: &str) -> String {
+    let mut out = text.to_owned();
+    for part in blocks::parts(text).into_iter().rev() {
+        let source = &text[part.range.clone()];
+        if matches!(part.kind, Kind::Embed(_) | Kind::Code { .. })
+            && let Some(new) = frame::with(source, &part.kind, &Frame::default())
+        {
+            out.replace_range(part.range, &new);
+        }
+    }
+    out
+}
+
+/// The style of a block that stands as `frame` says; `tall` when its height counts too.
+fn framed(frame: &Frame, tall: bool) -> String {
+    let mut style = String::new();
+    if let Some(width) = frame.width {
+        style.push_str(&format!("width:{width:.0}pt;max-width:100%;box-sizing:border-box;"));
+    }
+    if let Some(height) = frame.height.filter(|_| tall) {
+        style.push_str(&format!("max-height:{height:.0}pt;overflow:auto;"));
+    }
+    match frame.align {
+        Some(NoteAlign::Center) => style.push_str("margin-left:auto;margin-right:auto;"),
+        Some(NoteAlign::Right) => style.push_str("margin-left:auto;margin-right:0;"),
+        _ => {}
+    }
+    if style.is_empty() { style } else { format!(" style=\"{style}\"") }
+}
+
+/// LaTeX as a browser's own equation.
+fn equation(latex: &str, display: bool) -> String {
+    craft_math::mathml::to_mathml(&craft_math::math_latex::parse_latex(latex), display, "")
+}
+
+/// A block of code, its words in the colours of its language.
+fn code(source: &str, says: &str, frame: &Frame) -> String {
+    let inside = blocks::inside(source);
+    let mut out = format!("<pre{}><code>", framed(frame, true));
+    let mut at = 0;
+    let words = super::code::language(says, &inside).map(|(name, _)| super::code::words(&inside, name)).unwrap_or_default();
+    for (range, word) in words {
+        out.push_str(&escape(inside.get(at..range.start).unwrap_or_default()));
+        at = range.end.max(at);
+        let piece = escape(&inside[range]);
+        match word.on_paper() {
+            Some([r, g, b]) => out.push_str(&format!("<span style=\"color:#{r:02x}{g:02x}{b:02x}\">{piece}</span>")),
+            None => out.push_str(&piece),
+        }
+    }
+    out.push_str(&escape(&inside[at..]));
+    out.push_str("</code></pre>\n");
     out
 }
 
@@ -146,6 +209,10 @@ pub fn html(text: &str, title: &str, folder: Option<&Path>) -> String {
     let mut in_quote = false;
     let mut in_code = false;
     let mut in_table = false;
+    let parts = blocks::parts(text);
+    let mut starts = 0;
+    let line_starts: Vec<usize> = all.iter().map(|line| (starts, starts += line.len() + 1).0).collect();
+    let mut columns: Vec<Option<NoteAlign>> = Vec::new();
     let mut i = 0;
     while i < all.len() {
         let (line, kind) = (all[i], &kinds[i]);
@@ -166,6 +233,30 @@ pub fn html(text: &str, title: &str, folder: Option<&Path>) -> String {
         if in_table && !matches!(kind, Line::TableRow) {
             body.push_str("</table>\n");
             in_table = false;
+        }
+        let part = parts.iter().find(|p| p.range.start == line_starts[i]);
+        let whole = part.and_then(|part| {
+            let source = &text[part.range.clone()];
+            let frame = frame::of(source, &part.kind);
+            let drawn = match &part.kind {
+                Kind::Code { language, .. } => code(source, language, &frame),
+                Kind::Formula => {
+                    let align = match frame.align {
+                        Some(NoteAlign::Left) => "left",
+                        Some(NoteAlign::Right) => "right",
+                        _ => "center",
+                    };
+                    format!("<div style=\"text-align:{align}\">{}</div>\n", equation(&blocks::inside(source), true))
+                }
+                Kind::Embed(Embed::Picture(target)) => picture(target, folder, &frame),
+                _ => return None,
+            };
+            Some((drawn, source.split('\n').count()))
+        });
+        if let Some((drawn, lines)) = whole {
+            body.push_str(&drawn);
+            i += lines;
+            continue;
         }
         match kind {
             Line::Fence => {
@@ -221,7 +312,10 @@ pub fn html(text: &str, title: &str, folder: Option<&Path>) -> String {
                     continue;
                 }
                 if !in_table {
-                    body.push_str("<table>\n");
+                    let source = part.map(|p| (&text[p.range.clone()], &p.kind));
+                    let frame = source.map(|(source, kind)| frame::of(source, kind)).unwrap_or_default();
+                    columns = source.map(|(s, _)| blocks::Table::read(s).rule.iter().map(|r| frame::cell_align(r)).collect()).unwrap_or_default();
+                    body.push_str(&format!("<table{}>\n", framed(&frame, false)));
                     in_table = true;
                 }
                 let header = matches!(kinds.get(i + 1), Some(Line::TableRow))
@@ -229,17 +323,23 @@ pub fn html(text: &str, title: &str, folder: Option<&Path>) -> String {
                     && !matches!(kinds.get(i.wrapping_sub(1)), Some(Line::TableRow));
                 let tag = if header { "th" } else { "td" };
                 body.push_str("<tr>");
-                for cell in cells {
-                    body.push_str(&format!("<{tag}>{}</{tag}>", inline(cell)));
+                for (n, cell) in cells.into_iter().enumerate() {
+                    let style = match columns.get(n).copied().flatten() {
+                        Some(NoteAlign::Center) => " style=\"text-align:center\"",
+                        Some(NoteAlign::Right) => " style=\"text-align:right\"",
+                        _ => "",
+                    };
+                    body.push_str(&format!("<{tag}{style}>{}</{tag}>", inline(cell)));
                 }
                 body.push_str("</tr>\n");
             }
+            Line::Text if super::blocks::is_page_break(line) => body.push_str("<div style=\"page-break-after: always;\"></div>\n"),
             Line::Text => {
                 let pictures = markdown::pictures(line);
                 if let Some(target) = pictures.first() {
-                    body.push_str(&picture(target, folder));
+                    body.push_str(&picture(target, folder, &Frame::default()));
                 } else {
-                    body.push_str(&format!("<p>{}</p>\n", inline(line)));
+                    body.push_str(&format!("<p>{}</p>\n", inline(frame::bare(line))));
                 }
             }
         }
@@ -264,10 +364,11 @@ pub fn html(text: &str, title: &str, folder: Option<&Path>) -> String {
 }
 
 /// A picture of the note, put inside the page as data so the page needs no folder beside it.
-fn picture(target: &str, folder: Option<&Path>) -> String {
+fn picture(target: &str, folder: Option<&Path>, frame: &Frame) -> String {
     use base64::Engine as _;
     let file = folder.map(|f| f.join(markdown::decode_target(target)));
     let bytes = file.and_then(|f| std::fs::read(f).ok()).filter(|b| b.len() as u64 <= MAX_PICTURE_BYTES);
+    let style = framed(frame, false).replace(" style=\"", " style=\"display:block;");
     match bytes {
         Some(bytes) => {
             let ext = Path::new(target).extension().map(|e| e.to_string_lossy().to_ascii_lowercase()).unwrap_or_default();
@@ -279,9 +380,9 @@ fn picture(target: &str, folder: Option<&Path>) -> String {
                 "tif" | "tiff" => "image/tiff",
                 _ => "image/png",
             };
-            format!("<p><img src=\"data:{mime};base64,{}\" alt=\"\"></p>\n", base64::engine::general_purpose::STANDARD.encode(bytes))
+            format!("<p><img src=\"data:{mime};base64,{}\" alt=\"\"{style}></p>\n", base64::engine::general_purpose::STANDARD.encode(bytes))
         }
-        None => format!("<p><img src=\"{}\" alt=\"\"></p>\n", escape(target)),
+        None => format!("<p><img src=\"{}\" alt=\"\"{style}></p>\n", escape(target)),
     }
 }
 
@@ -298,7 +399,11 @@ fn inline(line: &str) -> String {
             }
             continue;
         }
-        let Look { bold, italic, underline, strike, code, highlight, color, .. } = span.look;
+        let Look { bold, italic, underline, strike, code, highlight, color, back, size, .. } = span.look;
+        if span.look.math {
+            out.push_str(&equation(piece, false));
+            continue;
+        }
         let mut html = escape(piece);
         if code {
             html = format!("<code>{html}</code>");
@@ -321,6 +426,12 @@ fn inline(line: &str) -> String {
         if let Some([r, g, b]) = color {
             html = format!("<span style=\"color:#{r:02x}{g:02x}{b:02x}\">{html}</span>");
         }
+        if let Some([r, g, b]) = back {
+            html = format!("<mark style=\"background:#{r:02x}{g:02x}{b:02x}\">{html}</mark>");
+        }
+        if let Some(size) = size {
+            html = format!("<span style=\"font-size:{}em\">{html}</span>", f32::from(size) / 100.0);
+        }
         if span.look.link
             && let Some(url) = links.get(link)
         {
@@ -328,7 +439,12 @@ fn inline(line: &str) -> String {
         }
         out.push_str(&html);
     }
-    out
+    match markdown::aligned(line).map(|a| a.align) {
+        Some(NoteAlign::Center) => format!("<span style=\"display:block;text-align:center\">{out}</span>"),
+        Some(NoteAlign::Right) => format!("<span style=\"display:block;text-align:right\">{out}</span>"),
+        Some(NoteAlign::Justify) => format!("<span style=\"display:block;text-align:justify\">{out}</span>"),
+        Some(NoteAlign::Left) | None => out,
+    }
 }
 
 /// The targets of the `[text](target)` links of `line`, in order.
@@ -372,5 +488,27 @@ mod tests {
         assert!(page.contains("<a href=\"https://example.org\">a link</a>"));
         assert!(page.contains("<th>a</th>") && page.contains("<td>1</td>"));
         assert!(!page.contains("**") && !page.contains("---"));
+    }
+
+    /// Equations, code and pictures keep their look, place and size in the web page, and leave no words of the note's own
+    /// about it.
+    #[test]
+    fn blocks_go_out_as_the_note_shows_them() {
+        let note = "Area $x^2$ here\n\n$$\n\\frac{a}{b}\n$$ <!-- align:right -->\n\n```rust align=center size=300x90\nlet a = 1;\n```\n\n![|200](a.png) <!-- align:center -->";
+        let page = html(note, "T", None);
+        assert!(page.matches("<math").count() == 2 && page.contains("<mfrac") && page.contains("text-align:right"), "{page}");
+        assert!(page.contains("width:300pt") && page.contains("<span style=\"color:#"), "{page}");
+        assert!(page.contains("width:200pt") && !page.contains("<!--") && !page.contains("|200") && !page.contains("size="), "{page}");
+        let word = for_word(note);
+        assert!(word.contains("```rust\n") && word.contains("![](a.png)") && !word.contains("<!--"), "{word}");
+    }
+
+    /// A page break goes into the web page, for when it is printed, and leaves no trace of its mark in Word's copy.
+    #[test]
+    fn a_page_break_is_kept_for_print_and_left_out_of_words_copy() {
+        let note = "Before\n\n<div style=\"page-break-after: always;\"></div>\n\nAfter";
+        assert!(html(note, "T", None).contains("page-break-after"));
+        let word = for_word(note);
+        assert!(!word.contains("<div") && word.contains("Before") && word.contains("After"), "{word}");
     }
 }

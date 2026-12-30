@@ -35,6 +35,9 @@ list (author, source, license) is in ATTRIBUTION.md.
 - ICU4X line-breaking data (icu_segmenter_data, via crates.io) — Unicode-3.0. Its Thai, Lao, Khmer
   and Burmese word dictionaries are compiled in for wrapping Thai text; notice below, full licence in
   licenses/ICU4X-LICENSE.txt.
+- Syntax definitions for code in notes (two-face, via crates.io; collected by bat) — MIT, Apache-2.0,
+  BSD-2-Clause and BSD-3-Clause, each under its own authors. Every notice is in
+  licenses/two-face-syntaxes.txt.
 
 Required notices:
 

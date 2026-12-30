@@ -1,14 +1,12 @@
-use super::{Annotation, DocInfo, PageInfo, PageText};
+use super::{Annotation, DocInfo, PageInfo};
 
 pub(super) fn is_markup(subtype: &str) -> bool {
     matches!(subtype, "Highlight" | "Underline" | "StrikeOut" | "Squiggly")
 }
 
-/// What lies on the text and doesn't move with a drag: text markup, and the caret of a Replace
-/// Text proposal (`/IT /Replace`), which is picked by its strikeout too and would otherwise be
-/// dragged away from the text it replaces, leaving the strikeout behind.
+/// Text markup lies on its text and doesn't move with a drag.
 pub(super) fn on_text(a: &Annotation) -> bool {
-    is_markup(&a.subtype) || a.subtype == "Caret" && a.intent.as_deref() == Some("Replace")
+    is_markup(&a.subtype)
 }
 
 /// Rectangles, ovals, text boxes, stamps and drawings (drawn signatures among them). A callout
@@ -35,62 +33,9 @@ pub(super) fn is_callout(a: &Annotation) -> bool {
 }
 
 /// The rectangle a comment's selection frame and resize handles go around, in user space: a
-/// callout's text box, otherwise where the comment is drawn (`/Rect`, or a sticky note kept
-/// upright on a page turned `rotation` degrees).
+/// callout's text box, otherwise where the comment is drawn on a page turned `rotation` degrees.
 pub(super) fn frame(a: &Annotation, rotation: u16) -> [f32; 4] {
     a.text_box.unwrap_or_else(|| a.shown_rect(rotation))
-}
-
-/// The side of the caret's box, in user space units, away from text.
-pub(super) const CARET_SIZE: f64 = 8.0;
-
-/// [`caret_snap`] in the page's user space: the caret's tip and the side of its box.
-///
-/// The caret is drawn upright in user space, so it only snaps on an unrotated page, where up on
-/// the page is up on screen; its size goes through the same mapping as the tip, so a page with
-/// `/UserUnit` gets a caret of the same size relative to its text.
-#[cfg(test)]
-pub(crate) fn snapped_caret(page: &PageInfo, text: &PageText, vx: f32, vy: f32) -> Option<([f64; 2], f64)> {
-    if !page.rotation.is_multiple_of(360) {
-        return None;
-    }
-    let ([x, y], size) = caret_snap(text, vx, vy)?;
-    let tip = page.view_to_user(x, y);
-    let foot = page.view_to_user(x, y + size);
-    let side = f64::from(tip[1] - foot[1]);
-    (side.is_finite() && side > 0.0).then(|| ([f64::from(tip[0]), f64::from(tip[1])], side))
-}
-
-/// Insert text: where a click puts the caret's tip (view space) and how tall the caret is.
-///
-/// On upright, horizontal text the tip snaps to the nearer edge of the character under (or
-/// next to) the click, on the line's baseline, and the caret's side is half the text's em size
-/// (clamped to 4–36 view-space points; [`snapped_caret`] maps it to user space): the
-/// proposal marks an insertion point in the text, as a proofreader's caret does. Elsewhere
-/// (away from text, or on turned, sloped or vertical text) it returns `None` and the caret stays
-/// at the click. A ligature is one glyph, so the caret goes before or after it, never inside.
-pub(crate) fn caret_snap(text: &PageText, vx: f32, vy: f32) -> Option<([f32; 2], f32)> {
-    let g = text.glyphs.get(text.nearest(vx, vy)?)?;
-    if !(g.direction[0] > 0.0 && g.direction[1].abs() <= 0.02) {
-        return None;
-    }
-    // Close enough to belong to this glyph: within half an em of its box.
-    let [x0, y0, x1, y1] = g.rect;
-    let slack = (y1 - y0) / 2.0;
-    if !(slack.is_finite() && slack > 0.0) || vx < x0 - slack || vx > x1 + slack || vy < y0 - slack || vy > y1 + slack {
-        return None;
-    }
-    // The em box runs from 0.2 em below the baseline to 0.8 em above it (`myapp_render`'s
-    // text extraction); `quad` is its bottom edge in the writing direction, then its top edge
-    // backwards. Take the side of the box the click is nearer to: its foot and head.
-    let [q0, q1, q2, q3] = g.quad;
-    let (foot, head) = if vx < (q0[0] + q1[0]) / 2.0 { (q0, q3) } else { (q1, q2) };
-    let em = (head[0] - foot[0]).hypot(head[1] - foot[1]);
-    if !(em.is_finite() && em > 0.0) {
-        return None;
-    }
-    let baseline = [foot[0] + 0.2 * (head[0] - foot[0]), foot[1] + 0.2 * (head[1] - foot[1])];
-    Some((baseline, (em / 2.0).clamp(4.0, 36.0)))
 }
 
 /// A text box sized to its text (at most 300 pt wide), hanging from its top-left corner.

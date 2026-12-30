@@ -52,7 +52,7 @@ pub(super) fn pages(app: &MyAppApp, ui: &mut egui::Ui, n: &mut Intents) {
     let v = &app.ocr_verify;
     let rows = PageRows(&v.pages);
     // The pane's panel scrolls its body, so the list takes its natural height and the panel carries the scroll.
-    // The screen's keys (F8) reach it while focus is inside it: the list takes the focus nothing else holds, so
+    // The screen's keys (Ctrl+J) reach it while focus is inside it: the list takes the focus nothing else holds, so
     // they work from the moment the screen opens, as they always did.
     let out = List::<usize>::new(tl!("Pages"))
         .request_focus(FocusRequest::WhenNone)

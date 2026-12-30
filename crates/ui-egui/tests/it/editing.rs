@@ -5042,7 +5042,6 @@ fn default_page_context_menu_when_not_in_edit_mode() {
         assert!(menu_row(&h, item), "the page menu offers {item}");
     }
     assert!(menu_row(&h, "Rotate view clockwise"));
-    assert!(h.query_all_by_label("Add comment").next().is_some());
     assert!(h.query_all_by_label("Add text").next().is_some());
     assert!(h.query_all_by_label("Add image").next().is_some());
     assert!(h.query_all_by_label_contains("Copy").next().is_some());
@@ -5095,7 +5094,6 @@ fn page_context_menu_items_disabled_on_protected_pdf() {
     assert!(is_disabled(&mut h, "Add text"), "Add text should be disabled");
     assert!(is_disabled(&mut h, "Add image"), "Add image should be disabled");
     assert!(is_disabled(&mut h, "Delete page"), "Delete page should be disabled");
-    assert!(is_disabled(&mut h, "Add comment"), "Add comment should be disabled");
     assert!(is_disabled(&mut h, "Add bookmark"), "Add bookmark should be disabled");
 
     // View-only items should still be enabled
@@ -5236,12 +5234,10 @@ fn text_selection_action_icons() {
 
     assert!(h.state().views[0].selected_text().is_some());
 
-    // Verify all 6 minimalist action icons are present in the floating menu
-    assert!(h.query_all_by_label("Add comment").next().is_some());
+    // Verify all 4 minimalist action icons are present in the floating menu
     assert!(h.query_all_by_label("Highlight").next().is_some());
     assert!(h.query_all_by_label("Underline").next().is_some());
     assert!(h.query_all_by_label("Strikethrough").next().is_some());
-    assert!(h.query_all_by_label("Replace text").next().is_some());
     assert!(h.query_all_by_label("Copy").next().is_some());
 }
 

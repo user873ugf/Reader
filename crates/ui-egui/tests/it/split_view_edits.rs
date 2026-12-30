@@ -62,7 +62,7 @@ fn click(h: &mut Harness<'static, MyAppApp>, p: Pos2) {
 fn typing_in_one_pane_survives_an_edit_in_the_other() {
     let mut h = harness();
     // ⌘\ splits the document: a second view of it in the second pane, the active one.
-    h.key_press_modifiers(Modifiers::COMMAND, Key::Backslash);
+    crate::split_view::split_with_the_same(&mut h);
     h.run_steps(4);
     let (first, second) = (0, 1);
     assert_eq!(h.state().views.iter().map(|v| v.place()).collect::<Vec<_>>(), [Place::Main, Place::Second]);
@@ -103,7 +103,7 @@ fn save_in_the_second_pane_keeps_its_typing() {
     let out = dir.join("out.pdf");
     let files = Arc::new(ScriptedFiles::answering([Picked::Paths(vec![out.clone()])]));
     let mut h = harness_over(crate::support::host_with(Arc::new(InlineJobs), files.clone()));
-    h.key_press_modifiers(Modifiers::COMMAND, Key::Backslash);
+    crate::split_view::split_with_the_same(&mut h);
     h.run_steps(4);
     let second = 1;
     for _ in 0..100 {

@@ -128,8 +128,8 @@ fn cases() -> Vec<Case> {
         },
         Case {
             name: "comment author",
-            page: "Comment",
-            edit: |h| type_into(h, "Name on new comments", "Ada"),
+            page: "Fill & Sign",
+            edit: |h| type_into(h, "Name on stamps and signatures", "Ada"),
             applied: |a| a.comment_prefs.author == "Ada",
         },
         Case {
@@ -149,6 +149,7 @@ fn edited(case: &Case) -> H {
     let tab = match case.page {
         "General & Interface" => "General",
         "Documents and view" => "Documents",
+        "Fill & Sign" => "Fill & Sign",
         _ => "Advanced",
     };
     crate::support::settings_tab(&mut h, tab);
@@ -191,6 +192,8 @@ fn tabs_show_their_own_settings_and_the_search_looks_through_every_tab() {
     assert!(has_row(&h, "Units"), "Documents shows its rows");
     assert!(!has_row(&h, "Interface language"), "General's rows leave with its tab");
 
+    h.get_by_role_and_label(egui::accesskit::Role::TextInput, "Search settings").click();
+    h.run_steps(2);
     h.get_by_role_and_label(egui::accesskit::Role::TextInput, "Search settings").type_text("JavaScript");
     h.run_steps(4);
     assert!(has_row(&h, "Enable Acrobat JavaScript"), "the search finds a setting on another tab");

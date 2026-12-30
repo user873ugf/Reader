@@ -74,6 +74,9 @@ pub struct RenderConfig {
     /// number, generation, shown): fields a document's page actions and timers showed or hid
     /// (an animation's frames). Display only; the document never changes.
     pub annotations: Arc<Vec<(i32, i32, bool)>>,
+    /// Annotations not drawn at all (object number and generation, then `false`), before `annotations`: a viewer that
+    /// shows a page's drawings without the notes on it.
+    pub undrawn: Arc<Vec<(i32, i32, bool)>>,
     /// Annotations drawn with a form XObject as their normal appearance (object number and
     /// generation of the annotation, then of the form): push buttons a document's page actions
     /// and timers gave another icon (`buttonSetIcon`, an animation's frames). Display only; the
@@ -132,7 +135,11 @@ impl RenderConfig {
             ocg_overrides: self.layers.clone(),
             view_auto_state: !self.for_print,
             hide_comments: self.hide_comments,
-            annotation_overrides: self.annotations.clone(),
+            annotation_overrides: match (self.undrawn.is_empty(), self.annotations.is_empty()) {
+                (true, _) => self.annotations.clone(),
+                (_, true) => self.undrawn.clone(),
+                _ => Arc::new(self.undrawn.iter().chain(self.annotations.iter()).copied().collect()),
+            },
             appearance_overrides: self.appearances.clone(),
             font_resolver: Arc::new(move |query| {
                 japanese_fallback(query).or_else(|| system_fonts.then(|| system_fallback(query)).flatten()).or_else(|| standard(query))
@@ -384,9 +391,17 @@ pub fn device_pixels(pt: f32, scale: f32) -> u32 {
 /// and reported as `Err((message, panicked))`.
 type Output = (u32, u32, Pixels, Option<Arc<crate::text::PageText>>);
 
+/// What a worker keeps between the pages of one document.
+#[derive(Default)]
+struct PageCache<'a> {
+    raster: RenderCache<'a>,
+    /// The paper of the pages asked for in reading colours, `None` for one that is no scan ([`crate::scan`]).
+    scans: std::cell::RefCell<std::collections::HashMap<usize, Option<crate::scan::Paper>>>,
+}
+
 fn render_page<'a>(
     pdf: &'a Pdf,
-    cache: &RenderCache<'a>,
+    kept: &PageCache<'a>,
     settings: &InterpreterSettings,
     config: &RenderConfig,
     req: RenderRequest,
@@ -398,6 +413,7 @@ fn render_page<'a>(
     // font resolver, so the viewer cache could supply an installed face even after changing the
     // resolver (and a cached missing font from print preview could blank the viewer on switching
     // back); nothing drawn with the viewer's layers is reused either.
+    let cache = &kept.raster;
     let print_settings;
     let print_cache;
     let print = req.tag & PRINT_TAG != 0;
@@ -433,7 +449,17 @@ fn render_page<'a>(
         }
         // Reading colours: the page clears to the setting's background, and solid text and
         // line-art paints are remapped (images and patterns never are). Off renders as before.
-        let (background, color_replacement) = match reading.params {
+        // A scanned page is one image: it renders as it is, and its pixels are mapped after.
+        let scan = reading.params.filter(|p| p.line_art && !p.only_black && !config.transparent).and_then(|params| {
+            let known = kept.scans.borrow().get(&req.page).copied();
+            let paper = known.unwrap_or_else(|| {
+                let paper = crate::scan::paper(page, cache, settings);
+                kept.scans.borrow_mut().insert(req.page, paper);
+                paper
+            });
+            Some((paper?, params))
+        });
+        let (background, color_replacement) = match reading.params.filter(|_| scan.is_none()) {
             Some(p) => ([p.background[0], p.background[1], p.background[2], 255], Some(shared_raster::ColorReplacement::from(p))),
             None => ([255; 4], None),
         };
@@ -499,6 +525,9 @@ fn render_page<'a>(
             shared_raster::Error::BackendPanic => (format!("renderer crashed on page {}", req.page.saturating_add(1)), true),
             other => (other.to_string(), false),
         })?;
+        if let Some((paper, params)) = scan {
+            crate::scan::map(pixels.bytes_mut(), paper, params);
+        }
         Ok((w, h, pixels, None))
     }));
     match result {
@@ -605,7 +634,7 @@ impl PageRenderer {
         let Some(pdf) = self.pdf.as_ref() else {
             return finish(req, start, Err(("the document could not be parsed".into(), false)), Vec::new());
         };
-        let cache = RenderCache::new();
+        let cache = PageCache::default();
         let warnings = Arc::new(Mutex::new(Vec::new()));
         let settings = warning_settings(&self.settings, warnings.clone());
         let r = render_page(pdf, &cache, &settings, &self.config, req);

@@ -1,6 +1,5 @@
-//! The two columns beside the page: unless the person arranges them otherwise, the left one finds things in the document
-//! (outline, thumbnails, search, comments and the other panels of [`LEFT`]) and the right one works on it (the Tools
-//! panel or Notes).
+//! The two columns beside the page: unless the person arranges them otherwise, the left one has the page thumbnails and the right one
+//! the outline, the comments, the document's other panels, the Tools panel and Notes, which share the window with the page.
 //!
 //! [`Columns`] is the one record of what is open and how wide it is, with the [`Arrangement`] that says on which side
 //! each panel opens and where the buttons stand. A column shows one panel; it opens, closes and takes a width. The framework's dock draws the frames from a workspace made from that record.
@@ -10,10 +9,11 @@ use std::sync::Arc;
 use craft::behavior::dock::{Action, Layout, Node, Permissions, SplitSize, Workspace};
 use craft::behavior::{Axis, IconId};
 use craft::keymap::CommandRef;
+use craft::theme::ControlSize;
 use craft::ui::buttons::IconButton;
-use craft::ui::contract::{Bind, BodyCx, PlainData, Props as _, Show as _};
+use craft::ui::contract::{Bind, BodyCx, PlainData, PopupKind, Props as _, Show as _, ShowContainer as _, Trigger};
 use craft::ui::docking::{DockConfig, DockPanels, GroupAt, PanelSpec, PanelSpecs};
-use craft::ui::menu::PanelRow;
+use craft::ui::menu::{Menu, MenuItem};
 use craft::ui::patterns::dock::DockArea;
 use craft::ui::primitives::IconSpec;
 use egui::Ui;
@@ -61,7 +61,7 @@ pub enum PanelId {
     Notes,
 }
 
-/// The panels of the left column, in the order the rail lists them.
+/// The panels about the document, in the order the lists of them show.
 pub(crate) const LEFT: [PanelId; 11] = [
     PanelId::Bookmarks,
     PanelId::Pages,
@@ -158,8 +158,16 @@ impl From<LeftPanel> for PanelId {
 
 /// A column's width before the person drags its edge: room for the longest rows at every window width.
 pub(crate) const COLUMN_WIDTH: f32 = 256.0;
-/// The width of a column showing Notes before the person sets one.
-const NOTES_WIDTH: f32 = 380.0;
+/// The notes take half the window beside the book until the person drags the edge between them.
+const NOTES_SHARE: f32 = 0.5;
+/// The shares that edge can be dragged to.
+pub(crate) const NOTES_SHARES: std::ops::RangeInclusive<f32> = 0.05..=0.95;
+/// The least width of the notes' column.
+const NOTES_LEAST: f32 = 160.0;
+/// The least of the page the notes leave.
+const BESIDE_NOTES: f32 = 80.0;
+/// The version of the rails' first arrangement: the panels have a rail of their own at the right edge.
+const RAILS: u8 = 1;
 /// The widths a column's edge can be dragged to.
 pub(crate) const WIDTHS: std::ops::RangeInclusive<f32> = 200.0..=720.0;
 /// The least room both columns leave the page. A window without it shows only the column opened last.
@@ -191,6 +199,15 @@ pub struct Columns {
     rail: bool,
     /// Whether the page bar shows.
     page_bar: bool,
+    /// The share of the room for the page and the notes that the notes take.
+    notes_share: f32,
+    /// The room and the width a running drag gave the notes. The dock ends a drag whose width comes back changed, so it
+    /// is handed back as it was until the pointer is let go.
+    #[serde(skip)]
+    notes_dragged: Option<(f32, f32)>,
+    /// The version of the rails the arrangement was saved with: absent before the right rail had the panels.
+    #[serde(default)]
+    rails: u8,
     /// Where the panels open and the buttons stand.
     pub(crate) arrangement: Arrangement,
     /// The column opened last: the one a narrow window shows.
@@ -207,6 +224,9 @@ impl Default for Columns {
             right_width: None,
             rail: true,
             page_bar: true,
+            notes_share: NOTES_SHARE,
+            notes_dragged: None,
+            rails: RAILS,
             arrangement: Arrangement::default(),
             front: Side::Left,
         }
@@ -224,6 +244,12 @@ impl Columns {
     pub(crate) fn checked(mut self) -> Self {
         let width = |width: f32| width.is_finite().then(|| width.clamp(*WIDTHS.start(), *WIDTHS.end()));
         self.arrangement = self.arrangement.checked();
+        if self.rails < RAILS {
+            self.arrangement = self.arrangement.with_two_rails();
+            self.rails = RAILS;
+        }
+        self.notes_share =
+            if self.notes_share.is_finite() { self.notes_share.clamp(*NOTES_SHARES.start(), *NOTES_SHARES.end()) } else { NOTES_SHARE };
         self.left_width = self.left_width.and_then(width);
         self.right_width = self.right_width.and_then(width);
         self.settle();
@@ -249,9 +275,10 @@ impl Columns {
         self.settle();
     }
 
-    /// The side panel open, Notes only when no other is.
+    /// The side panel opened last of those open, Notes only when no other is.
     pub(crate) fn side(&self) -> Option<RightPanel> {
-        let open = [self.left, self.right].map(|panel| panel.and_then(PanelId::side));
+        let columns = if self.front == Side::Left { [self.left, self.right] } else { [self.right, self.left] };
+        let open = columns.map(|panel| panel.and_then(PanelId::side));
         open.into_iter().flatten().min_by_key(|panel| *panel == RightPanel::Notes)
     }
 
@@ -265,23 +292,67 @@ impl Columns {
         }
     }
 
+    /// Whether the column `panel` opens in is closed.
+    pub(crate) fn is_free_for(&self, panel: PanelId) -> bool {
+        let slot = if self.arrangement.side_of(panel) == Side::Left { self.left } else { self.right };
+        slot.is_none()
+    }
+
+    /// Whether a document may open `panel` by itself: the notes and the tools the person has open stay.
+    pub(crate) fn yields_to(&self, panel: PanelId) -> bool {
+        let slot = if self.arrangement.side_of(panel) == Side::Left { self.left } else { self.right };
+        !matches!(slot, Some(PanelId::Tools | PanelId::Notes))
+    }
+
+    /// The side panel that `panel` takes the place of when it opens.
+    pub(crate) fn in_place_of(&self, panel: PanelId) -> Option<RightPanel> {
+        let slot = if self.arrangement.side_of(panel) == Side::Left { self.left } else { self.right };
+        slot.and_then(PanelId::side)
+    }
+
     /// Opens or closes `panel`. One that opens takes the place of the other panel of its column.
     pub(crate) fn set_open(&mut self, panel: PanelId, open: bool) {
         match panel {
             PanelId::Toolbar => self.rail = open,
             PanelId::Navigation => self.page_bar = open,
             PanelId::Document => {}
+            panel if open => {
+                if panel == PanelId::Notes && !self.is_open(panel) {
+                    self.halve_notes();
+                }
+                self.open_on(panel, self.arrangement.side_of(panel));
+            }
             panel => {
-                let side = self.arrangement.side_of(panel);
-                let slot = if side == Side::Left { &mut self.left } else { &mut self.right };
-                if open {
-                    *slot = Some(panel);
-                    self.front = side;
-                } else if *slot == Some(panel) {
+                for slot in [&mut self.left, &mut self.right].into_iter().filter(|slot| **slot == Some(panel)) {
                     *slot = None;
                 }
             }
         }
+    }
+
+    /// Opens `panel` in the column of `side`, which it leaves the other for.
+    fn open_on(&mut self, panel: PanelId, side: Side) {
+        let (slot, other) = match side {
+            Side::Left => (&mut self.left, &mut self.right),
+            Side::Right => (&mut self.right, &mut self.left),
+        };
+        *slot = Some(panel);
+        if *other == Some(panel) {
+            *other = None;
+        }
+        self.front = side;
+    }
+
+    /// Opens `panel` so that `kept` stays open too: across the page from it when they share a column.
+    pub(crate) fn open_beside(&mut self, panel: PanelId, kept: PanelId) {
+        let own = self.arrangement.side_of(panel);
+        let held = if own == Side::Left { self.left } else { self.right };
+        let side = match own {
+            own if held != Some(kept) => own,
+            Side::Left => Side::Right,
+            Side::Right => Side::Left,
+        };
+        self.open_on(panel, side);
     }
 
     /// The panels to draw in the left and right columns of a window with `room` for them and the page. Read mode and
@@ -289,10 +360,39 @@ impl Columns {
     fn shown(&self, room: f32, sides: bool, tools: bool) -> (Option<PanelId>, Option<PanelId>) {
         let shows = |panel: &PanelId| if *panel == PanelId::Tools { tools } else { sides };
         let (left, right) = (self.left.filter(shows), self.right.filter(shows));
-        if left.is_some() && right.is_some() && room < self.width(Side::Left) + self.width(Side::Right) + PAGE_ROOM {
+        let widths: f32 = [(left, Side::Left), (right, Side::Right)].into_iter().filter_map(|(panel, side)| Some(self.least(panel?, side))).sum();
+        if left.is_some() && right.is_some() && room < widths + PAGE_ROOM {
             return if self.front == Side::Left { (left, None) } else { (None, right) };
         }
         (left, right)
+    }
+
+    /// The narrowest `panel` stands beside another: the notes give way to the other column, which keeps its width.
+    fn least(&self, panel: PanelId, side: Side) -> f32 {
+        if panel == PanelId::Notes { NOTES_LEAST } else { self.width(side) }
+    }
+
+    /// The width of the notes with `room` for them and the page.
+    fn notes_width(&self, room: f32) -> f32 {
+        if let Some((_, width)) = self.notes_dragged.filter(|(dragged_in, _)| *dragged_in == room) {
+            return width;
+        }
+        (room * self.notes_share).min(room - BESIDE_NOTES).max(NOTES_LEAST).floor()
+    }
+
+    /// The share of the window the notes take beside the page.
+    pub(crate) fn notes_share(&self) -> f32 {
+        self.notes_share
+    }
+
+    /// Gives the notes `share` of the window.
+    pub(crate) fn share_notes(&mut self, share: f32) {
+        self.notes_share = share.clamp(*NOTES_SHARES.start(), *NOTES_SHARES.end());
+    }
+
+    /// The notes take half the window again, as they do each time they open.
+    pub(crate) fn halve_notes(&mut self) {
+        self.notes_share = NOTES_SHARE;
     }
 
     fn width(&self, side: Side) -> f32 {
@@ -384,7 +484,7 @@ fn permissions(panel: &PanelId) -> Permissions {
 /// The label of a side panel: its rail button's and its header's.
 pub(crate) fn side_label(panel: RightPanel) -> String {
     let title = match panel {
-        RightPanel::Comments => "Comments",
+        RightPanel::Comments => "Drawing",
         RightPanel::Bookmarks => "Bookmarks",
         RightPanel::Pages => "Page thumbnails",
         RightPanel::Fields => "Form fields",
@@ -403,7 +503,7 @@ pub(crate) fn side_label(panel: RightPanel) -> String {
 /// The icon of a side panel.
 pub(crate) fn side_icon(panel: RightPanel) -> &'static str {
     match panel {
-        RightPanel::Comments => "message-square-text",
+        RightPanel::Comments => "brush",
         RightPanel::Bookmarks => "list",
         RightPanel::Pages => "images",
         RightPanel::Fields => "text-cursor-input",
@@ -426,10 +526,8 @@ pub(crate) fn side_icon(panel: RightPanel) -> &'static str {
 pub(crate) struct DockSpecs {
     /// The side panels' titles, one a line: they change with the open panels and the language.
     side_titles: String,
-    /// The Comments panel's comment count, with a document open.
+    /// The Drawing panel's count of layers, with a document open.
     comments: Option<usize>,
-    /// The Comments panel's reply count caption, when the document has replies.
-    replies: Option<String>,
     /// The Tools panel's heading: the tool's name, All tools or Calculation order.
     tools_title: String,
     /// Whether the Tools panel shows its footer bar.
@@ -442,7 +540,6 @@ impl DockSpecs {
     /// The specs' inputs as `app` stands.
     fn of(app: &MyAppApp) -> Self {
         let info = app.active_ids().and_then(|(_, id)| app.session.get(id)).map(|doc| &doc.info);
-        let replies = info.map(crate::comments_panel::reply_count).filter(|replies| *replies > 0);
         let calc_order = app.left == LeftPanel::CalculationOrder;
         let tools_title = if calc_order {
             crate::i18n::t("Calculation order")
@@ -457,8 +554,7 @@ impl DockSpecs {
             side_titles: [app.columns.left, app.columns.right]
                 .map(|panel| panel.and_then(PanelId::side).map(side_label).unwrap_or_default())
                 .join("\n"),
-            comments: info.map(crate::comments_panel::count),
-            replies: replies.map(|replies| crate::i18n::trn(crate::i18n::current(), replies as u64, "{n} reply", "{n} replies")),
+            comments: info.map(super::drawing::count),
             tools_title: tools_title.to_owned(),
             tools_footer: !calc_order && super::tools::has_footer(app),
             document_title: crate::i18n::t("Document").to_owned(),
@@ -477,13 +573,8 @@ impl PanelSpecs<PanelId> for DockSpecs {
             }
             side => {
                 let mut spec = PanelSpec::new(side.side().map(side_label).unwrap_or_default()).command(command);
-                if *side == PanelId::Comments {
-                    if let Some(count) = self.comments {
-                        spec = spec.count(count);
-                    }
-                    if let Some(replies) = &self.replies {
-                        spec = spec.caption(replies.clone());
-                    }
+                if let (PanelId::Comments, Some(count)) = (side, self.comments) {
+                    spec = spec.count(count);
                 }
                 spec
             }
@@ -498,6 +589,8 @@ impl PanelSpecs<PanelId> for DockSpecs {
 /// The panels over the app in one pass.
 struct Panels<'a> {
     app: &'a mut MyAppApp,
+    /// The panel its close button closed in this pass.
+    closed: Option<PanelId>,
 }
 
 impl DockPanels<PanelId> for Panels<'_> {
@@ -530,8 +623,30 @@ impl DockPanels<PanelId> for Panels<'_> {
         }
     }
 
+    /// The panel's own buttons at the header's end, and its close button in the corner. The dock keeps room there for a
+    /// handle these fixed columns don't have, so the buttons take that room too.
     fn group_header(&mut self, panels: &[PanelId], active: usize, ui: &mut Ui, _cx: &mut BodyCx<'_>) {
         let Some(panel) = panels.get(active) else { return };
+        let (line, column) = (ui.max_rect(), ui.clip_rect());
+        // As close to the column's edge as a button may stand: half the room its name has at the other end.
+        let end = column.right() - (line.left() - column.left()) * 0.5;
+        let room = egui::Rect::from_min_max(egui::pos2(ui.cursor().left(), line.top()), egui::pos2(end.max(line.right()), line.bottom()));
+        let mut end =
+            ui.new_child(egui::UiBuilder::new().max_rect(room).layout(egui::Layout::right_to_left(egui::Align::Center)).id_salt("panel-header-end"));
+        let ui = &mut end;
+        let name = crate::i18n::fmt(tl!("Close {panel}"), &[("panel", DockSpecs::of(self.app).spec(panel).label.as_str())]);
+        if IconButton::new(IconId::new("close")).size(ControlSize::Sm).label(name).show(ui).clicked() {
+            self.closed = Some(*panel);
+        }
+        let rows = self.menu_rows(panel);
+        if !rows.is_empty() {
+            let more = IconButton::new(IconId::new("more")).size(ControlSize::Sm).label(tl!("Panel Menu")).popup(PopupKind::Menu).show(ui);
+            Menu::new(tl!("Panel Menu")).opened_by(&more.response, Trigger::Press).show(ui, |ui, _| {
+                for row in rows.iter().cloned() {
+                    MenuItem::command(row).show(ui);
+                }
+            });
+        }
         match panel {
             // PLAN: assumed `calc_order_ui::header(ui)` (pdf-forms-w12).
             PanelId::Tools => {
@@ -553,35 +668,22 @@ impl DockPanels<PanelId> for Panels<'_> {
                 }
             }
             PanelId::Bookmarks => super::bookmarks::header(self.app, ui),
-            PanelId::Comments => self.comments_header(ui),
             _ => {}
-        }
-    }
-
-    fn panel_rows(&mut self, panel: &PanelId) -> Vec<PanelRow> {
-        match panel {
-            PanelId::Pages => super::pages::tools_menu(&*self.app),
-            PanelId::Layers => super::layers::menu_rows(&*self.app),
-            PanelId::Bookmarks => super::bookmarks::options_menu(&*self.app),
-            _ => Vec::new(),
         }
     }
 }
 
 impl Panels<'_> {
-    fn comments_header(&mut self, ui: &mut Ui) {
-        let Some((index, id)) = self.app.active_ids() else { return };
-        let enabled: Vec<&str> = ["comment.hide_all", "comment.summarize", "comment.export", "comment.import", "comment.flatten"]
-            .into_iter()
-            .filter(|id| myapp_engine::commands::command(id).is_some_and(|spec| self.app.command_enabled(spec)))
-            .collect();
-        let command = {
-            let Some(doc) = self.app.session.get(id) else { return };
-            crate::comments_panel::header(ui, doc, &mut self.app.views[index], &self.app.comment_prefs, |id| enabled.contains(&id))
+    /// The commands of `panel`'s menu.
+    fn menu_rows(&self, panel: &PanelId) -> Vec<CommandRef> {
+        let ids = match panel {
+            PanelId::Pages => super::pages::MENU,
+            PanelId::Layers => super::layers::menu_rows(self.app),
+            PanelId::Bookmarks => super::bookmarks::MENU,
+            PanelId::Comments => super::drawing::MENU,
+            _ => &[],
         };
-        if let Some(command) = command {
-            self.app.run_command(&ui.ctx().clone(), command);
-        }
+        ids.iter().map(|id| CommandRef::new(*id)).collect()
     }
 }
 
@@ -614,7 +716,7 @@ pub fn dock(app: &mut MyAppApp, ui: &mut Ui) {
     // The expanded All tools view takes the pages' place and the columns' too.
     let expanded = app.mode == Mode::AllTools && app.all_tools_full;
     // Full screen shows the document alone, and a document can hide the panels around it in its tab (ISO 32000-2
-    // Table 147); the tab strip stays, and F8 brings the rest back (`viewer_prefs`).
+    // Table 147); the tab strip stays, and a command brings the rest back (`viewer_prefs`).
     let bare = app.full_screen_document() || app.hidden_interface().window_ui || expanded;
     let tools = !bare && app.mode != Mode::Read;
     let room = ui.available_width();
@@ -626,31 +728,47 @@ pub fn dock(app: &mut MyAppApp, ui: &mut Ui) {
     // The Tools column fits its longest translated row until the person sets its width.
     let width = |side, set: Option<f32>, panel| match (set, panel) {
         (None, Some(PanelId::Tools)) => super::tools::all_tools_width(ui).clamp(COLUMN_WIDTH, *WIDTHS.end()),
-        // The notes are written in: they start with room for a line of text.
-        (None, Some(PanelId::Notes)) => NOTES_WIDTH,
         _ => app.columns.width(side),
     };
-    let left_width = width(Side::Left, app.columns.left_width, left);
-    let right_width = width(Side::Right, app.columns.right_width, right);
+    let mut widths = [width(Side::Left, app.columns.left_width, left), width(Side::Right, app.columns.right_width, right)];
+    // The notes share the window with the book, in the room the other column leaves.
+    let notes = [left, right].map(|panel| panel == Some(PanelId::Notes));
+    let beside = match notes {
+        [true, _] => room - right.map_or(0.0, |_| widths[1]),
+        _ => room - left.map_or(0.0, |_| widths[0]),
+    };
+    if !ui.input(|i| i.pointer.any_down() || i.pointer.any_released()) {
+        app.columns.notes_dragged = None;
+    }
+    for (width, _) in widths.iter_mut().zip(notes).filter(|(_, notes)| *notes) {
+        *width = app.columns.notes_width(beside);
+    }
+    let [left_width, right_width] = widths;
     let workspace = app.frames.of([left.map(|panel| (panel, left_width)), right.map(|panel| (panel, right_width))]);
     let inset = app.notice_inset;
     // The specs leave the app while its panels borrow it, and come back with their revision.
     let specs = std::mem::take(&mut app.dock_specs);
-    let mut panels = Panels { app: &mut *app };
+    let mut panels = Panels { app: &mut *app, closed: None };
     let config = DockConfig::default()
         .native_windows(false)
         .titled_headers(true)
-        .tab_close_buttons(true)
+        .tab_close_buttons(false)
+        .close_menu_items(false)
         .maximize_item(false)
         .close_others_item(false)
         .float_on_empty_drop(false);
     let output = DockArea::new("Panels", Bind::given(Arc::clone(&workspace)), &specs, &mut panels, config).top_inset(inset).show(ui);
+    let closed = panels.closed;
     app.dock_specs = specs;
     if let Some(edited) = output.edit.value() {
         let before = dragged_widths(workspace.layout().root.as_ref());
         let after = dragged_widths(edited.layout().root.as_ref());
-        for (side, before, after) in [(Side::Left, before[0], after[0]), (Side::Right, before[1], after[1])] {
-            if let Some(width) = after.filter(|_| after != before) {
+        for (side, notes, before, after) in [(Side::Left, notes[0], before[0], after[0]), (Side::Right, notes[1], before[1], after[1])] {
+            let Some(width) = after.filter(|_| after != before) else { continue };
+            if notes {
+                app.columns.share_notes(width / beside.max(1.0));
+                app.columns.notes_dragged = Some((beside, width));
+            } else {
                 app.columns.set_width(side, width);
             }
         }
@@ -663,6 +781,11 @@ pub fn dock(app: &mut MyAppApp, ui: &mut Ui) {
             },
             _ => {}
         }
+    }
+    match closed.map(|panel| (panel, panel.side())) {
+        Some((_, Some(side))) => close_side_panel(app, side),
+        Some((panel, None)) => set_panel_visible(app, panel, false),
+        None => {}
     }
     if let Some(panel) = app.left_panel() {
         app.last_right = panel;
@@ -693,12 +816,12 @@ pub fn state(app: &MyAppApp) -> Value {
         "tools_side": if columns.arrangement.side_of(PanelId::Tools) == Side::Left { "left" } else { "right" },
         "tools_open": columns.is_open(PanelId::Tools),
         "notes_open": columns.is_open(PanelId::Notes),
-        "rail_side": "left",
         "rail_open": columns.rail,
         "page_bar_open": columns.page_bar,
         "side_open": columns.side().is_some(),
         "side_panel": columns.side().map(|r| format!("{r:?}")),
         "arrangement": columns.arrangement,
+        "notes_share": columns.notes_share,
         "left_width": columns.width(Side::Left),
         "right_width": columns.width(Side::Right),
     })
@@ -719,8 +842,13 @@ pub(crate) fn close_side_panel(app: &mut MyAppApp, panel: RightPanel) {
     }
 }
 
-/// Opens or closes `panel`.
+/// Opens or closes `panel`. Preparing a form works in two panels, its tools and the list of fields: the list opens
+/// across the page from the tools rather than in their place, which would end the preparing.
 pub(crate) fn set_panel_visible(app: &mut MyAppApp, panel: PanelId, visible: bool) {
+    if visible && panel == PanelId::Fields && matches!(app.left, LeftPanel::Tool("form") | LeftPanel::CalculationOrder) {
+        app.columns.open_beside(panel, PanelId::Tools);
+        return;
+    }
     app.columns.set_open(panel, visible);
 }
 
@@ -729,14 +857,20 @@ pub(crate) fn panel_visible(app: &MyAppApp, panel: LeftPanel) -> bool {
     app.left == panel && app.columns.is_open(PanelId::Tools)
 }
 
+/// The side panel in the left column, or the page thumbnails where the person has them open on the right.
+fn left_column_panel(app: &MyAppApp) -> Option<RightPanel> {
+    let pages = app.columns.is_open(PanelId::Pages).then_some(RightPanel::Pages);
+    app.columns.left.and_then(PanelId::side).or(pages)
+}
+
 /// Whether the left column is open, on any of its panels.
 pub(crate) fn left_sidebar_open(app: &MyAppApp) -> bool {
-    app.left_panel().is_some()
+    left_column_panel(app).is_some()
 }
 
 /// Closes the left column when it is open, else opens it on the page thumbnails.
 pub(crate) fn toggle_left_sidebar(app: &mut MyAppApp) {
-    match app.left_panel() {
+    match left_column_panel(app) {
         Some(panel) => close_side_panel(app, panel),
         None => app.choose_right_panel(Some(RightPanel::Pages)),
     }
@@ -780,12 +914,26 @@ mod tests {
         columns.set_open(PanelId::Comments, true);
         columns.set_open(PanelId::Tools, true);
         columns.set_open(PanelId::Notes, true);
-        assert_eq!(columns.shown(2000.0, true, true), (Some(PanelId::Comments), Some(PanelId::Notes)));
-        assert!(!columns.is_open(PanelId::Pages) && !columns.is_open(PanelId::Tools));
+        assert_eq!(columns.shown(2000.0, true, true), (Some(PanelId::Pages), Some(PanelId::Notes)));
+        assert!(!columns.is_open(PanelId::Comments) && !columns.is_open(PanelId::Tools));
         // Closing a panel that is not the open one closes nothing.
-        columns.set_open(PanelId::Pages, false);
+        columns.set_open(PanelId::Comments, false);
         columns.set_open(PanelId::Tools, false);
-        assert_eq!(columns.shown(2000.0, true, true), (Some(PanelId::Comments), Some(PanelId::Notes)));
+        assert_eq!(columns.shown(2000.0, true, true), (Some(PanelId::Pages), Some(PanelId::Notes)));
+    }
+
+    /// Two panels of one column that work together stand on both sides of the page, and each closes from there.
+    #[test]
+    fn a_panel_opens_across_the_page_from_the_one_it_works_with() {
+        let mut columns = Columns::default();
+        columns.set_open(PanelId::Tools, true);
+        columns.open_beside(PanelId::Fields, PanelId::Tools);
+        assert_eq!(columns.shown(2000.0, true, true), (Some(PanelId::Fields), Some(PanelId::Tools)));
+        columns.set_open(PanelId::Fields, false);
+        assert_eq!(columns.shown(2000.0, true, true), (None, Some(PanelId::Tools)));
+        // Without the other there it has its own column, never both.
+        columns.open_beside(PanelId::Fields, PanelId::Notes);
+        assert_eq!(columns.shown(2000.0, true, true), (None, Some(PanelId::Fields)));
     }
 
     #[test]

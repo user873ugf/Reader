@@ -280,3 +280,76 @@ fn folding_a_section_hides_its_subfolders_and_the_places_can_be_hidden() {
     s.h.run_steps(3);
     assert!(list(&s, "Novels"));
 }
+
+#[test]
+fn every_folder_opens_and_folds_away_at_once() {
+    let shelf = Shelf::new("fold-all");
+    let root = shelf.path();
+    let mut s = session(ScriptedFiles::new(), move |app| {
+        app.set_library_root(Some(&root));
+    });
+    let nested = |s: &Session| s.h.query_by_role_and_label(egui::accesskit::Role::TreeItem, "Classics").is_some();
+    s.h.get_by_label("Collapse all folders").click();
+    s.h.run_steps(3);
+    assert!(!nested(&s));
+    s.h.get_by_label("Open all folders").click();
+    s.h.run_steps(3);
+    assert!(nested(&s));
+}
+
+#[test]
+fn the_column_of_folders_is_dragged_wider_and_keeps_its_width() {
+    let shelf = Shelf::new("width");
+    let root = shelf.path();
+    let mut s = session(ScriptedFiles::new(), move |app| {
+        app.set_library_root(Some(&root));
+    });
+    let edge = |s: &Session| s.h.get_by_role_and_label(egui::accesskit::Role::Splitter, "Width of the library folders").rect().center();
+    let before = edge(&s);
+    let to = before + egui::vec2(70.0, 0.0);
+    s.h.hover_at(before);
+    s.h.run_steps(1);
+    s.h.drag_at(before);
+    s.h.run_steps(1);
+    s.h.hover_at(to);
+    s.h.run_steps(2);
+    s.h.drop_at(to);
+    s.h.run_steps(3);
+    assert!((edge(&s).x - to.x).abs() < 6.0, "the edge follows the pointer: {} for {}", edge(&s).x, to.x);
+    let width = s.library()["side_width"].clone();
+    let kept = s.h.state().settings_snapshot();
+    let again = session(ScriptedFiles::new(), move |app| app.apply_settings(&kept));
+    assert_eq!(again.library()["side_width"], width);
+}
+
+/// A shelf of many hundred books shows them, from the first one, though their titles come in and reorder them.
+#[test]
+fn a_shelf_of_many_hundred_books_shows_them() {
+    let shelf = Shelf::new("many");
+    let book = String::from_utf8(pdf_pages(1)).unwrap();
+    let start: usize = book.split("startxref\n").nth(1).unwrap().lines().next().unwrap().parse().unwrap();
+    for i in 0..800 {
+        // Named in one order and titled in the other, by an update after the end of the file.
+        let info = format!("{book}900 0 obj\n<< /Title (Volume {:03}) >>\nendobj\n", 799 - i);
+        let update = format!(
+            "xref\n900 1\n{:010} 00000 n \ntrailer\n<< /Size 901 /Root 1 0 R /Info 900 0 R /Prev {start} >>\nstartxref\n{}\n%%EOF\n",
+            book.len(),
+            info.len()
+        );
+        std::fs::write(shelf.0.join(format!("Novels/{i:03}.pdf")), info + &update).unwrap();
+    }
+    let root = shelf.path();
+    let mut s = session(ScriptedFiles::new(), move |app| {
+        app.set_library_root(Some(&root));
+    });
+    for _ in 0..100 {
+        if s.titles().iter().filter(|t| t.starts_with("Volume")).count() == 800 {
+            break;
+        }
+        s.settle();
+    }
+    assert!(s.titles().iter().filter(|t| t.starts_with("Volume")).count() == 800, "every title is read");
+    let first = s.titles().first().cloned().unwrap();
+    s.h.get_by_label_contains(&first);
+    assert!(s.h.query_by_label_contains("Volume 799").is_none(), "only the covers in view are built");
+}

@@ -58,7 +58,7 @@ impl MyAppApp {
         self.set_screen_mode(mode);
     }
 
-    /// F11: the window fills the screen and keeps its menu bar and panels, or goes back to a
+    /// The window fills the screen and keeps its menu bar and panels, or goes back to a
     /// standard window (#7954). In full screen mode it leaves that mode instead.
     pub fn toggle_full_screen_with_menu_bar(&mut self) {
         let mode = match self.screen_mode {

@@ -47,6 +47,8 @@ pub struct Session {
     pub(crate) revalidations: usize,
     /// Preferences ▸ JavaScript ▸ Enable Acrobat JavaScript, inverted (on by default).
     pub(crate) js_off: bool,
+    /// Pages show and print their drawings without the notes on them ([`Session::without_notes`]).
+    pub(crate) no_notes: bool,
     /// Preferences ▸ Date format, when not the default (see [`dates`]).
     pub(crate) date_format: Option<String>,
     /// Preferences ▸ Date format ▸ Language, when not following the interface language.

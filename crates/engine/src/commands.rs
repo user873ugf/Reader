@@ -174,9 +174,9 @@ const SETTINGS: Option<&str> = Some("Settings");
 
 /// Every command, in menu order.
 pub const COMMANDS: &[CommandSpec] = &[
-    // The tools' bare-key chords: V selects, H pans.
-    c("view.select_tool", "Select", None, Some(Shortcut { command: false, shift: false, mac_ctrl: false, key: "V" }), Document, "mouse_pointer_2"),
-    c("view.hand_tool", "Hand", None, Some(Shortcut { command: false, shift: false, mac_ctrl: false, key: "H" }), Document, "hand"),
+    // Every chord holds Ctrl (⌘): a bare key would run a command while the person means to type.
+    c("view.select_tool", "Select", None, Some(Shortcut::cmd_shift("E")), Document, "mouse_pointer_2"),
+    c("view.hand_tool", "Hand", None, Some(Shortcut::cmd_shift("D")), Document, "hand"),
     c("file.open", "Open…", FILE, Some(Shortcut::cmd("O")), Nothing, "folder_open"),
     c("file.open_recent", "Open Recent", FILE, None, Nothing, "clock"),
     // Shown at the foot of File ▸ Open Recent and on Home, not as its own File menu item.
@@ -250,8 +250,8 @@ pub const COMMANDS: &[CommandSpec] = &[
     c("edit.copy", "Copy", EDIT, None, Copying, "copy"),
     // Comments travel between documents as XFDF (M14): ⌘C with comments selected copies them,
     // ⌘V pastes the copies onto the current page; the strip's Copy/Paste in the menus too.
-    c("comment.copy", "Copy comments", EDIT, None, Document, "copy"),
-    c("comment.paste", "Paste comments", EDIT, None, Annotate, "clipboard-paste"),
+    c("comment.copy", "Copy drawings", EDIT, None, Document, "copy"),
+    c("comment.paste", "Paste drawings", EDIT, None, Annotate, "clipboard-paste"),
     c("edit.column_select", "Column select", EDIT, None, Document, "text-select"),
     c("edit.snapshot", "Take a snapshot", EDIT, None, Copying, "camera"),
     // The selected text of the page goes into the book's note as a quote linked to its page (the Notes panel).
@@ -259,33 +259,19 @@ pub const COMMANDS: &[CommandSpec] = &[
     c("notes.cite_tool", "Quote passages", EDIT, None, Copying, "message-square-quote"),
     c("notes.back", "Back from quote", EDIT, None, Document, "undo"),
     c("view.full_screen", "Full screen mode", VIEW, Some(Shortcut::cmd("L")), Document, "maximize"),
-    // The window fills the screen and keeps its menu bar and panels (#7954): F11, as in browsers
-    // and most desktop apps. macOS keeps its own ⌃⌘F and green button, so F11 stays unbound there.
+    // The window fills the screen and keeps its menu bar and panels (#7954). macOS keeps its own ⌃⌘F and green
+    // button, so it stays unbound there.
     CommandSpec {
         shortcut_on_mac: false,
-        ..c(
-            "view.full_screen_with_menu_bar",
-            "Full screen mode with menu bar",
-            VIEW,
-            Some(Shortcut { command: false, shift: false, mac_ctrl: false, key: "F11" }),
-            Nothing,
-            "monitor",
-        )
+        ..c("view.full_screen_with_menu_bar", "Full screen mode with menu bar", VIEW, Some(Shortcut::cmd_shift("L")), Nothing, "monitor")
     },
     c("view.read_mode", "Read mode", VIEW, Some(Shortcut { command: true, shift: false, mac_ctrl: true, key: "H" }), Document, "book-open"),
     // Split view (Acrobat's Window ▸ Split): the current document in two panes, or back to one;
     // a tab's right-click menu also splits right or down with any tab.
-    c("view.split", "Split", VIEW, Some(Shortcut::cmd("\\")), Document, "columns-2"),
+    c("view.split", "Splitscreen", VIEW, Some(Shortcut::cmd("\\")), Document, "columns-2"),
     // A document can hide the toolbars, menu and panels (ISO 32000-2 Table 147); this brings them
     // back for its tab, and with nothing hidden hides them.
-    c(
-        "view.toggle_interface",
-        "Show or hide toolbars and panels",
-        VIEW,
-        Some(Shortcut { command: false, shift: false, mac_ctrl: false, key: "F8" }),
-        Document,
-        "panel-left",
-    ),
+    c("view.toggle_interface", "Show or hide toolbars and panels", VIEW, Some(Shortcut::cmd_shift("B")), Document, "panel-left"),
     // Browsers' tab keys (#1542): Ctrl+Tab on every platform, ⌃Tab rather than ⌘Tab on macOS,
     // where the system takes ⌘Tab. They follow the tabs' order on screen and wrap around, and
     // also run from Combine files, which has no document open.
@@ -295,30 +281,15 @@ pub const COMMANDS: &[CommandSpec] = &[
     c("view.previous_view", "Previous view", None, Some(Shortcut::cmd("[")), Document, "chevron_left"),
     c("view.next_view", "Next view", None, Some(Shortcut::cmd("]")), Document, "chevron_right"),
     c("view.focus_page_input", "Go to page…", VIEW, Some(Shortcut::cmd_shift("N")), Document, "text-cursor-input"),
-    c(
-        "view.side_panel",
-        "Show or hide the side panel",
-        VIEW,
-        Some(Shortcut { command: false, shift: false, mac_ctrl: false, key: "F4" }),
-        Nothing,
-        "panel-right",
-    ),
-    c(
-        "view.tools_pane",
-        "Show or hide the Tools panel",
-        VIEW,
-        Some(Shortcut { command: false, shift: true, mac_ctrl: false, key: "F4" }),
-        Nothing,
-        "panel-left",
-    ),
+    c("view.side_panel", "Show or hide the side panel", VIEW, Some(Shortcut::cmd_shift("K")), Nothing, "panel-right"),
+    c("view.tools_pane", "Show or hide the Tools panel", VIEW, Some(Shortcut::cmd_shift("T")), Nothing, "panel-left"),
     c("view.rulers", "Rulers", VIEW, Some(Shortcut::cmd("R")), Document, "ruler"),
     c("view.theme", "Switch light / dark theme", None, None, Nothing, "moon"),
     c("view.theme.system", "Use system setting", None, None, Nothing, "settings"),
     c("view.theme.light", "Light gray", None, None, Nothing, "sun"),
     c("view.theme.dark", "Dark gray", None, None, Nothing, "moon"),
-    // Command+M belongs to Minimize on macOS; Ctrl+M opens Comments elsewhere (#3741).
-    CommandSpec { shortcut_on_mac: false, ..c("comment.list", "Comments panel", VIEW, Some(Shortcut::cmd("M")), Document, "message-square-text") },
-    c("comment.note", "Add a sticky note", None, None, Annotate, "sticky-note"),
+    // Command+M belongs to Minimize on macOS; Ctrl+M opens Drawing elsewhere (#3741).
+    CommandSpec { shortcut_on_mac: false, ..c("comment.list", "Drawing panel", VIEW, Some(Shortcut::cmd("M")), Document, "brush") },
     c("comment.freetext", "Add a text box", None, None, Annotate, "type"),
     c("comment.highlight", "Highlight text", None, None, Annotate, "highlighter"),
     c("comment.underline", "Underline text", None, None, Annotate, "text_underline"),
@@ -334,18 +305,13 @@ pub const COMMANDS: &[CommandSpec] = &[
     c("comment.polyline", "Draw connected lines", None, None, Annotate, "spline"),
     c("comment.cloud", "Draw a cloud", None, None, Annotate, "cloud"),
     c("comment.callout", "Add a callout", None, None, Annotate, "message-square-quote"),
-    c("comment.caret", "Insert text", None, None, Annotate, "message-square-text"),
-    c("comment.replace", "Replace text", None, None, Annotate, "replace"),
     c("comment.attach", "Attach a file", None, None, Annotate, "paperclip"),
     c("comment.eraser", "Erase drawings", None, None, Annotate, "eraser"),
     c("form.fields", "Form fields panel", VIEW, None, Document, "list"),
     c("form.clear", "Clear form", EDIT, None, FillForms, "eraser"),
-    c("comment.flatten", "Flatten comments", None, None, HasComments, "layers"),
-    c("comment.import", "Import comments…", None, None, Modification, "file-input"),
+    c("comment.flatten", "Flatten drawings", None, None, HasComments, "layers"),
     c("comment.stamp", "Add a stamp", None, None, Annotate, "stamp"),
-    c("comment.export", "Export all comments to data file…", None, None, HasComments, "file-output"),
-    c("comment.hide_all", "Hide all comments", None, None, Document, "eye_off"),
-    c("comment.summarize", "Summarize comments", None, None, HasComments, "file-text"),
+    c("comment.hide_all", "Hide all drawings", None, None, Document, "eye_off"),
     c("form.import_data", "Import form data…", None, None, HasFields, "file-input"),
     c("form.export_data", "Export form data…", None, None, HasFields, "file-output"),
     c("standards.pdfa", "PDF/A…", None, None, Document, "file-check"),

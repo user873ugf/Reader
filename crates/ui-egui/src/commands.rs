@@ -118,8 +118,8 @@ impl MyAppApp {
         {
             return;
         }
-        // The OCR Verify screen keeps the window's toolbars and owns F8 and Shift+F8 (the next
-        // and previous word to review), so they don't show or hide the interface there.
+        // The OCR Verify screen keeps the window's toolbars and its panes, so nothing shows or
+        // hides the interface there.
         if id == crate::viewer_prefs::TOGGLE && self.ocr_verify.open {
             return;
         }
@@ -269,6 +269,9 @@ impl MyAppApp {
             crate::menus::USUAL_SIZE => self.ui_scale = None,
             crate::menus::REFLOW | crate::menus::NEXT_PROFILE | crate::menus::READING_PROFILE => self.run_reading_command(fired),
             crate::menus::TEMPLATES => self.open_paper_editor(),
+            #[cfg(not(target_arch = "wasm32"))]
+            crate::menus::NOTES_LOOK => self.open_notes_look(),
+            crate::menus::PREVIEW => self.preview_template(None),
             crate::menus::PAPER_COPY => self.save_paper_copy(),
             "home.unpin_tool" => {
                 // PLAN: assumed params `{ "tool": <group id> }` and `MyAppApp::unpin_tool(&mut self, &str)` (pdf-chrome-w9).
@@ -416,7 +419,7 @@ impl MyAppApp {
             commands::Needs::Undo => tl!("Nothing to undo").to_string(),
             commands::Needs::Redo => tl!("Nothing to redo").to_string(),
             commands::Needs::FillForms if self.active.is_some() => tl!("This document has no form fields you can fill in").to_string(),
-            commands::Needs::HasComments if self.active.is_some() => tl!("This document has no comments to flatten").to_string(),
+            commands::Needs::HasComments if self.active.is_some() => tl!("This document has no drawings to flatten").to_string(),
             commands::Needs::HasFields if self.active.is_some() => tl!("This document has no form fields to flatten").to_string(),
             commands::Needs::HasRedactions if self.active.is_some() => {
                 tl!("There are no redaction marks (mark text, areas or pages first)").to_string()
@@ -781,6 +784,8 @@ impl MyAppApp {
             "edit.attach" => self.attach_file_dialog(),
             "edit.undo" => self.undo(ctx),
             "edit.redo" => self.redo(ctx),
+            #[cfg(not(target_arch = "wasm32"))]
+            "edit.find" if self.notes.has_keys(ctx) => self.notes.open_find(),
             "edit.find" => {
                 if let Some(i) = active {
                     self.views[i].open_find();
@@ -791,8 +796,9 @@ impl MyAppApp {
                 let Some(tool) = crate::comments::CommentTool::from_command(tool) else { return Some(false) };
                 self.comment_prefs.group_tool[tool.group()] = tool;
                 self.quick_tool = crate::QuickTool::Comment(tool);
-                // Acrobat opens the Comments panel with the commenting tools, unless the user closed it.
-                if self.left_panel().is_none() && !self.comments_panel_closed {
+                // The Drawing panel opens with the drawing tools, unless the user closed it or its column shows
+                // something else: the notes being written, say.
+                if self.columns.is_free_for(RightPanel::Comments.into()) && !self.comments_panel_closed {
                     self.choose_right_panel(Some(RightPanel::Comments));
                 }
                 // A text selection made before picking a markup tool is marked right away, on
@@ -807,9 +813,14 @@ impl MyAppApp {
                             .into_iter()
                             .map(|(page, quads)| {
                                 let style = self.comment_prefs.style(tool);
-                                let author = self.comment_prefs.author.clone();
                                 let shape = myapp_engine::Shape::TextMarkup { kind, quads };
-                                Edit::AddAnnotation(myapp_engine::NewAnnotation { page, shape, style, contents: String::new(), author })
+                                Edit::AddAnnotation(myapp_engine::NewAnnotation {
+                                    page,
+                                    shape,
+                                    style,
+                                    contents: String::new(),
+                                    author: String::new(),
+                                })
                             })
                             .collect();
                         if let Some(edit) = self.views[i].selection_marks_edit(edits, head) {
@@ -892,14 +903,11 @@ impl MyAppApp {
             }
             "edit.links_from_urls" => self.links_from_urls(ctx),
             "edit.remove_links" => self.remove_all_links(ctx),
-            "comment.import" => self.import_comments_dialog(),
             "form.import_data" => self.import_data_dialog(),
             "comment.stamp" => {
                 self.left = crate::LeftPanel::Tool("stamp");
                 self.reveal_tools();
             }
-            "comment.export" => self.export_data_dialog(ctx, true, false),
-            "comment.summarize" => self.open_summarize(ctx),
             "edit.column_select" => self.quick_tool = crate::QuickTool::ColumnSelect,
             "notes.cite_tool" => self.quick_tool = crate::QuickTool::Cite,
             "notes.back" => self.back_from_citation(),
@@ -1002,7 +1010,7 @@ impl MyAppApp {
                 self.choose_right_panel(Some(RightPanel::Signatures));
             }
             "sign.panel" => self.choose_right_panel(Some(RightPanel::Signatures)),
-            "form.export_data" => self.export_data_dialog(ctx, false, true),
+            "form.export_data" => self.export_data_dialog(ctx),
             "form.merge_data" => self.merge_data_dialog(),
             "form.prepare" => {
                 self.left = crate::LeftPanel::Tool("form");

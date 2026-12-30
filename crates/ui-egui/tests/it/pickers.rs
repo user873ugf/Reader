@@ -482,43 +482,6 @@ fn a_cancelled_folder_pick_extracts_and_deletes_nothing() {
 }
 
 #[test]
-fn import_comments_takes_the_comments_of_another_pdf() {
-    let objs = [
-        "<< /Type /Catalog /Pages 2 0 R >>",
-        "<< /Type /Pages /Kids [3 0 R] /Count 1 /MediaBox [0 0 200 300] >>",
-        "<< /Type /Page /Parent 2 0 R /Annots [4 0 R] >>",
-        "<< /Type /Annot /Subtype /Text /Rect [10 10 30 30] /Contents (from the review) /P 3 0 R >>",
-    ];
-    let mut review = b"%PDF-1.7\n".to_vec();
-    let mut offsets = Vec::new();
-    for (i, o) in objs.iter().enumerate() {
-        offsets.push(review.len());
-        review.extend_from_slice(format!("{} 0 obj\n{o}\nendobj\n", i + 1).as_bytes());
-    }
-    let xref = review.len();
-    review.extend_from_slice(format!("xref\n0 {}\n0000000000 65535 f \n", objs.len() + 1).as_bytes());
-    for o in offsets {
-        review.extend_from_slice(format!("{o:010} 00000 n \n").as_bytes());
-    }
-    review.extend_from_slice(format!("trailer\n<< /Size {} /Root 1 0 R >>\nstartxref\n{xref}\n%%EOF\n", objs.len() + 1).as_bytes());
-    let dir = scratch("import-pdf-comments");
-    let path = dir.join("review.pdf");
-    // The import reads the picked file through the host's file service.
-    let mut h = rig(&[1], ScriptedFiles::held().with_file(&path, review));
-    assert!(h.execute("comment.import"));
-    h.steps(2);
-    h.answer(Picked::Paths(vec![path]));
-    let comments = |app: &MyAppApp| -> Vec<Option<String>> {
-        app.session.get(app.views[0].id).unwrap().info.annotations.iter().map(|a| a.contents.clone()).collect()
-    };
-    assert_eq!(comments(h.state()), [Some("from the review".to_string())], "the review's comment is imported once");
-    assert!(h.execute("edit.undo"));
-    h.steps(1);
-    assert!(comments(h.state()).is_empty(), "the import undoes in one step");
-    let _ = std::fs::remove_dir_all(&dir);
-}
-
-#[test]
 fn extracted_pages_are_not_deleted_if_the_document_was_edited_while_choosing_the_folder() {
     let dir = scratch("extract-edited");
     let mut h = harness(&[3]);

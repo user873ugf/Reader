@@ -56,7 +56,7 @@ pub(crate) fn ask_lock(app: &mut MyAppApp, pending: PendingLock) {
     let id = pending.id;
     app.pending_lock = Some(pending);
     let prompt = StandardPrompt::custom(
-        tl!("A placed signature is a comment until it is locked: anyone with a PDF editor can move or remove it. Locking makes your Fill & Sign text, marks and signatures part of the page.")
+        tl!("A placed signature is a drawing until it is locked: anyone with a PDF editor can move or remove it. Locking makes your Fill & Sign text, marks and signatures part of the page.")
             .to_string(),
     )
     .title(tl!("Lock your signature into the page?").to_string())

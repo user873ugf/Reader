@@ -40,6 +40,82 @@ pub(crate) fn same_colour(a: &Rgb, b: &Rgb) -> bool {
     a.iter().zip(b).all(|(x, y)| (x - y).abs() < SAME_WITHIN)
 }
 
+/// The colours offered for highlights until the person chooses their own, with their names.
+const MARKS: [(&str, [u8; 3]); 8] = [
+    ("Yellow", [255, 240, 0]),
+    ("Green", [140, 226, 110]),
+    ("Light blue", [120, 208, 255]),
+    ("Pink", [255, 150, 205]),
+    ("Orange", [255, 180, 70]),
+    ("Purple", [200, 160, 255]),
+    ("Red", [255, 120, 110]),
+    ("Teal", [96, 222, 200]),
+];
+/// How many colours the highlighter offers at most.
+pub(crate) const MAX_MARKS: usize = 12;
+
+/// The highlighter's colours as the app has them by itself.
+pub(crate) fn usual_marks() -> Vec<[u8; 3]> {
+    MARKS.iter().map(|(_, c)| *c).collect()
+}
+
+/// The named swatches in the eight bits a channel the settings show.
+pub(crate) fn swatch_bytes() -> Vec<[u8; 3]> {
+    SWATCHES.iter().map(|(_, c)| mark_bytes(*c)).collect()
+}
+
+/// `c` as the engine's colour.
+pub(crate) fn mark_rgb(c: [u8; 3]) -> Rgb {
+    c.map(|v| f64::from(v) / 255.0)
+}
+
+/// `c` in the eight bits a channel the highlighter's colours are kept in.
+pub(crate) fn mark_bytes(c: Rgb) -> [u8; 3] {
+    c.map(|v| (v.clamp(0.0, 1.0) * 255.0).round() as u8)
+}
+
+/// The colour a `#rrggbb` stands for.
+pub(crate) fn mark_of(text: &str) -> Option<[u8; 3]> {
+    let digits = text.strip_prefix('#').filter(|d| d.len() == 6 && d.is_ascii())?;
+    let part = |at: usize| u8::from_str_radix(digits.get(at..at + 2)?, 16).ok();
+    Some([part(0)?, part(2)?, part(4)?])
+}
+
+/// `marks` as `#rrggbb`.
+pub(crate) fn mark_names(marks: &[[u8; 3]]) -> Vec<String> {
+    marks.iter().map(|[r, g, b]| format!("#{r:02x}{g:02x}{b:02x}")).collect()
+}
+
+/// What a colour is called: its name when it is one of the app's, else `#RRGGBB`.
+pub(crate) fn colour_name(c: [u8; 3]) -> String {
+    let rgb = mark_rgb(c);
+    let named = MARKS.iter().find(|(_, mark)| *mark == c).map(|(name, _)| *name);
+    let named = named.or_else(|| SWATCHES.iter().find(|(_, s)| same_colour(s, &rgb)).map(|(name, _)| *name));
+    named.map_or_else(|| format!("#{:02X}{:02X}{:02X}", c[0], c[1], c[2]), |name| tl!(name).to_owned())
+}
+
+/// A round button in colour `c` called `name`, ringed while it is `chosen`; whether it was pressed.
+pub(crate) fn colour_dot(ui: &mut egui::Ui, name: &str, c: [u8; 3], chosen: bool) -> bool {
+    let (rect, response) = ui.allocate_exact_size(egui::Vec2::splat(DOT), egui::Sense::click());
+    let response = response.on_hover_text(name);
+    response.widget_info(|| egui::WidgetInfo::selected(egui::Role::RadioButton, ui.is_enabled(), chosen, name));
+    let tokens = &craft::ui::runtime::env::Env::of(ui).tokens.color;
+    let token = |[r, g, b, a]: [u8; 4]| egui::Color32::from_rgba_unmultiplied(r, g, b, a);
+    let radius = if response.hovered() { DOT * 0.38 } else { DOT * 0.34 };
+    ui.painter().circle(rect.center(), radius, egui::Color32::from_rgb(c[0], c[1], c[2]), egui::Stroke::new(1.0, token(tokens.line.divider.0)));
+    if chosen || response.has_focus() {
+        ui.painter().circle_stroke(
+            rect.center(),
+            DOT * 0.47,
+            egui::Stroke::new(if response.has_focus() { 2.0 } else { 1.5 }, token(tokens.accent.solid.0)),
+        );
+    }
+    response.clicked()
+}
+
+/// The room a [`colour_dot`] takes.
+const DOT: f32 = 22.0;
+
 /// Custom colours picked with "Other colour…" this session, newest first. A handle: clones share the
 /// list, so a dialog's colour rows, which cannot borrow the app, show what the app remembers.
 #[derive(Clone, Default)]

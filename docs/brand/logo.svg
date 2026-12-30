@@ -1,0 +1,6 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512">
+  <!-- The program's logo: a ring between two quarter arcs on a black ground (assets/app-icon/myapp.svg). -->
+  <rect width="512" height="512" fill="#000000"/>
+  <circle cx="256" cy="256" r="100" fill="none" stroke="#ffffff" stroke-width="40"/>
+  <path d="M256 76A180 180 0 0 1 436 256M76 256A180 180 0 0 0 256 436" fill="none" stroke="#ffffff" stroke-width="40"/>
+</svg>

@@ -2,7 +2,7 @@
 //! columns and the look of notes. What they change is applied at once, as every setting is.
 
 use craft::behavior::IconId;
-use craft::theme::Variant;
+use craft::theme::{ControlSize, Variant};
 use craft::ui::buttons::IconButton;
 use craft::ui::choice::Checkbox;
 use craft::ui::display::Icon;
@@ -67,7 +67,7 @@ fn percentage(ui: &mut Ui, key: &str, label: &str, now: f32, range: std::ops::Ra
 }
 
 /// Chooses a typeface among those installed; `own` names the app's own.
-pub(super) fn typeface_select(ui: &mut Ui, key: &str, label: &str, own: &str, now: Typeface) -> Option<Typeface> {
+pub(crate) fn typeface_select(ui: &mut Ui, key: &str, label: &str, own: &str, now: Typeface) -> Option<Typeface> {
     let mut entries = vec![Entry::new(String::new(), own.to_owned())];
     let listed = typeface::installed(ui.ctx());
     entries.extend(listed.iter().flat_map(|names| names.iter()).map(|name| Entry::new(name.clone(), name.clone())));
@@ -75,9 +75,9 @@ pub(super) fn typeface_select(ui: &mut Ui, key: &str, label: &str, own: &str, no
         entries.push(Entry::new(now.name().to_owned(), now.name().to_owned()));
     }
     let mut value = now.name().to_owned();
-    ui.horizontal(|ui| {
-        Text::new(label.to_owned()).show(ui);
-        Select::new(label.to_owned(), Bind::bound(&mut value), &entries).id_salt(key).searchable().list_width(280.0).show(ui);
+    studio::row(ui, label, |ui| {
+        let select = Select::new(label.to_owned(), Bind::bound(&mut value), &entries).id_salt(key).size(ControlSize::Sm);
+        select.searchable().list_width(280.0).show(ui);
     });
     if listed.is_none() {
         Text::new(tl!("Reading the fonts installed on this computer…")).show(ui);
@@ -277,6 +277,30 @@ impl Prefs<'_> {
         Text::new(tl!("What is hidden stays in the menus and in the search of commands. Reset puts everything back in its usual place.")).show(ui);
     }
 
+    /// The Paper themes as small pages, a press on one making it the theme every document opens in, and buttons to the
+    /// preview on the open book and to the templates.
+    pub(super) fn paper_themes(&mut self, ui: &mut Ui) -> bool {
+        let looks = crate::reading::looks(&self.draft.reading_profiles);
+        let now = if self.draft.custom_reading_colors {
+            None
+        } else {
+            crate::reading::id_of(&self.draft.reading_profiles, self.draft.reading_colors, self.draft.reading_text.as_ref())
+        };
+        let picked = crate::dialogs::paper_preview::cards(ui, &looks, now.as_deref().unwrap_or_default());
+        ui.horizontal_wrapped(|ui| {
+            for (label, command) in
+                [(tl!("Preview on a page of the book…"), crate::menus::PREVIEW), (tl!("Paper templates…"), crate::menus::TEMPLATES)]
+            {
+                if Button::new(label).show(ui).clicks > 0 {
+                    self.asked = Some(command);
+                }
+            }
+        });
+        let Some(id) = picked else { return false };
+        self.set("appearance.reading.mode", PrefValue::Choice(id));
+        true
+    }
+
     /// The typeface of notes, and a sample of a note in the look chosen.
     pub(super) fn note_look(&mut self, ui: &mut Ui) -> bool {
         let mut changed = false;
@@ -289,7 +313,14 @@ impl Prefs<'_> {
         {
             let mut style = self.draft.notes;
             style.face = style.face.ready(ui.ctx());
-            crate::notes::panel::sample(ui, &style);
+            let page = self.app.active_look().map(|look| {
+                let (paper, words, heading) = crate::dialogs::paper_preview::inks(&look);
+                [paper, words, heading]
+            });
+            crate::notes::panel::sample(ui, &style, page);
+            if Button::new(tl!("Colours, type and page…")).show(ui).clicks > 0 {
+                self.asked = Some(crate::menus::NOTES_LOOK);
+            }
         }
         changed
     }

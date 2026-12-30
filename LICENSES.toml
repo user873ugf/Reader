@@ -16,7 +16,7 @@ sha256 = "cd7032ea33b71427f188e34ffb4aee9d6868a57fd196037c5c8b2be03a2a0352"
 [[document]]
 source = "NOTICE"
 destination = "NOTICE"
-sha256 = "8d56bf23c8a3506fcb0119a0ef0fb298e98335797e9363479134d33642656c24"
+sha256 = "f03392c085e9dcf2f059991e19b6fe823e88f00f354bbfcadf3e4c38793068dc"
 
 [[document]]
 source = "vendor/edit-session/LICENSE-MIT"
@@ -33,12 +33,12 @@ sha256 = "cfc7749b96f63bd31c3c42b5c471bf756814053e847c10f3eb003417bc523d30"
 [[document]]
 source = "assets/app-icon/LICENSE-document.txt"
 destination = "assets/app-icon/LICENSE-document.txt"
-sha256 = "81cc10815a5c74924b8517acb5980bb5b6d6868711cdc0ea05f9d718a1584d35"
+sha256 = "5823b13f8ccd0600408f0ae6132e7ef9e7c710bc24ea09ef189520f062118bd4"
 
 [[document]]
 source = "assets/app-icon/LICENSE.txt"
 destination = "assets/app-icon/LICENSE.txt"
-sha256 = "8b983642ecef0f9b52d79766fdcae6895e8a577d635dff292164ad9f08c324c5"
+sha256 = "aef99ded5afb600c4f8a8f9f9881f904fcf0ddbe0f2b4711024f0bf2b0f1fa71"
 
 [[document]]
 source = "assets/fonts/OFL-DancingScript.txt"
@@ -149,6 +149,13 @@ source = "vendor/vello_common/LICENSE-MIT"
 licences = ["MIT"]
 destination = "vendor/vello_common/LICENSE-MIT"
 sha256 = "adf157330f722fe7cfd5964a2a6974eff851b718228c6735724a11706e6f4dec"
+
+[[document]]
+source = "licenses/two-face-syntaxes.txt"
+licences = ["Apache-2.0", "BSD-2-Clause", "BSD-3-Clause", "MIT"]
+destination = "licenses/two-face-syntaxes.txt"
+sha256 = "6aabb1ed619244cc6fd14a77d911cd02dbccd345a2b10df125644fccf69b61a3"
+origin = "https://static.crates.io/crates/two-face/two-face-0.5.3+bat-0.27.0.crate#generated/acknowledgements_full.bin"
 
 [[bundled]]
 crate = "epaint_default_fonts"
@@ -293,3 +300,9 @@ crate = "craft-prc"
 path = "src/acof/table.rs"
 licence = "MIT"
 documents = ["licenses/prc-rs-LICENSE.txt"]
+
+[[bundled]]
+crate = "two-face"
+path = "generated/syntaxes-fancy-newlines.bin"
+licence = "Apache-2.0 AND BSD-2-Clause AND BSD-3-Clause AND MIT"
+documents = ["licenses/two-face-syntaxes.txt"]

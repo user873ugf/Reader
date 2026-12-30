@@ -401,7 +401,7 @@ pub(crate) fn field_parts(
         let r = widget_rect(&xf, info, page, w.rect);
         let corners = vec![r.left_top(), r.right_top(), r.right_bottom(), r.left_bottom()];
         let icon = match (usable(f, w, can_fill), f.kind) {
-            (false, _) => CursorIcon::NotAllowed,
+            (false, _) => CursorIcon::Default,
             (true, FormFieldKind::Text) => CursorIcon::Text,
             _ => CursorIcon::PointingHand,
         };

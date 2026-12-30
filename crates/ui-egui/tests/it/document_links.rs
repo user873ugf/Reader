@@ -913,13 +913,11 @@ fn highlight_outside_link_remains_selectable() {
 #[test]
 fn other_annotations_over_links_keep_select_click() {
     let _gpu = gpu();
-    for subtype in ["Text", "Square"] {
-        let mut h = overlapping_annotation_harness(overlapping_annotation_fixture(subtype, false));
-        click_link(&mut h);
-        assert_eq!(h.state().views[0].session.comments.selection(), [(0, 1)], "{subtype}");
-        assert_eq!(h.state().pending_link, None, "{subtype}");
-        assert!(support::step_collecting_urls(&mut h, 2).is_empty(), "{subtype}");
-    }
+    let mut h = overlapping_annotation_harness(overlapping_annotation_fixture("Square", false));
+    click_link(&mut h);
+    assert_eq!(h.state().views[0].session.comments.selection(), [(0, 1)]);
+    assert_eq!(h.state().pending_link, None);
+    assert!(support::step_collecting_urls(&mut h, 2).is_empty());
 }
 
 #[test]

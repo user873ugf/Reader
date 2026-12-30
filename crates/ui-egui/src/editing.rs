@@ -86,20 +86,12 @@ fn select_after_edit(
                 view.session.comments.select_keys(&[(a.page, n)]);
             }
             view.session.comments.reveal = true;
-            // A new highlight opens its note for typing straight away, as in Acrobat,
-            // unless a note typed into another card is still unsaved.
-            if let (myapp_engine::Shape::TextMarkup { kind: myapp_engine::Markup::Highlight, .. }, Some(n)) = (&a.shape, newest)
-                && a.contents.is_empty()
-                && view.session.comments.panel.editing.is_none()
-            {
-                view.session.comments.open_editor(a.page, n, String::new());
-            }
         }
         // Markup on a text selection across pages (marked so when it was made,
         // [`crate::DocView::selection_marks_edit`]; other batches of comments, such as Redact's
         // page range or search, are not) is followed up as one markup is: on the page the
         // selection ends, where the drag finished and is on screen, its comment selected and, for
-        // a highlight, its note open. One level: the batch holds only `AddAnnotation`s.
+        // . One level: the batch holds only `AddAnnotation`s.
         Edit::Batch { edits, .. } if across_pages.is_some() && edits.iter().all(|e| matches!(e, Edit::AddAnnotation(_))) => {
             // The selection's pages are in page order: dragged back up, it ends on the first.
             let on_head = edits.iter().find(|e| matches!(e, Edit::AddAnnotation(a) if Some(a.page) == across_pages));
@@ -208,15 +200,7 @@ impl MyAppApp {
             }
             _ => Vec::new(),
         };
-        // The comments the pop-ups hold unsaved text or a drag for, to see afterwards whether
-        // their places still name them (pages may move, come or go).
-        let popups_before: Vec<myapp_render::Annotation> = match (self.views.get(i), self.session.get(id)) {
-            (Some(v), Some(d)) => {
-                let keys = v.session.comments.popup_keys();
-                d.info.annotations.iter().filter(|a| keys.contains(&(a.page, a.index))).cloned().collect()
-            }
-            _ => Vec::new(),
-        };
+        let selected_before = self.views.get(i).map(|v| v.session.comments.selection()).unwrap_or_default();
         match self.session.apply(id, edit.clone()) {
             Ok(()) => {
                 let Some(doc) = self.session.get(id) else { return Ok(()) };
@@ -268,15 +252,11 @@ impl MyAppApp {
                     let (document, page) = view.revisions.of(selection.page);
                     selection.settled_revision = Some(craft::pages::ui::PageRevision { document, page });
                 }
-                if matches!(edit, Edit::AddAnnotation(_)) || across_pages.is_some() {
-                    view.session.comments.comment_added();
-                }
-                // A deletion moves the pop-ups' state with its comments (`annotation_deleted`).
-                if !matches!(edit, Edit::DeleteAnnotation { .. }) {
-                    view.session.comments.popups_after_edit(&popups_before, &info.annotations);
-                }
                 // Keep the pages the user acted on selected, where they now are.
                 select_after_edit(view, &edit, info, &annots_before, self.quick_tool, across_pages);
+                if let Some(keys) = crate::panels::drawing::model::after(&edit, &selected_before) {
+                    view.session.comments.select_keys(&keys);
+                }
                 if let (Some((target, ambiguous_before)), Edit::EditPageImage { page, .. }) = (target_arrange_image, &edit) {
                     let page_images = doc.page_images(*page);
                     re_resolve_image_selection(view, *page, &target, ambiguous_before, &page_images);
@@ -340,11 +320,6 @@ impl MyAppApp {
         if self.combine_showing() {
             self.combine_history_step(ctx, true);
         } else if !self.undo_in_page_box() {
-            if let Some((i, _)) = self.active_ids()
-                && self.views[i].session.comments.panel.editing.as_ref().is_some_and(|e| e.1 > 0)
-            {
-                self.views[i].session.comments.panel.editing = None;
-            }
             self.history_step(ctx, true);
         }
     }
@@ -368,11 +343,6 @@ impl MyAppApp {
         if self.combine_showing() {
             self.combine_history_step(ctx, false);
         } else if !self.redo_in_page_box() {
-            if let Some((i, _)) = self.active_ids()
-                && self.views[i].session.comments.panel.editing.as_ref().is_some_and(|e| e.1 > 0)
-            {
-                self.views[i].session.comments.panel.editing = None;
-            }
             self.history_step(ctx, false);
         }
     }
@@ -1283,6 +1253,9 @@ fn comment_page(edit: &Edit) -> Option<usize> {
         | Edit::FontSizeAnnotation { page, .. }
         | Edit::BorderColorAnnotation { page, .. }
         | Edit::BorderShapeAnnotation { page, .. }
+        | Edit::OrderAnnotations { page, .. }
+        | Edit::DuplicateAnnotation { page, .. }
+        | Edit::SetAnnotationLayer { page, .. }
         | Edit::SetAnnotationInfo { page, .. } => Some(*page),
         _ => None,
     }

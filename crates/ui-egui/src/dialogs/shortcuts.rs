@@ -69,8 +69,6 @@ fn fixed_rows(ctx: &egui::Context) -> Vec<FixedRow> {
         (pair(ROTATE_CW, ROTATE_CCW), tl!("Rotate view").to_string()),
         (first_last, tl!("First / last page").to_string()),
         (format!("← / →, {}", pair(PAGE_PREV, PAGE_NEXT)), tl!("Previous / next page").to_string()),
-        (named("V"), tl!("Select (V)").to_string()),
-        (named("H / Space (hold)"), tl!("Hand (H)").to_string()),
         (crate::i18n::key_name("Delete").to_string(), tl!("Delete selected pages (Organize)").to_string()),
         (key(SELECT_ALL), tl!("Select all pages (Organize)").to_string()),
     ]

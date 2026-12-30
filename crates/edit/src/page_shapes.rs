@@ -40,7 +40,8 @@ impl From<TextLine> for PageLine {
             rect: line.rect,
             size: line.size,
             bold: line.bold,
-            italic: line.italic,
+            // A font slanted by the page, for want of its own italics, reads as italics.
+            italic: line.italic || line.slanted(),
             color: line.color,
             decodable: line.decodable,
             text: line.text,

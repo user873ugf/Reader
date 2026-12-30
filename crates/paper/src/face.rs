@@ -79,11 +79,15 @@ pub fn alone(bytes: &[u8], index: u32) -> Option<Vec<u8>> {
 /// The family that stands for the typeface of programs and other fixed-width text.
 pub const MONO: &str = "@mono";
 
+/// The family that stands for the typeface nearest to the book's own.
+pub const BOOK: &str = "@book";
+
 /// The faces a template is set in.
 #[derive(Default)]
 pub struct Faces {
     list: Vec<Face>,
-    by_style: HashMap<(String, bool, bool), usize>,
+    /// By family, weight and whether it slants.
+    by_style: HashMap<(String, u16, bool), usize>,
 }
 
 impl Faces {
@@ -92,15 +96,15 @@ impl Faces {
         let mut faces = Faces::default();
         for bold in [false, true] {
             for face in myapp_fonts::document_latin_fonts(bold) {
-                faces.add("", bold, false, Arc::new(face.bytes.to_vec()));
+                faces.add("", if bold { 700 } else { 400 }, false, Arc::new(face.bytes.to_vec()));
             }
         }
         faces
     }
 
     /// Adds a style of `family` from its font file; whether it can be used.
-    pub fn add(&mut self, family: &str, bold: bool, italic: bool, bytes: Arc<Vec<u8>>) -> bool {
-        let key = (family.to_owned(), bold, italic);
+    pub fn add(&mut self, family: &str, weight: u16, italic: bool, bytes: Arc<Vec<u8>>) -> bool {
+        let key = (family.to_owned(), weight, italic);
         if let Some(at) = self.list.iter().position(|f| Arc::ptr_eq(&f.bytes, &bytes) || *f.bytes == *bytes) {
             self.by_style.insert(key, at);
             return true;
@@ -120,13 +124,13 @@ impl Faces {
         self.by_style.keys().any(|(name, ..)| name == family)
     }
 
-    /// The face nearest to a style of `family` that draws `text`; the app's own when the family lacks a character. `None`
-    /// when neither draws it.
-    pub fn choose(&self, family: &str, bold: bool, italic: bool, text: &str) -> Option<usize> {
-        let styles = [(bold, italic), (bold, false), (false, italic), (false, false)];
-        [family, ""].into_iter().flat_map(|family| styles.map(|(b, i)| (family, b, i))).find_map(|(family, b, i)| {
-            let at = *self.by_style.get(&(family.to_owned(), b, i))?;
-            self.list.get(at).filter(|face| face.draws(text)).map(|_| at)
-        })
+    /// The face nearest to a style of `family` that draws `text`: one that slants as asked first, then the nearest weight; the
+    /// app's own when the family lacks a character. `None` when neither draws it.
+    pub fn choose(&self, family: &str, weight: u16, italic: bool, text: &str) -> Option<usize> {
+        let nearest = |family: &str| {
+            let styles = self.by_style.iter().filter(|((name, ..), at)| name == family && self.list.get(**at).is_some_and(|f| f.draws(text)));
+            styles.min_by_key(|((_, w, slants), at)| (w.abs_diff(weight) / 150, *slants != italic, w.abs_diff(weight), **at)).map(|(_, at)| *at)
+        };
+        nearest(family).or_else(|| nearest(""))
     }
 }

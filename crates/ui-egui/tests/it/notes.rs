@@ -15,10 +15,10 @@ use crate::support::AppHarness as _;
 use crate::support::fixtures::pdf_pages;
 
 /// A library folder under the temp dir with `Essays/Plato.pdf`, removed when dropped.
-struct Shelf(PathBuf);
+pub struct Shelf(PathBuf);
 
 impl Shelf {
-    fn new(name: &str) -> Self {
+    pub fn new(name: &str) -> Self {
         let dir = std::env::temp_dir().join(format!("myapp-notes-{name}-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(dir.join("Essays")).unwrap();
@@ -37,13 +37,13 @@ impl Drop for Shelf {
     }
 }
 
-struct Session {
-    h: Harness<'static, MyAppApp>,
+pub struct Session {
+    pub h: Harness<'static, MyAppApp>,
     jobs: Arc<ManualJobs>,
 }
 
 impl Session {
-    fn settle(&mut self) {
+    pub fn settle(&mut self) {
         for _ in 0..4 {
             self.h.run_steps(2);
             self.jobs.run_all();
@@ -51,7 +51,7 @@ impl Session {
         self.h.run_steps(2);
     }
 
-    fn notes(&self) -> serde_json::Value {
+    pub fn notes(&self) -> serde_json::Value {
         self.h.state().notes_state()
     }
 
@@ -68,7 +68,7 @@ impl Session {
 }
 
 /// The app with the shelf as its library and its book open in the Notes panel.
-fn session(shelf: &Shelf) -> Session {
+pub fn session(shelf: &Shelf) -> Session {
     let jobs = Arc::new(ManualJobs::new());
     let host_jobs = jobs.clone();
     let root = shelf.0.to_string_lossy().into_owned();
@@ -78,6 +78,7 @@ fn session(shelf: &Shelf) -> Session {
         let mut app = crate::support::test_app(crate::support::host_with(host_jobs, Arc::new(ScriptedFiles::new())));
         app.set_option(&egui::Context::default(), "language", "en").unwrap();
         app.set_library_root(Some(&root));
+        app.notes.dir = Some(PathBuf::from(&root).join("_index"));
         app.open_path(&book);
         app
     });
@@ -94,14 +95,15 @@ fn a_note_is_written_beside_the_library_and_comes_back_with_the_book() {
     let before = std::fs::read(shelf.book()).unwrap();
     let mut s = session(&shelf);
     assert_eq!(s.notes()["text"], "", "a book without a note starts with an empty one");
-    assert!(s.h.query_by_label_contains("Plato.md is created when you write").is_some(), "the panel says where the note will be");
+    assert!(s.h.query_by_label("Empty").is_some(), "the panel says that nothing is written yet");
     s.h.set_option("note_text", "# Republic\n\nJustice is **harmony**.").unwrap();
     s.wait_for_save();
     let file = shelf.0.join("_Notes/Essays/Plato.md");
     assert_eq!(std::fs::read_to_string(&file).unwrap(), "# Republic\n\nJustice is **harmony**.");
     assert_eq!(std::fs::read(shelf.book()).unwrap(), before, "the book itself is never changed");
     s.h.run_steps(2);
-    assert!(s.h.query_by_label_contains("Note file: Plato.md").is_some(), "the panel names the note's file once it exists");
+    let title = s.h.get_by_role_and_label(Role::MultilineTextInput, "The note's name").value();
+    assert_eq!(title.as_deref(), Some("Plato"), "the title is the name of the note's file");
     drop(s);
 
     let s = session(&shelf);
@@ -153,7 +155,7 @@ fn settings_change_how_notes_look_and_keep_it() {
 
     s.h.set_option("dialog", "preferences").unwrap();
     s.h.run_steps(3);
-    crate::support::settings_tab(&mut s.h, "Library");
+    crate::support::settings_tab(&mut s.h, "Notes");
     s.h.get_by_role_and_label(Role::SpinButton, "Widest line (pt)");
 }
 
@@ -262,6 +264,66 @@ fn selected(s: &Session) -> String {
     app.views[app.active.unwrap()].selected_text().unwrap_or_default()
 }
 
+/// The dots beside a block of the note.
+const GRIP: &str = "Block: click to choose, drag to move, right-click for more";
+
+/// Enter and the arrows take the handle along with the caret while the mouse rests, and the mouse takes it back.
+#[test]
+fn a_blocks_handle_goes_with_the_caret_and_then_with_the_mouse() {
+    let shelf = Shelf::new("follow");
+    let mut s = session(&shelf);
+    s.h.set_option("note_text", "one").unwrap();
+    s.h.run_steps(3);
+    let note = s.h.get_by_role_and_label(Role::MultilineTextInput, "Note").rect();
+    let first = note.left_top() + egui::vec2(60.0, 8.0);
+    click_at(&mut s.h, first);
+    s.h.run_steps(3);
+    let mut at = s.h.get_by_label(GRIP).rect().top();
+    for _ in 0..3 {
+        s.h.key_press(egui::Key::Enter);
+        s.h.run_steps(1);
+        // Beside the new block from the pass it is typed in, so it does not blink.
+        s.h.get_by_label(GRIP);
+        s.h.run_steps(3);
+        let now = s.h.get_by_label(GRIP).rect().top();
+        assert!(now > at, "the handle goes down to the new block");
+        at = now;
+    }
+    s.h.key_press(egui::Key::ArrowUp);
+    s.h.run_steps(3);
+    let above = s.h.get_by_label(GRIP).rect().top();
+    assert!(above < at);
+    s.h.hover_at(first + egui::vec2(3.0, 0.0));
+    s.h.run_steps(3);
+    assert!(s.h.get_by_label(GRIP).rect().top() < above, "the mouse moved over the first block");
+}
+
+/// A click on the dots chooses the whole block, and only a right-click opens the menu.
+#[test]
+fn a_click_on_a_blocks_handle_chooses_the_block() {
+    let shelf = Shelf::new("choose");
+    let mut s = session(&shelf);
+    s.h.set_option("note_text", "one\ntwo\nthree").unwrap();
+    s.h.run_steps(3);
+    let note = s.h.get_by_role_and_label(Role::MultilineTextInput, "Note").rect();
+    click_at(&mut s.h, note.left_top() + egui::vec2(20.0, 8.0));
+    s.h.run_steps(3);
+    let grip = s.h.get_by_label(GRIP).rect().center();
+    click_at(&mut s.h, grip);
+    s.h.run_steps(3);
+    assert!(s.h.query_by_role_and_label(Role::MenuItem, "Delete").is_none());
+    assert!(s.h.query_by_label("1 blocks chosen").is_some());
+    s.h.get_by_label(GRIP).click_secondary();
+    s.h.run_steps(3);
+    s.h.get_by_role_and_label(Role::MenuItem, "Delete");
+    s.h.key_press(egui::Key::Escape);
+    s.h.run_steps(3);
+    assert!(s.h.query_by_role_and_label(Role::MenuItem, "Delete").is_none());
+    s.h.key_press(egui::Key::Delete);
+    s.h.run_steps(3);
+    assert_eq!(s.notes()["text"], "two\nthree", "the block stays chosen once the menu closes");
+}
+
 /// The words of the note show without their marks, and the block's own handle changes it, keeping the file Markdown.
 #[test]
 fn a_blocks_handle_turns_it_and_moves_it() {
@@ -272,7 +334,7 @@ fn a_blocks_handle_turns_it_and_moves_it() {
     let note = s.h.get_by_role_and_label(Role::MultilineTextInput, "Note").rect();
     s.h.hover_at(note.left_top() + egui::vec2(20.0, 8.0));
     s.h.run_steps(2);
-    s.h.get_by_label("Block: drag to move, click for more").click();
+    s.h.get_by_label(GRIP).click_secondary();
     s.h.run_steps(3);
     s.h.get_by_role_and_label(Role::MenuItem, "Move down").click();
     s.h.run_steps(3);
@@ -329,4 +391,399 @@ fn the_arrows_move_the_notes_caret() {
     s.h.event(egui::Event::Text("x".into()));
     s.h.run_steps(3);
     assert_eq!(s.notes()["text"], "abxc");
+}
+
+/// A new note takes half of the window, and its title is its file's name: typing another renames the file, and never puts
+/// it over another note.
+#[test]
+fn the_title_of_a_note_is_its_files_name() {
+    let shelf = Shelf::new("title");
+    let mut s = session(&shelf);
+    let half = s.h.state().views[0].viewport_rect().width();
+    assert!(half < s.h.ctx.content_rect().width() * 0.6, "the book leaves the note half of the window: {half}");
+    s.h.state_mut().set_option(&egui::Context::default(), "note_text", "What Plato says").unwrap();
+    s.wait_for_save();
+    let old = PathBuf::from(s.notes()["file"].as_str().unwrap());
+    let folder = old.parent().unwrap().to_path_buf();
+    std::fs::write(folder.join("Taken.md"), "another note").unwrap();
+    let rename = |s: &mut Session, name: &str| {
+        s.h.get_by_role_and_label(Role::MultilineTextInput, "The note's name").focus();
+        s.h.run_steps(2);
+        s.h.key_press_modifiers(egui::Modifiers::COMMAND, egui::Key::A);
+        s.h.event(egui::Event::Text(name.into()));
+        s.h.run_steps(2);
+        s.h.key_press(egui::Key::Enter);
+        s.settle();
+    };
+    rename(&mut s, "Taken");
+    assert_eq!(std::fs::read_to_string(folder.join("Taken.md")).unwrap(), "another note", "another note is never replaced");
+    assert!(old.exists() && s.notes()["problem"].is_string(), "and the note says why it keeps its name");
+    rename(&mut s, "Plato, first reading");
+    let new = folder.join("Plato, first reading.md");
+    assert_eq!(std::fs::read_to_string(&new).unwrap(), "What Plato says");
+    assert!(!old.exists(), "the old name is gone");
+    let mut again = session(&shelf);
+    again.settle();
+    assert_eq!(again.notes()["text"], "What Plato says", "the book finds its note under the new name");
+}
+
+/// Clicks at `at` with the mouse.
+pub fn click_at(h: &mut Harness<'static, MyAppApp>, at: egui::Pos2) {
+    h.hover_at(at);
+    h.run_steps(1);
+    h.drag_at(at);
+    h.run_steps(1);
+    h.drop_at(at);
+    h.run_steps(1);
+}
+
+/// Ctrl+A takes the words of the block first and, pressed again, the whole note.
+#[test]
+fn select_all_takes_the_block_and_then_the_note() {
+    let shelf = Shelf::new("all");
+    let typed_over = |times: usize| {
+        let mut s = session(&shelf);
+        s.h.set_option("note_text", "First words\n\n## Second").unwrap();
+        s.h.run_steps(3);
+        let note = s.h.get_by_role_and_label(Role::MultilineTextInput, "Note").rect();
+        click_at(&mut s.h, note.left_top() + egui::vec2(30.0, 8.0));
+        s.h.run_steps(3);
+        for _ in 0..times {
+            s.h.key_press_modifiers(egui::Modifiers::COMMAND, egui::Key::A);
+            s.h.run_steps(3);
+        }
+        s.h.event(egui::Event::Text("New".into()));
+        s.h.run_steps(3);
+        s.notes()["text"].as_str().unwrap().to_owned()
+    };
+    assert_eq!(typed_over(1), "New\n\n## Second");
+    assert_eq!(typed_over(2), "New");
+}
+
+/// A drag that starts in the margin chooses the blocks it goes over, which the keys then act on together.
+#[test]
+fn a_drag_in_the_margin_chooses_whole_blocks() {
+    let shelf = Shelf::new("marquee");
+    let mut s = session(&shelf);
+    s.h.set_option("note_text", "one\ntwo\nthree\nfour").unwrap();
+    s.h.run_steps(4);
+    let note = s.h.get_by_role_and_label(Role::MultilineTextInput, "Note").rect();
+    let from = egui::pos2(note.right() + 20.0, note.top() + 2.0);
+    s.h.hover_at(from);
+    s.h.run_steps(1);
+    s.h.drag_at(from);
+    s.h.run_steps(1);
+    let mut to = from - egui::vec2(60.0, 0.0);
+    for _ in 0..40 {
+        if s.h.query_by_label("2 blocks chosen").is_some() {
+            break;
+        }
+        to.y += 2.0;
+        s.h.hover_at(to);
+        s.h.run_steps(2);
+    }
+    s.h.drop_at(to);
+    s.h.run_steps(3);
+    assert!(s.h.query_by_label("2 blocks chosen").is_some(), "the first two are chosen");
+    s.h.key_press_modifiers(egui::Modifiers::ALT | egui::Modifiers::SHIFT, egui::Key::ArrowDown);
+    s.h.run_steps(3);
+    assert_eq!(s.notes()["text"], "three\none\ntwo\nfour", "they move together and stay chosen");
+    s.h.key_press(egui::Key::Delete);
+    s.h.run_steps(3);
+    assert_eq!(s.notes()["text"], "three\nfour");
+}
+
+/// The sheets the note is divided into start where the pages of the exported PDF do, page breaks put in by hand included.
+#[test]
+fn the_sheets_are_the_pages_of_the_exported_pdf() {
+    let shelf = Shelf::new("pages");
+    let mut s = session(&shelf);
+    let long = "Words of a note that fill its page. ".repeat(12);
+    let text = format!("# First\n\n{long}\n\n<div style=\"page-break-after: always;\"></div>\n\n# Second\n\n{}", format!("{long}\n\n").repeat(30));
+    s.h.set_option("note_text", &text).unwrap();
+    for _ in 0..12 {
+        s.h.run_steps(6);
+        s.jobs.run_all();
+    }
+    let starts: Vec<usize> = s.notes()["pages"].as_array().unwrap().iter().map(|at| at.as_u64().unwrap() as usize).collect();
+    let second = text.find("# Second").unwrap();
+    assert_eq!(starts.get(1), Some(&second), "the page break starts the second page");
+    let out = shelf.0.join("out.pdf");
+    s.h.set_option("note_export", &out.to_string_lossy()).unwrap();
+    let mut read = myapp_engine::Session::new();
+    let id = read.open("out.pdf", None, std::fs::read(&out).unwrap().into(), None).unwrap();
+    let doc = read.get(id).unwrap();
+    assert_eq!(doc.info.pages.len(), starts.len());
+    assert!(starts.len() > 2, "the rest fills more than a page");
+}
+
+/// The notes open at half the room, and the line between them and the book is dragged past it, to a note larger than
+/// the book.
+#[test]
+fn the_notes_open_at_half_and_can_be_made_larger_than_the_book() {
+    let shelf = Shelf::new("half");
+    let mut s = session(&shelf);
+    let book = |s: &Session| s.h.state().views[0].viewport_rect();
+    let window = 1400.0;
+    let share = |s: &Session| {
+        let book = book(s);
+        (window - book.right()) / (window - book.left())
+    };
+    assert!((share(&s) - 0.5).abs() < 0.05, "half each: {}", share(&s));
+    let line = s.h.get_all_by_label("Resize panels").map(|n| n.rect().center()).min_by(|a, b| {
+        let right = book(&s).right();
+        (a.x - right).abs().total_cmp(&(b.x - right).abs())
+    });
+    let from = line.expect("a line between the book and the note");
+    s.h.hover_at(from);
+    s.h.run_steps(1);
+    s.h.drag_at(from);
+    s.h.run_steps(1);
+    for step in 1..=5 {
+        s.h.hover_at(from - egui::vec2(80.0 * step as f32, 0.0));
+        s.h.run_steps(1);
+    }
+    s.h.drop_at(from - egui::vec2(400.0, 0.0));
+    s.h.run_steps(3);
+    assert!(share(&s) > 0.7, "the note is the larger: {}", share(&s));
+    // The line stays under the pointer to the end of a drag, and back.
+    assert!((book(&s).right() - (from.x - 400.0)).abs() < 8.0, "{} for {}", book(&s).right(), from.x - 400.0);
+    let line = egui::pos2(book(&s).right() + 1.0, from.y);
+    s.h.hover_at(line);
+    s.h.run_steps(1);
+    s.h.drag_at(line);
+    s.h.run_steps(1);
+    for step in 1..=20 {
+        s.h.hover_at(line + egui::vec2(31.0 * step as f32, 0.0));
+        s.h.run_steps(1);
+    }
+    s.h.drop_at(line + egui::vec2(620.0, 0.0));
+    s.h.run_steps(3);
+    assert!((book(&s).right() - (line.x + 620.0)).abs() < 8.0, "{} for {}", book(&s).right(), line.x + 620.0);
+    assert!(share(&s) < 0.4, "the book is the larger: {}", share(&s));
+    s.h.set_option("panel", "none").unwrap();
+    s.settle();
+    s.h.set_option("panel", "notes").unwrap();
+    s.settle();
+    assert!((share(&s) - 0.5).abs() < 0.05, "it opens at half again: {}", share(&s));
+}
+
+pub fn note_rect(s: &Session) -> egui::Rect {
+    s.h.get_by_role_and_label(Role::MultilineTextInput, "Note").rect()
+}
+
+pub fn press(s: &mut Session, label: &str) {
+    s.h.get_by_role_and_label(Role::Button, label).click();
+    s.h.run_steps(4);
+}
+
+pub fn text(s: &Session) -> String {
+    s.notes()["text"].as_str().unwrap().to_owned()
+}
+
+/// Between two sheets there is room where nothing is typed: a press there gives the words no caret.
+#[test]
+fn nothing_is_typed_between_two_sheets() {
+    let shelf = Shelf::new("between");
+    let mut s = session(&shelf);
+    let words = "Words of a note that fill its page. ".repeat(12);
+    let long = format!("{words}\n\n").repeat(24);
+    s.h.set_option("note_text", &long).unwrap();
+    s.h.set_option("note_zoom", "0.5").unwrap();
+    s.h.run_steps(6);
+    let (first, words) = (s.h.get_by_role_and_label(Role::MultilineTextInput, "The note's name").rect().top(), note_rect(&s).width());
+    // The sheet's height and margins go by its width.
+    let page = &s.notes()["style"]["page"];
+    let margins = &s.notes()["style"]["page_margins"];
+    let n = |v: &serde_json::Value| v.as_f64().unwrap() as f32;
+    let scale = words / (n(&page[0]) - n(&margins[1]) - n(&margins[3]));
+    let end = first + (n(&page[1]) - n(&margins[0]) - n(&margins[2])) * scale;
+    let x = note_rect(&s).center().x;
+    for y in [end + 4.0, end + n(&margins[2]) * scale + 10.0, end + (n(&margins[2]) + n(&margins[0])) * scale + 14.0] {
+        click_at(&mut s.h, egui::pos2(x, y));
+        s.h.event(egui::Event::Text("typed".into()));
+        s.h.run_steps(3);
+        assert_eq!(text(&s), long, "a press at {y} reached the words");
+    }
+    click_at(&mut s.h, egui::pos2(x, end - 40.0));
+    s.h.event(egui::Event::Text("typed".into()));
+    s.h.run_steps(3);
+    assert!(text(&s).contains("typed"), "the words above it are typed in");
+}
+
+/// The toolbar's button turns the sheets off, for a note that runs on, and on again, while writing and while reading.
+#[test]
+fn the_division_into_pages_is_turned_off_and_on() {
+    let shelf = Shelf::new("divided");
+    let mut s = session(&shelf);
+    s.h.set_option("note_text", &"A line of the note.\n\n".repeat(80)).unwrap();
+    s.h.run_steps(4);
+    let sheets = |s: &Session| s.notes()["pages"].as_array().unwrap().len();
+    assert!(sheets(&s) > 1);
+    press(&mut s, "Divide into pages");
+    assert_eq!(sheets(&s), 0, "the note runs on");
+    press(&mut s, "Read");
+    assert!(s.h.query_by_role_and_label(Role::Button, "Bold").is_none(), "reading has no formats");
+    press(&mut s, "Divide into pages");
+    assert!(sheets(&s) > 1);
+}
+
+/// The toolbar aligns the line of the caret, Enter goes on in the same alignment, and the marks it is kept with never show nor
+/// take what is typed.
+#[test]
+fn a_line_is_aligned_from_the_toolbar() {
+    let shelf = Shelf::new("aligned");
+    let mut s = session(&shelf);
+    s.h.get_by_role_and_label(Role::MultilineTextInput, "Note").focus();
+    s.h.run_steps(2);
+    s.h.event(egui::Event::Text("One".into()));
+    s.h.run_steps(3);
+    press(&mut s, "Centre");
+    let centred = |words: &str| format!("<span style=\"display:block;text-align:center\">{words}</span>");
+    assert_eq!(text(&s), centred("One"));
+    s.h.event(egui::Event::Text(" more".into()));
+    s.h.run_steps(3);
+    s.h.key_press(egui::Key::Enter);
+    s.h.run_steps(3);
+    s.h.event(egui::Event::Text("Two".into()));
+    s.h.run_steps(3);
+    assert_eq!(text(&s), format!("{}\n{}", centred("One more"), centred("Two")));
+    // A click past the end of the line writes in it too.
+    let note = note_rect(&s);
+    click_at(&mut s.h, note.right_top() + egui::vec2(-10.0, 8.0));
+    s.h.run_steps(2);
+    s.h.event(egui::Event::Text("!".into()));
+    s.h.run_steps(3);
+    assert_eq!(text(&s), format!("{}\n{}", centred("One more!"), centred("Two")));
+    press(&mut s, "Align left");
+    assert_eq!(text(&s), format!("One more!\n{}", centred("Two")));
+}
+
+/// The size on the toolbar is that of the selected words; with none selected, that of the whole note, and a template leaves it.
+#[test]
+fn the_size_of_the_words_is_set_on_the_toolbar() {
+    let shelf = Shelf::new("sized");
+    let mut s = session(&shelf);
+    let size = |s: &Session| s.notes()["style"]["size"].as_f64().unwrap();
+    s.h.get_by_role_and_label(Role::MultilineTextInput, "Note").focus();
+    s.h.run_steps(2);
+    s.h.event(egui::Event::Text("One two".into()));
+    s.h.run_steps(3);
+    let before = size(&s);
+    press(&mut s, "Larger words");
+    assert!(size(&s) > before && text(&s) == "One two");
+    s.h.set_option("note_template", "Compact").unwrap();
+    assert!(size(&s) > before, "the look has no say in the size");
+    for _ in 0..3 {
+        s.h.key_press_modifiers(egui::Modifiers::SHIFT, egui::Key::ArrowLeft);
+        s.h.run_steps(2);
+    }
+    let (note, base) = (note_rect(&s).height(), size(&s));
+    press(&mut s, "Larger words");
+    let sized = text(&s);
+    assert!(sized.starts_with("One <span style=\"font-size:1.") && sized.ends_with("em\">two</span>"), "{sized}");
+    assert_eq!(size(&s), base, "the rest of the note keeps its size");
+    assert!(note_rect(&s).height() >= note);
+}
+
+/// An address asked for by the "Embed a link" block becomes the video, the picture or the page it leads to.
+#[test]
+fn a_link_is_embedded_as_what_it_leads_to() {
+    let shelf = Shelf::new("embedded");
+    let mut s = session(&shelf);
+    let mut embed = |address: &str| {
+        s.h.set_option("note_text", "").unwrap();
+        s.h.run_steps(3);
+        press(&mut s, "Insert a block");
+        s.h.get_by_role_and_label(Role::MenuItem, "Embed a link").click();
+        s.h.run_steps(4);
+        s.h.event(egui::Event::Text(address.into()));
+        s.h.run_steps(3);
+        s.h.key_press(egui::Key::Enter);
+        s.h.run_steps(4);
+        text(&s).trim().to_owned()
+    };
+    assert_eq!(embed("https://youtu.be/dQw4w9WgXcQ"), "![](https://youtu.be/dQw4w9WgXcQ)");
+    assert_eq!(embed("https://example.org/harbour.png"), "![](https://example.org/harbour.png)");
+    assert_eq!(embed("example.org/a?b=1"), "<iframe src=\"https://example.org/a?b=1\"></iframe>");
+    assert_eq!(embed("not an address"), "", "words are no address");
+}
+
+/// A picture on the clipboard, a screenshot for one, is kept beside the note and shown in it.
+#[test]
+fn a_pasted_picture_goes_into_the_note() {
+    let shelf = Shelf::new("pasted");
+    let mut s = session(&shelf);
+    s.h.get_by_role_and_label(Role::MultilineTextInput, "Note").focus();
+    s.h.run_steps(2);
+    let picture = egui::ColorImage::filled([12, 8], egui::Color32::RED);
+    s.h.event(egui::Event::PasteImage(Arc::new(picture)));
+    s.h.run_steps(4);
+    let md = text(&s);
+    let name = md.trim().strip_prefix("![Pasted picture](").and_then(|rest| rest.strip_suffix(')')).expect("a picture in the note");
+    let file = PathBuf::from(s.notes()["file"].as_str().unwrap()).with_file_name(name.replace("%20", " "));
+    let kept = std::fs::read(&file).unwrap();
+    assert_eq!(myapp_engine::image_dimensions(&kept), Some((12, 8)));
+    assert_eq!(s.h.state().session.docs().iter().filter(|d| d.dirty).count(), 0, "the book is left alone");
+}
+
+/// A sheet bears its number, and the margins drawn between it and the next don't cover it.
+#[test]
+fn a_sheet_shows_its_number() {
+    let shelf = Shelf::new("numbered");
+    let mut s = session(&shelf);
+    s.h.set_option("note_text", &"A line of the note.\n\n".repeat(80)).unwrap();
+    s.h.set_option("note_zoom", "0.5").unwrap();
+    s.h.run_steps(6);
+    let words = note_rect(&s);
+    let shapes = &s.h.output().shapes;
+    let shown = shapes.iter().enumerate().any(|(nth, shape)| match &shape.shape {
+        egui::Shape::Text(text) if text.galley.text() == "1" && words.x_range().contains(text.pos.x) => {
+            let at = text.visual_bounding_rect().center();
+            let covers = |over: &egui::epaint::ClippedShape| matches!(&over.shape, egui::Shape::Rect(r) if r.fill.is_opaque() && r.rect.contains(at));
+            shape.clip_rect.contains(at) && !shapes[nth + 1..].iter().any(covers)
+        }
+        _ => false,
+    });
+    assert!(shown);
+}
+
+/// The words of a block, the colour over it when it is chosen and its handles have the same middle, in an empty note too.
+#[test]
+fn the_words_of_a_block_stand_in_its_middle() {
+    let shelf = Shelf::new("middle");
+    let mut s = session(&shelf);
+    for (text, block) in [("", 0), ("One line", 0), ("One line\n# Heading\nAnother", 1), ("One line\n# Heading\nAnother", 2)] {
+        s.h.set_option("note_text", text).unwrap();
+        s.h.run_steps(4);
+        // Down the note until the handles are at the block.
+        let note = note_rect(&s);
+        let mut tops = Vec::new();
+        let mut at = note.top() + 2.0;
+        while tops.len() <= block {
+            s.h.hover_at(egui::pos2(note.left() + 40.0, at));
+            s.h.run_steps(2);
+            let top = s.h.get_by_label(GRIP).rect().top();
+            if tops.last() != Some(&top) {
+                tops.push(top);
+            }
+            at += 4.0;
+            assert!(at < note.top() + 400.0, "block {block} of {text:?}");
+        }
+        let grip = s.h.get_by_label(GRIP).rect().center();
+        click_at(&mut s.h, grip);
+        s.h.run_steps(3);
+        let chosen = s.h.get_by_label("1 blocks chosen").rect().center().y;
+        assert!((chosen - grip.y).abs() < 1.5, "block {block} of {text:?}: the colour at {chosen}, the handles at {}", grip.y);
+        if text.is_empty() {
+            let hint = s.h.output().shapes.iter().find_map(|shape| match &shape.shape {
+                egui::Shape::Text(text) if text.galley.text().starts_with("Write your notes") => Some(text.visual_bounding_rect().center().y),
+                _ => None,
+            });
+            let hint = hint.expect("the hint shows");
+            assert!((chosen - hint).abs() < 3.0, "the colour at {chosen}, the hint at {hint}");
+        }
+        s.h.key_press(egui::Key::Escape);
+        s.h.run_steps(3);
+    }
 }

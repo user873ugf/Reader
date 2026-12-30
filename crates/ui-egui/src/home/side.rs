@@ -16,8 +16,14 @@ use super::folders_ui::{folder_name, location};
 use crate::MyAppApp;
 use crate::library::{PINNED_PREFIX, RECENT};
 
-/// The width of the column, in points.
-const WIDTH: f32 = 224.0;
+/// The width of the column until its edge is dragged, in points.
+pub(crate) const WIDTH: f32 = 224.0;
+/// The widths its edge can be dragged to.
+pub(crate) const WIDTHS: std::ops::RangeInclusive<f32> = 160.0..=560.0;
+/// The room the shelf keeps beside the column.
+const SHELF_LEAST: f32 = 280.0;
+/// How far one arrow key moves the edge.
+const EDGE_STEP: f32 = 16.0;
 /// Below this page width the places are a choice above the page.
 const COLUMN_FROM: f32 = 640.0;
 /// The room around the page and the column's content.
@@ -184,6 +190,57 @@ pub(crate) fn hide_button(app: &mut MyAppApp, ui: &mut egui::Ui) {
     }
 }
 
+/// The buttons that open every folder of the column with its subfolders, and fold them all away.
+fn fold_buttons(app: &mut MyAppApp, ui: &mut egui::Ui) {
+    let parents = app.library.parents();
+    if parents.is_empty() {
+        return;
+    }
+    let (all, none) = (app.library.folded.is_superset(&parents), app.library.folded.is_disjoint(&parents));
+    if IconButton::new(IconId::new("chevrons-up")).label(tl!("Collapse all folders")).enabled(!all).show(ui).clicked() {
+        app.fold_all_sections(true);
+    }
+    if IconButton::new(IconId::new("chevrons-down")).label(tl!("Open all folders")).enabled(!none).show(ui).clicked() {
+        app.fold_all_sections(false);
+    }
+}
+
+/// The column's edge: a drag, or the arrow keys on it, sets the column's width; a double click brings the usual one back.
+fn edge(app: &mut MyAppApp, ui: &mut egui::Ui, column: egui::Rect, most: f32) {
+    let grab = egui::Rect::from_center_size(column.right_center(), egui::vec2(8.0, column.height()));
+    let response = ui.interact(grab, ui.scope_id().with("library-edge"), egui::Sense::click_and_drag());
+    let mut width = column.width();
+    if response.dragged()
+        && let Some(at) = response.interact_pointer_pos()
+    {
+        width = at.x - column.left();
+    }
+    if response.has_focus() {
+        let arrows = egui::EventFilter { horizontal_arrows: true, ..Default::default() };
+        let step = ui.input_mut(|i| {
+            let mut pressed = |key| f32::from(u8::from(i.consume_key(egui::Modifiers::NONE, key)));
+            pressed(egui::Key::ArrowRight) - pressed(egui::Key::ArrowLeft)
+        });
+        ui.memory_mut(|m| m.set_focus_lock_filter(response.id, arrows));
+        width += step * EDGE_STEP;
+    }
+    if response.double_clicked() {
+        width = WIDTH;
+    }
+    let width = width.clamp(*WIDTHS.start(), most);
+    if (width - column.width()).abs() > f32::EPSILON {
+        app.library.side_width = width;
+        ui.ctx().request_repaint();
+    }
+    response.widget_info(|| egui::WidgetInfo::slider(true, f64::from(width), tl!("Width of the library folders")));
+    ui.ctx().accesskit_node_builder(response.id, |node| node.set_role(egui::accesskit::Role::Splitter));
+    let response = response.on_hover_and_drag_cursor(egui::CursorIcon::ResizeHorizontal);
+    if response.hovered() || response.dragged() || response.has_focus() {
+        let line = egui::Stroke::new(2.0, ui.visuals().selection.stroke.color);
+        ui.painter().vline(column.right(), column.y_range(), line);
+    }
+}
+
 /// The pinned tools: a click opens a tool, and its pin takes it off the list. The last row pins another.
 fn tools(app: &mut MyAppApp, ui: &mut egui::Ui) {
     let groups: Vec<&'static ToolGroup> = app.pinned_tools.iter().filter_map(|id| catalog::group(id)).collect();
@@ -266,7 +323,8 @@ pub(super) fn beside(app: &mut MyAppApp, ui: &mut egui::Ui, page: impl FnOnce(&m
         return;
     }
     let tokens = Env::of(ui).tokens.color;
-    let (column, main) = room.split_left_right_at_x(room.left() + WIDTH);
+    let most = (room.width() - SHELF_LEAST).clamp(*WIDTHS.start(), *WIDTHS.end());
+    let (column, main) = room.split_left_right_at_x(room.left() + app.library.side_width.clamp(*WIDTHS.start(), most));
     let ink = |[r, g, b, a]: [u8; 4]| egui::Color32::from_rgba_unmultiplied(r, g, b, a);
     ui.painter().rect_filled(column, 0.0, ink(tokens.surface.panel.0));
     let inside = column.shrink(f32::from(MARGIN));
@@ -279,6 +337,7 @@ pub(super) fn beside(app: &mut MyAppApp, ui: &mut egui::Ui, page: impl FnOnce(&m
                 let head = egui::vec2(inside.width(), ui.spacing().interact_size.y);
                 ui.allocate_ui_with_layout(head, egui::Layout::right_to_left(egui::Align::Center), |ui| {
                     hide_button(app, ui);
+                    fold_buttons(app, ui);
                     ui.with_layout(egui::Layout::left_to_right(egui::Align::Center), |ui| {
                         Text::new(tl!("Library").to_string()).role(craft::theme::TypeRole::BodyStrong).show(ui);
                     });
@@ -292,6 +351,7 @@ pub(super) fn beside(app: &mut MyAppApp, ui: &mut egui::Ui, page: impl FnOnce(&m
             });
         });
     });
+    edge(app, ui, column, most);
     let main = main.shrink(PAGE_MARGIN);
     ui.scope_builder(egui::UiBuilder::new().max_rect(main).layout(egui::Layout::top_down(egui::Align::Min)).id_salt("home-main"), |ui| page(app, ui));
 }

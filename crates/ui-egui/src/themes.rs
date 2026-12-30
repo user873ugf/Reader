@@ -705,7 +705,13 @@ fn rgb(hex: &str) -> [u8; 3] {
 }
 
 /// A theme from the light and the dark mode's colours; `key` makes its id.
-fn build_from(key: &str, (accent, light): ([u8; 3], serde_json::Value), dark: serde_json::Value) -> Option<ThemeDef> {
+fn build_from(key: &str, (accent, mut light): ([u8; 3], serde_json::Value), mut dark: serde_json::Value) -> Option<ThemeDef> {
+    // The frames' headers are drawn on the background's colour: on the panels' own, a header is part of its panel.
+    for mode in [&mut light, &mut dark] {
+        if let Some(panel) = mode.get("surface.panel").cloned() {
+            mode["surface.background"] = panel;
+        }
+    }
     let status: serde_json::Map<_, _> = STATUS.iter().map(|(k, v)| ((*k).to_string(), serde_json::Value::from(*v))).collect();
     let neutral = light.pointer("/seeds/neutral").cloned().unwrap_or_else(|| "#202020".into());
     let file = serde_json::json!({

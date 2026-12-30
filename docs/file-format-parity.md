@@ -41,7 +41,7 @@ features total).
 | XDP data (`.xdp`) for XFA forms | R W | R W: Export Data writes the whole datasets as an XDP; Import Data takes an XDP, datasets or data XML | good | `form.xfa-data` (`data_exports_as_datasets_xml_or_an_xdp_and_imports_from_any_of_them`, `xfa_data_files_export_and_import_through_tools`) |
 | XDP opened as a document | R | none | none | Acrobat opens `.xdp` as a document type |
 | CSV / tab-delimited form data | W (merge to spreadsheet) | R W; merge to spreadsheet | good | `form.merge-to-spreadsheet` |
-| Comment summary (PDF) | W | W (comments only layout) | basic | `comment.summarize` partial |
+| Comment summary (PDF) | W | W (comments only layout), through `comments_summarize` | basic | `comment.summarize` partial |
 | Measurement CSV | W | W | good | `comment.measure-export` |
 | Compare report (PDF) | W | W | good | `misc.compare-report` |
 | Action Wizard sequences (`.sequ`) | R W | own JSON actions; no `.sequ` | none for `.sequ` | `misc.action-wizard-*` |

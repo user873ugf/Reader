@@ -42,8 +42,6 @@ pub struct ToolGroup {
     pub id: &'static str,
     pub label: &'static str,
     pub icon: &'static str,
-    /// Icon tint, as Acrobat colour-codes its tool families.
-    pub hue: [u8; 3],
     pub badge: Option<&'static str>,
     pub availability: Availability,
     pub sections: &'static [ToolSection],
@@ -64,20 +62,11 @@ const fn menu_item(label: &'static str, icon: &'static str, actions: &'static [&
 
 use Availability::{Planned, Provider, Ready};
 
-const RED: [u8; 3] = [0xE0, 0x3E, 0x3E];
-const PURPLE: [u8; 3] = [0x8E, 0x4E, 0xE6];
-const BLUE: [u8; 3] = [0x3A, 0x6F, 0xE8];
-const GREEN: [u8; 3] = [0x2D, 0x9D, 0x5B];
-const ORANGE: [u8; 3] = [0xE8, 0x8A, 0x1A];
-const TEAL: [u8; 3] = [0x14, 0x9C, 0xA8];
-const PINK: [u8; 3] = [0xD6, 0x3B, 0x8F];
-
 pub static TOOL_GROUPS: &[ToolGroup] = &[
     ToolGroup {
         id: "export",
         label: "Export a PDF",
         icon: "file-output",
-        hue: BLUE,
         badge: None,
         availability: Ready,
         sections: &[ToolSection {
@@ -99,7 +88,6 @@ pub static TOOL_GROUPS: &[ToolGroup] = &[
         id: "fill_sign",
         label: "Fill & Sign",
         icon: "pen-line",
-        hue: PURPLE,
         badge: None,
         availability: Ready,
         sections: &[ToolSection {
@@ -122,7 +110,6 @@ pub static TOOL_GROUPS: &[ToolGroup] = &[
         id: "edit",
         label: "Edit a PDF",
         icon: "file-pen-line",
-        hue: PINK,
         badge: None,
         availability: Planned("M7"),
         sections: &[
@@ -156,7 +143,6 @@ pub static TOOL_GROUPS: &[ToolGroup] = &[
         id: "create",
         label: "Create a PDF",
         icon: "file-plus-2",
-        hue: RED,
         badge: None,
         availability: Ready,
         sections: &[ToolSection {
@@ -175,7 +161,6 @@ pub static TOOL_GROUPS: &[ToolGroup] = &[
         id: "combine",
         label: "Combine files",
         icon: "files",
-        hue: BLUE,
         badge: None,
         availability: Ready,
         sections: &[ToolSection { title: "Combine", items: &[item("Add files to combine", "files", "page.combine", Ready)] }],
@@ -184,7 +169,6 @@ pub static TOOL_GROUPS: &[ToolGroup] = &[
         id: "organize",
         label: "Organize pages",
         icon: "layout_grid",
-        hue: GREEN,
         badge: None,
         availability: Ready,
         sections: &[
@@ -215,16 +199,14 @@ pub static TOOL_GROUPS: &[ToolGroup] = &[
     },
     ToolGroup {
         id: "comment",
-        label: "Add comments",
-        icon: "message-square-text",
-        hue: ORANGE,
+        label: "Draw and mark",
+        icon: "pencil",
         badge: None,
         availability: Ready,
         sections: &[
             ToolSection {
                 title: "Markup",
                 items: &[
-                    item("Sticky note", "sticky-note", "comment.note", Ready),
                     item("Highlight text", "highlighter", "comment.highlight", Ready),
                     item("Underline", "text_underline", "comment.underline", Ready),
                     item("Strikethrough", "text_strikethrough", "comment.strikeout", Ready),
@@ -246,11 +228,8 @@ pub static TOOL_GROUPS: &[ToolGroup] = &[
                 ],
             },
             ToolSection {
-                title: "Review",
-                items: &[
-                    item("Comment list", "message-square-text", "comment.list", Ready),
-                    item("Flatten comments", "layers", "comment.flatten", Ready),
-                ],
+                title: "Layers",
+                items: &[item("Drawing panel", "brush", "comment.list", Ready), item("Flatten drawings", "layers", "comment.flatten", Ready)],
             },
         ],
     },
@@ -258,7 +237,6 @@ pub static TOOL_GROUPS: &[ToolGroup] = &[
         id: "scan",
         label: "Scan & OCR",
         icon: "scan-text",
-        hue: GREEN,
         badge: None,
         availability: Ready,
         sections: &[ToolSection {
@@ -276,7 +254,6 @@ pub static TOOL_GROUPS: &[ToolGroup] = &[
         id: "protect",
         label: "Protect a PDF",
         icon: "shield-check",
-        hue: BLUE,
         badge: None,
         availability: Planned("M8"),
         sections: &[
@@ -301,7 +278,6 @@ pub static TOOL_GROUPS: &[ToolGroup] = &[
         id: "redact",
         label: "Redact a PDF",
         icon: "rectangle",
-        hue: RED,
         badge: None,
         availability: Ready,
         sections: &[ToolSection {
@@ -319,7 +295,6 @@ pub static TOOL_GROUPS: &[ToolGroup] = &[
         id: "compress",
         label: "Compress a PDF",
         icon: "file-down",
-        hue: RED,
         badge: None,
         availability: Ready,
         sections: &[ToolSection {
@@ -335,7 +310,6 @@ pub static TOOL_GROUPS: &[ToolGroup] = &[
         id: "form",
         label: "Prepare a form",
         icon: "text-cursor-input",
-        hue: PURPLE,
         badge: None,
         availability: Ready,
         sections: &[
@@ -375,7 +349,6 @@ pub static TOOL_GROUPS: &[ToolGroup] = &[
         id: "stamp",
         label: "Add a stamp",
         icon: "stamp",
-        hue: PURPLE,
         badge: None,
         availability: Ready,
         sections: &[ToolSection { title: "Stamps", items: &[item("Stamp palette", "stamp", "comment.stamp", Ready)] }],
@@ -384,7 +357,6 @@ pub static TOOL_GROUPS: &[ToolGroup] = &[
         id: "certificate",
         label: "Use a certificate",
         icon: "badge-check",
-        hue: TEAL,
         badge: None,
         availability: Ready,
         sections: &[ToolSection {
@@ -402,7 +374,6 @@ pub static TOOL_GROUPS: &[ToolGroup] = &[
         id: "print_production",
         label: "Use print production",
         icon: "printer",
-        hue: PURPLE,
         badge: None,
         availability: Planned("M11"),
         sections: &[ToolSection {
@@ -421,7 +392,6 @@ pub static TOOL_GROUPS: &[ToolGroup] = &[
         id: "measure",
         label: "Measure objects",
         icon: "ruler",
-        hue: PINK,
         badge: None,
         availability: Ready,
         sections: &[ToolSection {
@@ -442,7 +412,6 @@ pub static TOOL_GROUPS: &[ToolGroup] = &[
         id: "compare",
         label: "Compare files",
         icon: "git-compare",
-        hue: PINK,
         badge: None,
         availability: Ready,
         sections: &[ToolSection { title: "Compare", items: &[item("Select files to compare", "git-compare", "doc.compare", Ready)] }],
@@ -451,7 +420,6 @@ pub static TOOL_GROUPS: &[ToolGroup] = &[
         id: "actions",
         label: "Use guided actions",
         icon: "list-checks",
-        hue: PURPLE,
         badge: None,
         availability: Ready,
         sections: &[ToolSection {
@@ -469,7 +437,6 @@ pub static TOOL_GROUPS: &[ToolGroup] = &[
         id: "accessibility",
         label: "Prepare for accessibility",
         icon: "accessibility",
-        hue: PURPLE,
         badge: None,
         availability: Ready,
         sections: &[ToolSection {
@@ -491,7 +458,6 @@ pub static TOOL_GROUPS: &[ToolGroup] = &[
         id: "standards",
         label: "Apply PDF standards",
         icon: "file-check",
-        hue: RED,
         badge: None,
         availability: Ready,
         sections: &[ToolSection {
@@ -508,7 +474,6 @@ pub static TOOL_GROUPS: &[ToolGroup] = &[
         id: "search_index",
         label: "Add search index",
         icon: "file-search",
-        hue: GREEN,
         badge: None,
         availability: Planned("M12"),
         sections: &[ToolSection { title: "Index", items: &[item("Manage embedded index", "file-search", "search.index", Planned("M12"))] }],
@@ -517,7 +482,6 @@ pub static TOOL_GROUPS: &[ToolGroup] = &[
         id: "javascript",
         label: "Use JavaScript",
         icon: "braces",
-        hue: BLUE,
         badge: None,
         availability: Planned("M6"),
         sections: &[ToolSection {
@@ -533,7 +497,6 @@ pub static TOOL_GROUPS: &[ToolGroup] = &[
         id: "ai",
         label: "AI assistant",
         icon: "sparkles",
-        hue: PINK,
         badge: Some("Optional"),
         availability: Provider,
         sections: &[ToolSection {

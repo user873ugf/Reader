@@ -440,22 +440,18 @@ fn the_i_beam_drops_over_a_link_only_where_the_press_goes_to_it() {
     assert_eq!(cursor_at(&mut h, linked), egui::CursorIcon::Text, "the highlighter selects its text");
 }
 
-/// Over two comments the tip names the one drawn on top (#3620), and a click should select that
-/// one too. The renderer paints in `/Annots` order, but the hit test takes the last comment in
-/// inspection's order, which is by top edge, and selects the one underneath.
+/// Where two drawings overlap, a click selects the one drawn on top. The renderer paints in `/Annots` order.
 #[test]
 fn a_click_on_stacked_comments_selects_the_one_drawn_on_top() {
     let mut h = open(stacked_comments_pdf(), "150", false);
     let overlap = at(&h, 125.0, 225.0);
     assert_eq!(cursor_at(&mut h, overlap), egui::CursorIcon::Move);
-    h.run_steps(2);
-    assert!(tip_says(&mut h, "Top note") && !tip_says(&mut h, "Bottom note"), "the tip names the comment drawn on top");
     mouse_click(&mut h, overlap);
-    assert_eq!(h.state().views[0].session.comments.primary(), Some((0, 1)), "a click selects it too");
+    assert_eq!(h.state().views[0].session.comments.primary(), Some((0, 1)), "a click selects the one on top");
 }
 
 #[test]
-fn a_comments_tip_shows_with_every_tool_beside_its_cursor() {
+fn over_a_drawing_every_tool_keeps_its_own_cursor() {
     // Keep the text clear of the floating quick toolbar.
     let mut h = open(comment_on_text_pdf(), "100", false);
     // Inside the rectangle comment by "Reviewer": where there is no text, and over a word.
@@ -465,23 +461,23 @@ fn a_comments_tip_shows_with_every_tool_beside_its_cursor() {
         h.run_steps(4);
         let cursor = wait_for_cursor(h, p, |c| c == want);
         h.run_steps(2);
-        (cursor, tip_says(h, "Reviewer"))
+        assert!(!tip_says(h, "Reviewer"), "no tip with an author");
+        cursor
     };
     use egui::CursorIcon::{Crosshair, Move, Text};
     // A new position each time, so the hover is fresh.
     let nudge = |n: f32| blank + egui::vec2(n, 0.0);
-    assert_eq!(hover(&mut h, QuickTool::Select, blank, Move), (Move, true), "the Select tool picks the comment up");
+    assert_eq!(hover(&mut h, QuickTool::Select, blank, Move), Move, "the Select tool picks the drawing up");
     let stamp = QuickTool::Stamp(StampKind::DynApproved);
-    assert_eq!(hover(&mut h, stamp, nudge(1.0), Crosshair), (Crosshair, true), "a stamp keeps its crosshair, and the comment still says whose it is");
+    assert_eq!(hover(&mut h, stamp, nudge(1.0), Crosshair), Crosshair, "a stamp keeps its crosshair");
     let rectangle = QuickTool::Comment(CommentTool::Rectangle);
-    assert_eq!(hover(&mut h, rectangle, nudge(2.0), Crosshair), (Crosshair, true), "so does a drawing tool");
+    assert_eq!(hover(&mut h, rectangle, nudge(2.0), Crosshair), Crosshair, "so does a drawing tool");
     let highlight = QuickTool::Comment(CommentTool::Highlight);
-    assert_eq!(hover(&mut h, highlight, on_text, Text), (Text, true), "and the highlighter its I-beam");
-    // Not while drawing freehand, where it would cover the next stroke (#429), nor with Fill & Sign.
+    assert_eq!(hover(&mut h, highlight, on_text, Text), Text, "and the highlighter its I-beam");
     let ink = QuickTool::Comment(CommentTool::Ink);
-    assert_eq!(hover(&mut h, ink, nudge(3.0), Crosshair), (Crosshair, false), "freehand");
+    assert_eq!(hover(&mut h, ink, nudge(3.0), Crosshair), Crosshair, "freehand");
     let fill = QuickTool::Fill(FillTool::Check);
-    assert_eq!(hover(&mut h, fill, nudge(4.0), Crosshair), (Crosshair, false), "Fill & Sign");
+    assert_eq!(hover(&mut h, fill, nudge(4.0), Crosshair), Crosshair, "Fill & Sign");
 }
 
 /// Narrows the paragraph by dragging its left edge 100 pt inward, starting `dx` screen points
@@ -878,7 +874,7 @@ fn a_right_click_on_a_comment_with_a_drawing_tool_opens_its_menu() {
     let on_comment = at(&h, 100.0, 305.0);
     right_click(&mut h, on_comment);
     assert_eq!(h.state().views[0].session.comments.primary(), Some((0, 0)), "the comment is selected for its menu");
-    assert!(h.query_all_by_label("Reply").next().is_some(), "and its menu is open");
+    assert!(h.query_by_role_and_label(egui::accesskit::Role::MenuItem, "Arrange").is_some(), "and its menu is open");
 }
 
 /// The check box `agree` of [`checkbox_pdf`], with a rectangle comment at x 150..250, y 100..150.
@@ -1174,7 +1170,7 @@ fn a_right_click_with_edit_text_on_a_paragraph_under_a_comment_selects_the_comme
     wait_for_cursor(&mut h, on_text, |c| c != egui::CursorIcon::Default);
     right_click(&mut h, on_text);
     assert_eq!(h.state().views[0].session.comments.primary(), Some((0, 0)), "the comment over the paragraph is selected");
-    assert!(h.query_by_label("Properties…").is_some(), "its menu opens");
+    assert!(h.query_by_role_and_label(egui::accesskit::Role::MenuItem, "Properties…").is_some(), "its menu opens");
     assert_eq!(h.state().views[0].session.comments.context_at.map(|(page, _)| page), Some(0), "the menu is anchored on the page");
     h.key_press(egui::Key::Escape);
     h.run_steps(3);
@@ -1518,7 +1514,7 @@ fn a_right_click_with_the_button_held_opens_the_selected_comments_menu() {
         h.event(egui::Event::PointerButton { pos: moved, button: egui::PointerButton::Secondary, pressed, modifiers: egui::Modifiers::NONE });
     }
     h.run_steps(3);
-    assert!(h.query_by_label("Properties…").is_some(), "the comment's menu");
+    assert!(h.query_by_role_and_label(egui::accesskit::Role::MenuItem, "Properties…").is_some(), "the comment's menu");
     assert_eq!(h.state().views[0].session.comments.primary(), Some((0, 0)), "the selection stays");
     h.drop_at(moved);
     h.run_steps(2);
@@ -1676,10 +1672,10 @@ fn a_drag_from_a_link_lets_the_picked_picture_go() {
     assert!(h.state().views[0].session.picked_image.is_none(), "the drag lets it go");
 }
 
-/// With the Edit panel open and the Note tool, a click on added text is the added text's: no note is
+/// With the Edit panel open and the text box tool, a click on added text is the added text's: no text box is
 /// started under it, as before.
 #[test]
-fn a_note_tool_click_on_added_text_starts_no_note() {
+fn a_text_box_tool_click_on_added_text_starts_no_box() {
     let mut h = open(comment_on_text_pdf(), "150", false);
     let ctx_h = h.ctx.clone();
     assert!(h.state_mut().apply_edit(
@@ -1691,11 +1687,11 @@ fn a_note_tool_click_on_added_text_starts_no_note() {
     ));
     assert!(h.execute("edit.text"));
     h.run_steps(3);
-    h.state_mut().quick_tool = QuickTool::Comment(CommentTool::Note);
+    h.state_mut().quick_tool = QuickTool::Comment(CommentTool::TextBox);
     h.run_steps(3);
     let on_added = at(&h, 90.0, 202.0);
     mouse_click(&mut h, on_added);
-    assert!(h.state().views[0].session.comments.composer.is_none(), "no note is started");
+    assert!(h.state().views[0].session.comments.composer.is_none(), "no text box is started");
 }
 
 /// With Fill & Sign, a mark being moved on the page keeps the page's presses, as before: a press

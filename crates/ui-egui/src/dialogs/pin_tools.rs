@@ -8,13 +8,12 @@ use craft::ui::contract::{Bind, Props as _, SelectMode, Show as _, ShowCollectio
 use craft::ui::dialog::{Dialog, DialogId, DialogResult, DialogStack, StackDialog, dialog_id};
 use craft::ui::display::Text;
 use craft::ui::layout_components::Stack;
-use craft::ui::list::{HueTarget, List, ListRow};
+use craft::ui::list::{List, ListRow};
 use craft::ui::primitives::IconSpec;
 use craft::ui::runtime::env::Label;
 use craft::ui::sections::{DialogRole, FooterButton};
-use craft::ui::style::DataColor;
 use craft::ui::text::TextField;
-use egui::{Color32, Ui};
+use egui::Ui;
 
 use crate::MyAppApp;
 
@@ -22,7 +21,6 @@ use crate::MyAppApp;
 struct Row {
     id: &'static str,
     icon: &'static str,
-    hue: [u8; 3],
     label: String,
     /// The first four items of the group's first section.
     detail: String,
@@ -70,7 +68,6 @@ impl PinTools {
             .map(|g| Row {
                 id: g.id,
                 icon: g.icon,
-                hue: g.hue,
                 label: tl!(g.label).to_string(),
                 detail: g.sections.first().map(|s| s.items.iter().take(4).map(|i| tl!(i.label)).collect::<Vec<_>>().join(" • ")).unwrap_or_default(),
             })
@@ -111,18 +108,16 @@ impl StackDialog for PinTools {
                         };
                         let on = pinned.iter().any(|p| p == row.id);
                         let button = if on { tl!("Pinned") } else { tl!("Pin") };
-                        let [r, g, b] = row.hue;
                         let at = *key;
                         let pressed = &pressed;
-                        ListRow::new(row.label.clone())
-                            .icon(IconSpec::svg(IconId::new(row.icon)))
-                            .hue(DataColor::new(Color32::from_rgb(r, g, b)), HueTarget::Icon)
-                            .detail(row.detail.clone())
-                            .trailing_field(ToggleButton::new(button, Bind::given(on)), move |out| {
+                        ListRow::new(row.label.clone()).icon(IconSpec::svg(IconId::new(row.icon))).detail(row.detail.clone()).trailing_field(
+                            ToggleButton::new(button, Bind::given(on)),
+                            move |out| {
                                 if out.events.committed().is_some() {
                                     pressed.set(Some(at));
                                 }
-                            })
+                            },
+                        )
                     });
             });
         });

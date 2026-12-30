@@ -216,11 +216,11 @@ pub(crate) fn seen_tool(session: &PageSession, chosen: QuickTool) -> QuickTool {
     if placing(session) { QuickTool::Select } else { chosen }
 }
 
-/// Text selection runs for the Select tool, for the markup tools (highlight…) and Replace Text, for Redact and for
+/// Text selection runs for the Select tool, for the markup tools (highlight…), for Redact and for
 /// Column Select. Every tool is listed, so a new tool must say whether it selects text.
 pub(crate) fn tool_selects_text(tool: QuickTool, preparing: bool) -> bool {
     match tool {
-        QuickTool::Comment(t) => t.markup().is_some() || t == comments::CommentTool::ReplaceText,
+        QuickTool::Comment(t) => t.markup().is_some(),
         QuickTool::Select => !preparing,
         QuickTool::Redact | QuickTool::ColumnSelect | QuickTool::Cite => true,
         QuickTool::Hand
@@ -251,28 +251,6 @@ fn select_tool<'a>(
     dragged: &'a mut bool,
 ) -> PageSelectTool<'a> {
     PageSelectTool::new(cx.pages, texts, text, cx.info, picks, xforms, cx.doc.edit_generation(), dragged)
-}
-
-/// The Insert text tool's snap on `page`, the page the comments tool works on: the caret's tip and side in the page's
-/// displayed units, from the page's text ([`comments::caret_snap`]). The caret is drawn upright, so it snaps only
-/// where up on the page is up on screen; other tools have no snap.
-fn caret_snap(
-    tool: QuickTool,
-    cx: &PageToolCx<'_>,
-    texts: &std::collections::HashMap<usize, std::sync::Arc<myapp_render::PageText>>,
-    page: usize,
-) -> Option<impl Fn(craft::behavior::kurbo::Point) -> Option<(craft::behavior::kurbo::Point, f64)> + Send + 'static> {
-    if tool != QuickTool::Comment(comments::CommentTool::Caret) || !cx.rotation.is_multiple_of(360) {
-        return None;
-    }
-    if !cx.info.pages.get(page)?.rotation.is_multiple_of(360) {
-        return None;
-    }
-    let text = texts.get(&page)?.clone();
-    Some(move |at: craft::behavior::kurbo::Point| {
-        let ([x, y], side) = comments::caret_snap(&text, at.x as f32, at.y as f32)?;
-        Some((craft::behavior::kurbo::Point::new(f64::from(x), f64::from(y)), f64::from(side)))
-    })
 }
 
 /// The page tool for `chosen` this pass. The placing rule applies first ([`seen_tool`]); Fill & Sign leaves its
@@ -327,7 +305,6 @@ pub(crate) fn page_tool<'a>(
                 // Select runs the comments tool too: a hanging paste is placed by its press, and a press no comment
                 // part took goes on to the text. Highlight shares Redact's area-box mechanism off text (L-262).
                 _ => {
-                    let snap = caret_snap(tool, &cx, &session.texts, session.comments.tool.page);
                     let aspect = session
                         .comments
                         .primary()
@@ -338,10 +315,6 @@ pub(crate) fn page_tool<'a>(
                         .image_aspect(aspect)
                         .settings(tool, cx.comment_prefs, cx.allowed, cx.doc.comments_hidden())
                         .outcome(&mut session.pending_edit, &mut view.notice);
-                    let annotate = match snap {
-                        Some(snap) => annotate.caret_snap(snap),
-                        None => annotate,
-                    };
                     let annotate = if tool == QuickTool::Comment(comments::CommentTool::Highlight) && cx.allowed {
                         let (drag, gesture) = (&mut session.box_drag, &mut session.mark_gesture);
                         annotate.over(AreaMarkTool::new(tool, select, drag, gesture, cx.pages, cx.rotation, cx.info, over_text, area_mark))

@@ -72,12 +72,12 @@ fn pending_pages_use_document_reading_background() {
 
 /// Picks `option` in the Reading tab's Reading colours row, a select whose options show once it is opened.
 fn pick_reading_colours(h: &mut Harness<'static, MyAppApp>, option: &str) {
-    if h.query_by_role_and_label(egui::accesskit::Role::ComboBox, "Reading colours").is_none() {
-        crate::support::settings_tab(h, "Reading");
+    if h.query_by_role_and_label(egui::accesskit::Role::ComboBox, "Paper theme").is_none() {
+        crate::support::settings_tab(h, "Paper");
     }
-    h.get_by_role_and_label(egui::accesskit::Role::ComboBox, "Reading colours").scroll_to_me();
+    h.get_by_role_and_label(egui::accesskit::Role::ComboBox, "Paper theme").scroll_to_me();
     h.run_steps(3);
-    h.get_by_role_and_label(egui::accesskit::Role::ComboBox, "Reading colours").click();
+    h.get_by_role_and_label(egui::accesskit::Role::ComboBox, "Paper theme").click();
     h.run_steps(3);
     h.get_all_by_label(option).last().unwrap_or_else(|| panic!("the {option:?} option is on screen")).click();
     h.run_steps(3);
@@ -153,9 +153,9 @@ fn reading_presets_follow_appearance_and_do_not_change_the_interface_theme() {
         }
     });
     h.run_steps(6);
-    crate::support::settings_tab(&mut h, "Reading");
+    crate::support::settings_tab(&mut h, "Paper");
     // The document's own colours: the row starts on Off.
-    let row = h.get_by_role_and_label(egui::accesskit::Role::ComboBox, "Reading colours");
+    let row = h.get_by_role_and_label(egui::accesskit::Role::ComboBox, "Paper theme");
     assert_eq!(row.value().as_deref(), Some("Off"));
     let theme = h.state().theme_preference;
     for (label, expected) in [
@@ -218,15 +218,10 @@ fn reading_colours_seed_on_open() {
     assert_ne!(signed, id);
     assert_eq!(h.state().session.reading_colors(signed), Some(ReadingColors::YELLOW_ON_BLACK));
 
-    // Created documents open through their own session calls too — a comment summary via
-    // `open_created`, an image import via `open_new_document` — and seed the same way.
-    h.state_mut().summarize_comments();
-    let summary = h.state().views.last().unwrap().id;
-    assert_ne!(summary, signed);
-    assert_eq!(h.state().session.reading_colors(summary), Some(ReadingColors::YELLOW_ON_BLACK));
+    // Created documents open through their own session call too, and seed the same way.
     h.state_mut().create_from_images(vec![("scan.png".into(), png())]);
     let created = h.state().views.last().unwrap().id;
-    assert_ne!(created, summary);
+    assert_ne!(created, signed);
     assert_eq!(h.state().session.reading_colors(created), Some(ReadingColors::YELLOW_ON_BLACK));
 
     // And back off, for every open document.

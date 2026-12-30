@@ -61,12 +61,12 @@ are borrowed; PDF 2.0 additions and most subset standards are missing. **150–2
 
 | Type | Acrobat | MyApp | Notes |
 |---|---|---|---|
-| Text (note), Popup | create, edit | create, edit; pop-ups not movable windows | `comment.popups` planned |
+| Text (note), Popup | create, edit | create, edit through the automation tools; kept, not drawn, in the window | `comment.popups` partial |
 | Link | create, edit | create, edit, from URLs | `edit.link-*` |
 | FreeText (text box, typewriter, callout) | create, rich text | create; rich text written but no per-run formatting | `comment.text-box` partial |
 | Line, Square, Circle, Polygon, PolyLine | create | create, all ten line endings | |
 | Highlight, Underline, Squiggly, StrikeOut | create | create | |
-| Caret (insert/replace text) | create | create; snapped to the text in the UI (upright horizontal text, unrotated pages) | `comment.insert-text` partial |
+| Caret (insert/replace text) | create | create through the automation tools; kept, not drawn, in the window | `comment.insert-text` partial |
 | Stamp | create, custom, dynamic | create, custom, dynamic, Sign Here | stamp management planned |
 | Ink | create, erase | create, erase | no pressure |
 | FileAttachment | create | create | |

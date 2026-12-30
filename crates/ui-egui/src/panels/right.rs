@@ -27,9 +27,8 @@ pub(crate) struct PanelResult {
 pub fn panel_body(app: &mut MyAppApp, ui: &mut egui::Ui, cx: &mut BodyCx<'_>, panel: RightPanel) {
     let ctx = ui.ctx().clone();
     let Some((index, id)) = app.active_ids() else { return };
-    // PLAN: the replies line of Comments and the "{n} pages selected" note of Pages are the first line of those
-    // bodies (L-86): `comments_panel::show` (pdf-comments-w12) and `pages::body` (pdf-chrome-w14) draw them.
     let mut result = match panel {
+        RightPanel::Comments => super::drawing::body(app, ui),
         RightPanel::Bookmarks => super::bookmarks::body(app, ui),
         RightPanel::Pages => super::pages::body(app, ui),
         RightPanel::Layers => super::layers::show(app, ui),
@@ -48,19 +47,11 @@ pub fn panel_body(app: &mut MyAppApp, ui: &mut egui::Ui, cx: &mut BodyCx<'_>, pa
     let mut compare_action: Option<crate::compare_ui::PanelAction> = None;
     {
         let Some(doc) = app.session.get(id) else { return };
-        let view = &mut app.views[index];
-        let prefs = &app.comment_prefs;
         let sig_open = &mut app.sig_open;
         let a11y = &mut app.a11y;
         let tags_state = &mut app.tags_state;
         let compare = &app.compare;
-        let comment_allowed = doc.allows_annotation();
         match panel {
-            RightPanel::Comments => {
-                if let Some(e) = crate::comments_panel::show(ui, doc, view, prefs, comment_allowed, &mut result.nav) {
-                    result.edit = Some(e);
-                }
-            }
             RightPanel::Signatures => {
                 sig_action = crate::sign_ui::panel(ui, &doc.signatures, sig_open);
             }
@@ -115,9 +106,6 @@ pub fn panel_body(app: &mut MyAppApp, ui: &mut egui::Ui, cx: &mut BodyCx<'_>, pa
     }
     if let Some((p, i)) = app.views.get_mut(index).and_then(|v| v.session.comments.props_request.take()) {
         app.open_comment_props(&ctx, p, i);
-    }
-    if let Some(text) = app.views.get_mut(index).and_then(|v| v.session.comments.copy_text_request.take()) {
-        app.put_text(&text);
     }
     if let Some(command) = result.command {
         app.run_command(&ctx, command);

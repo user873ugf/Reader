@@ -418,7 +418,7 @@ impl MyAppApp {
     /// selected once placed (see `apply_edit`).
     pub fn paste_comments(&mut self, ctx: &egui::Context, i: usize, text: Option<String>, at: Option<(usize, [f64; 2])>) -> bool {
         let Some(xfdf) = text.or_else(|| self.comment_clipboard.as_ref().map(|c| c.xfdf.clone())) else {
-            self.notify_tr("Copy comments first");
+            self.notify_tr("Copy drawings first");
             return false;
         };
         let Some(view) = self.views.get(i) else { return false };
@@ -430,7 +430,7 @@ impl MyAppApp {
         }
         let count = myapp_engine::comment_count(&xfdf);
         let Some(bounds) = myapp_engine::comments_bounds(&xfdf).filter(|_| count > 0) else {
-            self.notify_tr("The clipboard holds no comments");
+            self.notify_tr("The clipboard holds no drawings");
             return false;
         };
         let current = view.current();
@@ -460,7 +460,7 @@ impl MyAppApp {
                 let outlines = myapp_engine::comment_outlines(&xfdf);
                 // PLAN: assumed `comments::PastePlacement { xfdf, bounds, count, outlines }` (pdf-comments-w8)
                 view.session.comments.paste = Some(comments::PastePlacement { xfdf, bounds, count, outlines });
-                self.notify_tr("Click where the copied comments go; Escape lets them go");
+                self.notify_tr("Click where the copied drawings go; Escape lets them go");
                 true
             }
         }

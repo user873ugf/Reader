@@ -3,21 +3,21 @@
   "app": "myapp",
   "channel": "nightly-v1",
   "source": {
-    "master": "assets/app-icon/myapp-1024.png",
-    "note": "PLACEHOLDER icons: the nightly files are drawn by the same generator as the stable ones."
+    "master": "assets/app-icon/myapp.svg",
+    "note": "packaging/icons.sh renders the nightly files with the stable ones."
   },
   "transform": {
-    "summary": "Same placeholder artwork as the stable icon; only the tile colour differs.",
+    "summary": "The same logo as the stable icon; only the ground's colour differs.",
     "background": {
-      "from": "#2563eb",
-      "to": "#1e3a8a",
-      "rule": "The tile is drawn in the nightly colour; the page and its lines are unchanged."
+      "from": "#000000",
+      "to": "#3f3f46",
+      "rule": "The ground is drawn in the nightly colour; the ring and the arcs are unchanged."
     }
   },
   "outputs": {
     "myapp-nightly.png": "256 px PNG of the icon the Linux tar carries as myapp-nightly.png",
     "myapp-nightly-1024.png": "the padded 1024 master the icns is generated from",
-    "myapp-nightly.ico": "16, 24, 32, 48, 64, 128 and 256 px PNG entries, the Windows executable and window icon",
+    "myapp-nightly.ico": "16, 20, 24, 32, 40, 48, 64, 128 and 256 px PNG entries, the Windows executable and window icon",
     "myapp-nightly.icns": "icp4 icp5 icp6 ic07 ic08 ic09 ic10 PNG entries for the macOS bundle (CFBundleIconFile myapp-nightly)"
   },
   "not_done_here": "No badge, crescent or N was added, and the stable myapp.png/.ico/.icns files are untouched."

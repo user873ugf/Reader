@@ -47,6 +47,8 @@ pub struct Document {
     pub(crate) sig_cache: Arc<myapp_sign::DigestCache>,
     pub(crate) editor: Option<Editor>,
     pub(crate) config: RenderConfig,
+    /// The session's [`Session::without_notes`](crate::Session::without_notes) when it opened.
+    pub(crate) no_notes: bool,
     /// What field scripts printed or asked for (see [`Session::take_js_output`]).
     pub(crate) js_output: js::JsOutput,
     pub(crate) js_runtime: js::Runtime,

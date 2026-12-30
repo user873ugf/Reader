@@ -249,7 +249,7 @@ fn every_panel_matches_its_snapshot() {
         let (h, name) = open(p);
         assert_eq!(crate::support::right(h.state()), Some(p), "{name} opens its own panel");
         let label = match p {
-            RightPanel::Comments => "Comments",
+            RightPanel::Comments => "Drawing",
             RightPanel::Bookmarks => "Bookmarks",
             RightPanel::Pages => "Page thumbnails",
             RightPanel::Fields => "Form fields",

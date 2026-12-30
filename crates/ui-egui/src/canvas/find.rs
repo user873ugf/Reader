@@ -175,7 +175,7 @@ impl DocView {
     }
 }
 
-/// The find bar at the page view's top edge, end-aligned. In Edit text mode (`editing`) it offers a
+/// The find bar at the page view's top edge, by the rail its button stands on. In Edit text mode (`editing`) it offers a
 /// Replace row: Replace changes the highlighted match, Replace all every match, each inside its own
 /// paragraph.
 pub(super) fn find_bar(view: &mut DocView, pages: usize, area: Rect, editing: bool, ui: &mut egui::Ui) {
@@ -189,7 +189,7 @@ pub(super) fn find_bar(view: &mut DocView, pages: usize, area: Rect, editing: bo
     // One id per pane, so two panes' bars do not share a field id (and so the focus).
     let shown = ui
         .push_id(("find-bar", key), |ui| {
-            TaskBar::at_edge(tl!("Find"), Align::End).show(ui, area.shrink2(egui::vec2(6.0, 12.0)), |ui, _cx| {
+            TaskBar::at_edge(tl!("Find"), Align::Start).show(ui, area.shrink2(egui::vec2(6.0, 12.0)), |ui, _cx| {
                 let Find { query, options, matches, bar, replacement, replacing, .. } = &mut *find;
                 let mut find_bar = FindBar::new(query, options, matches).state(bar).progress(searched, pages);
                 if editing {

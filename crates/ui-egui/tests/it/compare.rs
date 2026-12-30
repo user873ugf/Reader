@@ -55,7 +55,7 @@ fn compare_two_versions() {
     assert!(h.state().compare.as_ref().unwrap().side_by_side);
     h.get_by_label("New file only").click();
     h.run_steps(2);
-    h.get_by_label("Mark as comments").click();
+    h.get_by_label("Mark on the pages").click();
     h.run_steps(3);
     assert_eq!(h.state().session.get(id).unwrap().info.annotations.len(), 2);
     h.get_by_label("Report…").click();

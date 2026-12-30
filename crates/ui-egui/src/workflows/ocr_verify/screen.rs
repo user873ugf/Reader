@@ -50,15 +50,15 @@ pub(super) struct Intents {
 }
 
 /// The keys of the screen. They reach it while focus is inside it; a focused text field keeps
-/// Ctrl+T and Ctrl+Z (the typing scope), and F8 is the screen's either way.
+/// Ctrl+T and Ctrl+Z (the typing scope), and Ctrl+J is the screen's either way.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, CommandSet)]
 #[command(prefix = "ocrVerify", scope = "ocr_verify")]
 pub(super) enum OcrVerifyCommands {
     /// The next word that asks for review.
-    #[command(label = "Next uncertain", default = "F8")]
+    #[command(label = "Next uncertain", default = "Cmd+J")]
     NextUncertain,
     /// The previous word that asks for review.
-    #[command(label = "Previous uncertain", default = "Shift+F8")]
+    #[command(label = "Previous uncertain", default = "Cmd+Shift+J")]
     PreviousUncertain,
     /// Mark the shown page reviewed, or unmark it.
     #[command(label = "Page verified", default = "Cmd+T")]
@@ -284,7 +284,7 @@ fn options_bar(app: &mut MyAppApp, ui: &mut Ui, n: &mut Intents) {
         if Button::new(tl!("Next uncertain"))
             .variant(Variant::GHOST)
             .icon(craft::behavior::IconId::new("chevron_right"))
-            .tooltip(tl!("F8: next word to review; Shift+F8 goes back"))
+            .tooltip(tl!("Ctrl+J: next word to review; Ctrl+Shift+J goes back"))
             .enabled(review)
             .show(ui)
             .clicked()
@@ -294,7 +294,7 @@ fn options_bar(app: &mut MyAppApp, ui: &mut Ui, n: &mut Intents) {
         if Button::new(tl!("Previous uncertain"))
             .variant(Variant::GHOST)
             .icon(craft::behavior::IconId::new("chevron_left"))
-            .tooltip(tl!("Shift+F8: the previous word to review"))
+            .tooltip(tl!("Ctrl+Shift+J: the previous word to review"))
             .enabled(review)
             .show(ui)
             .clicked()

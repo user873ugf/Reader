@@ -18,12 +18,12 @@ const PAGE: &[u8] = b"%PDF-1.7
 trailer << /Root 1 0 R >>
 %%EOF";
 
-/// A one-page PDF with a comment on its page.
-const NOTED: &[u8] = b"%PDF-1.7
+/// A one-page PDF with a drawing on its page.
+const DRAWN: &[u8] = b"%PDF-1.7
 1 0 obj << /Type /Catalog /Pages 2 0 R >> endobj
 2 0 obj << /Type /Pages /Kids [3 0 R] /Count 1 >> endobj
 3 0 obj << /Type /Page /Parent 2 0 R /MediaBox [0 0 200 200] /Annots [4 0 R] >> endobj
-4 0 obj << /Type /Annot /Subtype /Text /Rect [20 160 40 180] /Contents (Sign here) /T (HR) >> endobj
+4 0 obj << /Type /Annot /Subtype /Square /Rect [20 160 40 180] /C [1 0 0] >> endobj
 trailer << /Root 1 0 R >>
 %%EOF";
 
@@ -175,8 +175,8 @@ fn a_portfolio_opens_its_initial_document_and_shows_its_files_with_the_panel_clo
 fn the_initial_document_opens_without_the_portfolios_file_list() {
     // The portfolio asks for the Attachments panel too (`/PageMode /UseAttachments`), and the
     // reader keeps the right panel open: the document it presents opens with the panels any other
-    // would, here on its comments, not with the portfolio's file list.
-    let mut h = opened(portfolio("/PageMode /UseAttachments /Collection << /D (form.pdf) >>", &[("intro.pdf", PAGE), ("form.pdf", NOTED)]), false);
+    // would, here on its drawings, not with the portfolio's file list.
+    let mut h = opened(portfolio("/PageMode /UseAttachments /Collection << /D (form.pdf) >>", &[("intro.pdf", PAGE), ("form.pdf", DRAWN)]), false);
     assert_eq!(tabs(&h).1.as_deref(), Some("form.pdf"));
     assert!(panel_shown(&h, RightPanel::Comments));
     select(&mut h, 0);

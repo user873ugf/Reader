@@ -969,7 +969,7 @@ pub fn tools() -> Vec<ToolDef> {
             .ro().cmd("measure.snap").with(schema(json!({"doc":doc(),"page":{"type":"integer","minimum":1},"at":point(),"tolerance":{"type":"number","minimum":0,"maximum":10000},"endpoints":{"type":"boolean"},"midpoints":{"type":"boolean"},"intersections":{"type":"boolean"},"paths":{"type":"boolean"}}), &["doc","page","at"])),
         t("measure_export", "Export measurements as CSV", "Atomically write saved measurement values, labels, authors and scale ratios as spreadsheet-safe CSV. Returns how many unsupported measurements were left out.")
             .cmd("measure.export").with(schema(json!({"doc":doc(),"out":path_arg()}), &["doc","out"])),
-        t("comment_list", "List comments", "Every comment (annotation other than links, form widgets and pop-ups) with its page, index, id, type, author, text, date, rectangle, colour, review status, checkmark and replies (each with its own status and checkmark); the points that shape a line, polygon or callout, and a callout's text box. Annotations grouped with a comment (/RT /Group) are listed once, as that comment with its attributes, and named in its `group`. comment_delete deletes just the member named, as Acrobat does (Replace Text's strikeout and caret go together).")
+        t("comment_list", "List comments", "Every comment (annotation other than links, form widgets and pop-ups) with its page, index, id, type, author, text, date, rectangle, colour, review status, checkmark and replies (each with its own status and checkmark); the points that shape a line, polygon or callout, and a callout's text box; `locked`, `hidden`, and its `layer` name and `layer_group`, as the Drawing panel shows them. Annotations grouped with a comment (/RT /Group) are listed once, as that comment with its attributes, and named in its `group`. comment_delete deletes just the member named, as Acrobat does (Replace Text's strikeout and caret go together).")
             .ro()
             .with(schema(json!({ "doc": doc(), "page": { "type": "integer", "minimum": 1, "description": "Only this page." } }), &["doc"])),
         t(
@@ -1114,6 +1114,26 @@ pub fn tools() -> Vec<ToolDef> {
             comment_ref(json!({ "locked": { "type": "boolean", "description": "Default true." } })),
             &["doc"],
         )),
+        t("drawing_layer", "Change a drawing's layer", "Hide or show one drawing or marking, name its layer, or put it in a group of layers, as the Drawing panel does. The change is saved in the file: a hidden drawing draws neither on screen nor in print. An empty name or group takes it away. Undoable.").with(schema(
+            comment_ref(json!({
+                "hidden": { "type": "boolean" },
+                "name": { "type": "string", "description": "The layer's name; empty for its kind's own name." },
+                "group": { "type": "string", "description": "The group's name; empty to leave its group." },
+            })),
+            &["doc"],
+        )),
+        t("drawing_order", "Reorder a page's drawings", "Put the drawings and markings of a page in another order, as dragging layers in the Drawing panel does. Undoable.").with(schema(
+            json!({
+                "doc": doc(),
+                "page": { "type": "integer", "minimum": 1 },
+                "order": { "type": "array", "items": { "type": "integer", "minimum": 1 }, "description": "Their indexes as comment_list reports them, the back one first. What isn't named keeps its place." },
+            }),
+            &["doc", "page", "order"],
+        )),
+        t("drawing_duplicate", "Duplicate a drawing", "Copy a drawing or marking just above itself. Undoable.").with(schema(
+            comment_ref(json!({ "by": { "type": "array", "items": { "type": "number" }, "minItems": 2, "maxItems": 2, "description": "How far the copy moves [dx, dy] in points, y down. Default [10, 10]." } })),
+            &["doc"],
+        )),
         t("layer_set", "Show or hide a layer", "Show or hide a layer (optional content group), as the Layers panel's eye icon does. layer is its name as doc_info lists it (every layer with that name) or its 1-based position in that list. A view setting: page_render draws with it, and the file doesn't change. Returns every layer with its visibility.")
             .with(schema(
                 json!({ "doc": doc(), "layer": { "type": ["string", "integer"], "description": "A layer name, or a 1-based position in doc_info's layers." }, "visible": { "type": "boolean" } }),
@@ -1136,7 +1156,6 @@ pub fn tools() -> Vec<ToolDef> {
                 &["doc", "mode"],
             )),
         t("comments_summarize", "Summarize comments", "Make a PDF summarising every comment (number, author, type, date, text, replies), sorted by page, author, date or type.")
-            .cmd("comment.summarize")
             .with(schema(
                 json!({ "doc": doc(), "sort": { "type": "string", "enum": ["page", "author", "date", "type"] }, "out": save_out, "open": open }),
                 &["doc"],
@@ -1661,7 +1680,7 @@ pub fn tools() -> Vec<ToolDef> {
                 }),
                 &["doc", "folder"],
             )),
-        t("doc_export_paper", "Save a Paper copy", "Write a copy of the document whose text is set again for reading: its own typeface, sizes, spacing, margins and colours, every page keeping the text it has. The colours are those of view_reading_colors. template takes face (a font family of this computer, or \"@serif\"; empty for Inter), line (1–2.5), word, paragraph and indent (hundredths of the size), margins ([top, right, bottom, left] in points, or null for the book's own), and for each part of the page (title, heading, subheading, body, note, header, footer, page_number) an object of face, size (hundredths of the book's text size), color ([r, g, b]), bold, italic, align (book, left, center, right, justify) and hidden; what is left out keeps its default. Pages of columns, formulas, scans or text over drawings keep their layout and take only the colours. missing_fonts lists typefaces that could not be used, or whose licence keeps them out of a file. The document itself doesn't change.")
+        t("doc_export_paper", "Save a Paper copy", "Write a copy of the document whose text is restyled for reading. No word moves to another line, column or page; larger type makes a larger page. The colours are those of view_reading_colors. template takes, for all text: face (a font family of this computer, \"@book\" for the nearest to the book's own, \"@serif\", \"@old-style\", \"@news\", \"@slab\", \"@humanist\", \"@clear\" or \"@typewriter\"; empty for Inter), scale and leading (per cent of the book's), weight (300–900, 0 for the book's), italic, letter, word and paragraph (room added, in hundredths of the size), indent (or null), margins ([top, right, bottom, left] in points, or null for the book's own), facing (inner and outer margins), page ([width, height] in points, or null), fit (grow or keep), keep_colors, link_color, link_underline, drop_cap (lines), ornament, number, number_place, number_all and header_text. Each part of the page (title, heading, subheading, body, quote, list, caption, table, code, contents, note, header, footer, page_number) takes an object of face, scale, weight, italic, underline, case, color ([r, g, b]), align, letter, word, leading, before, after, inset, background, border, border_color and hidden; what is left out keeps its default. Formulas keep the book's own drawing; scans, turned pages and text over pictures take only the colours. missing_fonts lists typefaces that could not be used, or whose licence keeps them out of a file. The document itself doesn't change.")
             .with(schema(json!({ "doc": doc(), "path": { "type": "string" }, "template": { "type": "object" } }), &["doc", "path"])),
         t("doc_export_text", "Export text", "Write the reading-order text of pages to a .txt file (pages separated by form feeds).")
             .cmd("export.text")

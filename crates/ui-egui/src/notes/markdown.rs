@@ -6,6 +6,8 @@
 
 use std::ops::Range;
 
+use super::style::NoteAlign;
+
 /// What a part of the source is, for its look.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct Look {
@@ -29,8 +31,12 @@ pub struct Look {
     pub color: Option<[u8; 3]>,
     /// `<mark style="background:#rrggbb">`: the colour behind the text.
     pub back: Option<[u8; 3]>,
+    /// `<span style="font-size:1.4em">`: hundredths of the size its block has.
+    pub size: Option<u16>,
     /// `$x$`: a formula in the line.
     pub math: bool,
+    /// A mark that is a tag of colour, size or alignment, which never shows.
+    pub tag: bool,
 }
 
 /// One styled stretch of the source, by byte range.
@@ -263,6 +269,14 @@ fn inline_spans(text: &str, at: usize, base: Look, out: &mut Vec<Span>) {
             plain = i;
             continue;
         }
+        // Where a block stands and how large it is, in a comment behind it.
+        if let Some((comment, _)) = rest.starts_with("<!--").then(|| super::frame::comment(rest)).flatten().filter(|(at, _)| at.start == 0) {
+            flush(plain, i, out);
+            out.push(Span { range: at + i..at + i + comment.end, look: Look { mark: true, tag: true, ..base } });
+            i += comment.end;
+            plain = i;
+            continue;
+        }
         // $x$: a formula, not two prices ("$5 and $6").
         if let Some(inner) = math_at(rest) {
             flush(plain, i, out);
@@ -314,15 +328,21 @@ fn inline_spans(text: &str, at: usize, base: Look, out: &mut Vec<Span>) {
             plain = i;
             continue;
         }
-        // <span style="color:#rrggbb">text</span> and <mark style="background:#rrggbb">text</mark>.
-        if let Some(tint) = tint_at(rest) {
+        // <span style="color:#rrggbb">text</span> and the other tags of a style.
+        if let Some(tag) = tag_at(rest) {
             flush(plain, i, out);
-            out.push(Span { range: at + i..at + i + tint.open, look: mark });
-            let look = if tint.behind { Look { back: Some(tint.color), ..base } } else { Look { color: Some(tint.color), ..base } };
-            inline_spans(&rest[tint.open..tint.open + tint.inner], at + i + tint.open, look, out);
-            let close = tint.open + tint.inner;
-            out.push(Span { range: at + i + close..at + i + close + tint.close, look: mark });
-            i += close + tint.close;
+            let hidden = Look { mark: true, tag: true, ..base };
+            out.push(Span { range: at + i..at + i + tag.open, look: hidden });
+            let look = match tag.gives {
+                Gives::Color(color) => Look { color: Some(color), ..base },
+                Gives::Back(back) => Look { back: Some(back), ..base },
+                Gives::Size(size) => Look { size: Some(scaled(base.size, size)), ..base },
+                Gives::Align(_) => base,
+            };
+            inline_spans(&rest[tag.open..tag.open + tag.inner], at + i + tag.open, look, out);
+            let close = tag.open + tag.inner;
+            out.push(Span { range: at + i + close..at + i + close + tag.close, look: hidden });
+            i += close + tag.close;
             plain = i;
             continue;
         }
@@ -397,7 +417,7 @@ fn math_at(text: &str) -> Option<usize> {
     if after.starts_with(|c: char| c.is_whitespace() || c == '$') {
         return None;
     }
-    let inner = after.find('$')?;
+    let inner = after.match_indices('$').map(|(at, _)| at).find(|at| after[..*at].bytes().rev().take_while(|b| *b == b'\\').count() % 2 == 0)?;
     let next = after[inner + 1..].chars().next();
     (inner > 0 && !after[..inner].ends_with(char::is_whitespace) && !after[..inner].contains('\n') && !next.is_some_and(|c| c.is_ascii_digit()))
         .then_some(inner)
@@ -437,31 +457,285 @@ pub(super) fn bare_link(text: &str) -> Option<usize> {
     tag[..end].contains(char::is_alphabetic).then_some(end + 1)
 }
 
-/// Coloured text: the colour, whether it goes behind the text, and the lengths of the opening tag, the text and the closing
-/// tag.
-struct Tint {
-    color: [u8; 3],
-    behind: bool,
+/// What a tag of the note gives the text in it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Gives {
+    Color([u8; 3]),
+    Back([u8; 3]),
+    /// Hundredths of the size around it.
+    Size(u16),
+    Align(NoteAlign),
+}
+
+impl Gives {
+    fn is_colour(self) -> bool {
+        matches!(self, Gives::Color(_) | Gives::Back(_))
+    }
+}
+
+/// A tag, and the lengths of its opening, of the text in it and of its closing.
+struct Tag {
+    gives: Gives,
     open: usize,
     inner: usize,
     close: usize,
 }
 
-/// `<span style="color:#rrggbb">`, or a `span` or `mark` with `background:#rrggbb`, at the start of `text`.
-fn tint_at(text: &str) -> Option<Tint> {
-    let (tag, close) = [("<span style=\"", "</span>"), ("<mark style=\"", "</mark>")].into_iter().find(|(tag, _)| text.starts_with(tag))?;
+/// `size` hundredths of a text that is `around` hundredths of its block's size.
+fn scaled(around: Option<u16>, size: u16) -> u16 {
+    (u32::from(around.unwrap_or(100)) * u32::from(size) / 100).clamp(10, 1000) as u16
+}
+
+const TAGS: [(&str, &str, &str); 2] = [("<span style=\"", "<span", "</span>"), ("<mark style=\"", "<mark", "</mark>")];
+
+/// What the opening tag at the start of `text` gives, and its length.
+fn tag_head(text: &str) -> Option<(Gives, usize)> {
+    let (tag, ..) = TAGS.into_iter().find(|(tag, ..)| text.starts_with(tag))?;
     let end = text.find('>')?;
-    let style = text.get(tag.len()..end)?.strip_suffix('"')?.trim().trim_end_matches(';');
-    let (property, value) = style.split_once(':')?;
-    let behind = match property.trim() {
-        "color" => false,
-        "background" | "background-color" => true,
-        _ => return None,
+    let style = text.get(tag.len()..end)?.strip_suffix('"')?;
+    let gives = style.split(';').find_map(|one| {
+        let (property, value) = one.split_once(':')?;
+        let value = value.trim();
+        // A colour may carry its opacity as two more digits, which the note keeps and the editor leaves out.
+        let color = || parse_hex(value.get(..7)?);
+        match property.trim() {
+            "color" => color().map(Gives::Color),
+            "background" | "background-color" => color().map(Gives::Back),
+            "font-size" => {
+                // 16 pixels are the usual size of a page's text.
+                let (number, usual) = value.strip_suffix("em").map(|n| (n, 1.0)).or_else(|| value.strip_suffix("px").map(|n| (n, 16.0)))?;
+                let size = number.trim().parse::<f32>().ok().filter(|n| n.is_finite())? / usual;
+                Some(Gives::Size((size.clamp(0.1, 10.0) * 100.0).round() as u16))
+            }
+            "text-align" => Some(Gives::Align(match value {
+                "left" => NoteAlign::Left,
+                "center" => NoteAlign::Center,
+                "right" => NoteAlign::Right,
+                "justify" => NoteAlign::Justify,
+                _ => return None,
+            })),
+            _ => None,
+        }
+    })?;
+    Some((gives, end + 1))
+}
+
+/// The tag at the start of `text`, closed on the same line.
+fn tag_at(text: &str) -> Option<Tag> {
+    let text = text.split('\n').next()?;
+    let (gives, open) = tag_head(text)?;
+    let (_, name, close) = TAGS.into_iter().find(|(tag, ..)| text.starts_with(tag))?;
+    // Its own closing, not that of one inside it.
+    let (mut depth, mut at) = (1usize, open);
+    loop {
+        let next = at + text[at..].find('<')?;
+        if text[next..].starts_with(close) {
+            depth -= 1;
+            if depth == 0 {
+                return Some(Tag { gives, open, inner: next - open, close: close.len() });
+            }
+        } else if text[next..].starts_with(name) {
+            depth += 1;
+        }
+        at = next + 1;
+    }
+}
+
+/// The alignment a line has of its own, and where its words start and end.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) struct Aligned {
+    pub align: NoteAlign,
+    /// Where its tag starts.
+    pub from: usize,
+    pub start: usize,
+    pub end: usize,
+}
+
+/// The alignment of `line`, whose tag is around all of its words.
+pub(super) fn aligned(line: &str) -> Option<Aligned> {
+    let from = own_marks(line);
+    let tag = tag_at(&line[from..])?;
+    let Gives::Align(align) = tag.gives else { return None };
+    let (start, end) = (from + tag.open, from + tag.open + tag.inner);
+    (end + tag.close == line.len()).then_some(Aligned { align, from, start, end })
+}
+
+/// Where the words of `line` start and end: past its own marks and the tag of its alignment.
+pub(super) fn words_in(line: &str) -> Range<usize> {
+    aligned(line).map_or_else(|| own_marks(line)..line.len(), |a| a.start..a.end)
+}
+
+/// The bytes of `line` before its words: its marks, and for the first line of a box all that is before its title.
+fn own_marks(line: &str) -> usize {
+    let marks = match classify(line) {
+        Line::Callout => super::blocks::callout_head(line).map_or(line.len(), |head| head.title.start),
+        _ => line_marks(line),
     };
-    // A colour may carry its opacity as two more digits, which the note keeps and the editor leaves out.
-    let color = parse_hex(value.trim().get(..7)?)?;
-    let inner = text[end + 1..].find(close)?;
-    Some(Tint { color, behind, open: end + 1, inner, close: close.len() })
+    marks.min(line.len())
+}
+
+/// The tags in `line`, each with where it starts.
+fn tags(line: &str) -> Vec<(usize, Tag)> {
+    line.match_indices('<').filter_map(|(at, _)| Some((at, tag_at(&line[at..])?))).collect()
+}
+
+/// Where the tags that never show are in `line`.
+pub(super) fn hidden_tags(line: &str) -> Vec<Range<usize>> {
+    let mut out: Vec<_> = tags(line).iter().flat_map(|(at, t)| [*at..at + t.open, at + t.open + t.inner..at + t.open + t.inner + t.close]).collect();
+    out.extend(super::frame::comment(line).map(|(at, _)| at));
+    out.sort_by_key(|r| r.start);
+    out
+}
+
+/// `text` without `cuts`, and the selection `from`..`to` (bytes) where it is then.
+fn without(text: &str, mut cuts: Vec<Range<usize>>, from: usize, to: usize) -> Edited {
+    cuts.sort_by_key(|c| c.start);
+    let moved = |at: usize| at - cuts.iter().map(|c| c.end.min(at).saturating_sub(c.start)).sum::<usize>();
+    let mut out = String::with_capacity(text.len());
+    let mut done = 0;
+    for cut in &cuts {
+        out.push_str(&text[done..cut.start]);
+        done = cut.end;
+    }
+    out.push_str(&text[done..]);
+    edited(out, moved(from), moved(to))
+}
+
+/// `text` without the tags an edit left half of, or put where they mean nothing; `None` when all are whole.
+pub(super) fn mended(text: &str, caret: usize) -> Option<Edited> {
+    let mut cuts: Vec<Range<usize>> = Vec::new();
+    let mut start = 0;
+    for (line, kind) in text.split('\n').zip(lines(text)) {
+        let first = start;
+        start += line.len() + 1;
+        if matches!(kind, Line::Code | Line::Fence) || !line.contains("</") && !line.contains(" style=") {
+            continue;
+        }
+        // The tags open so far: which kind, where, and whether it is one of the note's.
+        let mut open: Vec<(&str, Range<usize>, Option<Gives>)> = Vec::new();
+        for (at, _) in line.match_indices('<') {
+            let rest = &line[at..];
+            if let Some((_, name, _)) = TAGS.into_iter().find(|(_, name, _)| rest.starts_with(name)) {
+                let head = tag_head(rest);
+                open.push((name, at..at + head.map_or(0, |(_, len)| len), head.map(|(gives, _)| gives)));
+            } else if let Some((_, name, close)) = TAGS.into_iter().find(|(.., close)| rest.starts_with(close)) {
+                let end = at..at + close.len();
+                match open.iter().rposition(|(of, ..)| *of == name) {
+                    Some(n) => {
+                        let (_, head, gives) = open.remove(n);
+                        let whole = head.start == line_marks(line) && end.end == line.len();
+                        if matches!(gives, Some(Gives::Align(_))) && !whole {
+                            cuts.extend([first + head.start..first + head.end, first + end.start..first + end.end]);
+                        }
+                    }
+                    None => cuts.push(first + end.start..first + end.end),
+                }
+            }
+        }
+        cuts.extend(open.into_iter().filter(|(.., gives)| gives.is_some()).map(|(_, head, _)| first + head.start..first + head.end));
+    }
+    let at = byte_of(text, caret);
+    (!cuts.is_empty()).then(|| without(text, cuts, at, at))
+}
+
+/// Enter at char `caret` inside tags of its line: they end with the first line and start again on the next. `mark` is what the
+/// next line starts with.
+pub(super) fn split_tags(text: &str, caret: usize, mark: &str) -> Option<Edited> {
+    let mut at = byte_of(text, caret);
+    let line = line_around(text, at);
+    let source = &text[line.clone()];
+    let mut around: Vec<_> =
+        tags(source).into_iter().filter(|(from, t)| (from + t.open..=from + t.open + t.inner).contains(&(at - line.start))).collect();
+    // What is coloured or sized up to the caret stays behind.
+    while let Some((from, tag)) = around.last()
+        && !matches!(tag.gives, Gives::Align(_))
+        && line.start + from + tag.open + tag.inner == at
+    {
+        at += tag.close;
+        around.pop();
+    }
+    if around.is_empty() && at == byte_of(text, caret) {
+        return None;
+    }
+    let closes: String = around.iter().rev().map(|(from, t)| &source[from + t.open + t.inner..from + t.open + t.inner + t.close]).collect();
+    let opens: String = around.iter().map(|(from, t)| &source[*from..from + t.open]).collect();
+    let piece = format!("{closes}\n{mark}{opens}");
+    let mut out = text.to_owned();
+    out.insert_str(at, &piece);
+    Some(edited(out, at + piece.len(), at + piece.len()))
+}
+
+/// The lines the selection `anchor`..`caret` (chars) touches.
+fn lines_of(text: &str, anchor: usize, caret: usize) -> Vec<Range<usize>> {
+    let (from, to) = (byte_of(text, anchor.min(caret)), byte_of(text, anchor.max(caret)));
+    let mut start = line_around(text, from).start;
+    let mut out = Vec::new();
+    loop {
+        let line = line_around(text, start);
+        let end = line.end;
+        out.push(line);
+        if end >= to || end >= text.len() {
+            return out;
+        }
+        start = end + 1;
+    }
+}
+
+/// Changes each line of the selection as `change` says (its new text, and where its words start in it); the selection stays on
+/// the same words.
+fn each_line(text: &str, anchor: usize, caret: usize, mut change: impl FnMut(&str) -> Option<(String, usize)>) -> Edited {
+    let mut places = [byte_of(text, anchor), byte_of(text, caret)];
+    let mut out = text.to_owned();
+    for line in lines_of(text, anchor, caret).into_iter().rev() {
+        let source = &text[line.clone()];
+        let Some((new, words)) = change(source) else { continue };
+        let was = words_in(source);
+        for place in &mut places {
+            if (line.start..=line.end).contains(place) {
+                *place = line.start + words + (*place - line.start).clamp(was.start, was.end) - was.start;
+            } else if *place > line.end {
+                *place = *place + new.len() - source.len();
+            }
+        }
+        out.replace_range(line, &new);
+    }
+    edited(out, places[0], places[1])
+}
+
+/// Aligns the lines of the selection, or takes their own alignment off.
+pub fn align(text: &str, anchor: usize, caret: usize, to: Option<NoteAlign>) -> Edited {
+    let one = lines_of(text, anchor, caret).len() == 1;
+    each_line(text, anchor, caret, |line| {
+        let fits = match classify(line) {
+            Line::Blank => one,
+            Line::Rule | Line::TableRow | Line::Fence | Line::Code => false,
+            // A box without a title has nothing there to align.
+            Line::Callout => !line[own_marks(line)..].trim().is_empty(),
+            _ => true,
+        };
+        if !fits {
+            return None;
+        }
+        let (marks, words) = (&line[..own_marks(line)], &line[words_in(line)]);
+        let name = match to {
+            None => return Some((format!("{marks}{words}"), marks.len())),
+            Some(NoteAlign::Left) => "left",
+            Some(NoteAlign::Center) => "center",
+            Some(NoteAlign::Right) => "right",
+            Some(NoteAlign::Justify) => "justify",
+        };
+        // A block of its own inside the line: other apps that read Markdown align it too, and keep reading what is in it.
+        let open = format!("<span style=\"display:block;text-align:{name}\">");
+        Some((format!("{marks}{open}{words}</span>"), marks.len() + open.len()))
+    })
+}
+
+/// How the text at byte `at` of `line` looks: as what is before it.
+pub(super) fn look_at(line: &str, at: usize) -> Look {
+    let spans = spans(line);
+    let words = |s: &&Span| !s.look.mark && !s.range.is_empty();
+    let on = spans.iter().filter(words).rfind(|s| s.range.start < at && at <= s.range.end);
+    on.or_else(|| spans.iter().filter(words).find(|s| s.range.contains(&at))).map(|s| s.look).unwrap_or_default()
 }
 
 /// `#rrggbb` as a colour.
@@ -489,17 +763,26 @@ pub enum Block {
     Code,
     Table,
     Divider,
+    /// The exported note starts a new page here.
+    PageBreak,
     /// A box whose text folds away under its title.
     Toggle,
     Formula,
+    /// An equation among the words of a line.
+    InlineFormula,
+    /// A picture of this computer, copied beside the note.
     Picture,
+    /// A picture at an address.
+    PictureLink,
     Video,
     YouTube,
+    /// A page at an address, shown in the note.
+    Embed,
     Html,
 }
 
 impl Block {
-    pub const ALL: [Block; 18] = [
+    pub const ALL: [Block; 22] = [
         Block::Text,
         Block::Heading1,
         Block::Heading2,
@@ -513,10 +796,14 @@ impl Block {
         Block::Code,
         Block::Table,
         Block::Divider,
+        Block::PageBreak,
         Block::Formula,
+        Block::InlineFormula,
         Block::Picture,
+        Block::PictureLink,
         Block::Video,
         Block::YouTube,
+        Block::Embed,
         Block::Html,
     ];
 
@@ -535,11 +822,15 @@ impl Block {
             Block::Code => "Code block",
             Block::Table => "Table",
             Block::Divider => "Divider",
+            Block::PageBreak => "Page break",
             Block::Toggle => "Foldable box",
-            Block::Formula => "Formula",
-            Block::Picture => "Picture",
-            Block::Video => "Video",
+            Block::Formula => "Block equation",
+            Block::InlineFormula => "Inline equation",
+            Block::Picture => "Picture from this computer",
+            Block::PictureLink => "Picture from a link",
+            Block::Video => "Video from this computer",
             Block::YouTube => "YouTube video",
+            Block::Embed => "Embed a link",
             Block::Html => "Interactive HTML",
         }
     }
@@ -559,11 +850,15 @@ impl Block {
             Block::Code => "code",
             Block::Table => "table",
             Block::Divider => "divider",
+            Block::PageBreak => "page_break",
             Block::Toggle => "toggle",
             Block::Formula => "formula",
+            Block::InlineFormula => "inline_formula",
             Block::Picture => "picture",
+            Block::PictureLink => "picture_link",
             Block::Video => "video",
             Block::YouTube => "youtube",
+            Block::Embed => "embed",
             Block::Html => "html",
         }
     }
@@ -586,8 +881,12 @@ impl Block {
             Block::Code => "square-terminal",
             Block::Table => "rows-3",
             Block::Divider => "minus",
+            Block::PageBreak => "file-plus-2",
             Block::Formula => "fx",
+            Block::InlineFormula => "text_superscript",
             Block::Picture => "image-plus",
+            Block::PictureLink => "image",
+            Block::Embed => "globe",
             Block::Video | Block::YouTube => "film",
             Block::Html => "code-xml",
         }
@@ -608,10 +907,12 @@ impl Block {
             Block::Code => ("```\n\n```", 4),
             Block::Table => ("| Column 1 | Column 2 |\n| --- | --- |\n|  |  |", 41),
             Block::Divider => ("---\n", 4),
+            Block::PageBreak => ("<div style=\"page-break-after: always;\"></div>\n", 46),
             Block::Toggle => ("> [!note]- \n> ", 11),
             Block::Formula => ("$$\n\n$$", 3),
-            Block::Picture | Block::Video => ("![]()", 4),
-            Block::YouTube => ("![]()", 4),
+            Block::InlineFormula => ("$x$", 2),
+            Block::Picture | Block::PictureLink | Block::Video | Block::YouTube => ("![]()", 4),
+            Block::Embed => ("<iframe src=\"\"></iframe>", 13),
             Block::Html => ("```html live\n\n```", 13),
         }
     }
@@ -658,6 +959,11 @@ pub fn insert_block(text: &str, caret: usize, replace: Option<Range<usize>>, blo
         text.replace_range(start..end, "");
         at = start;
     }
+    if block == Block::InlineFormula {
+        // It goes among the words, its first letter chosen to be typed over.
+        text.insert_str(at, block.text().0);
+        return edited(text, at + 1, at + 2);
+    }
     let line = line_around(&text, at);
     let (insert, caret_in) = block.text();
     let (start, prefix) = if text[line.clone()].trim().is_empty() {
@@ -681,10 +987,14 @@ pub enum Wrap {
     Strike,
     Highlight,
     Code,
+    /// An equation, written in LaTeX.
+    Math,
     /// The text's colour.
     Color([u8; 3]),
     /// The colour behind the text.
     Back([u8; 3]),
+    /// The text's size, in hundredths of the size its block has.
+    Size(u16),
     /// A link: the selection becomes its text.
     Link,
 }
@@ -698,34 +1008,139 @@ impl Wrap {
             Wrap::Strike => ("~~".into(), "~~".into()),
             Wrap::Highlight => ("==".into(), "==".into()),
             Wrap::Code => ("`".into(), "`".into()),
+            Wrap::Math => ("$".into(), "$".into()),
             Wrap::Color([r, g, b]) => (format!("<span style=\"color:#{r:02x}{g:02x}{b:02x}\">"), "</span>".into()),
             Wrap::Back([r, g, b]) => (format!("<mark style=\"background:#{r:02x}{g:02x}{b:02x}\">"), "</mark>".into()),
+            Wrap::Size(size) => (format!("<span style=\"font-size:{}em\">", f32::from(size) / 100.0), "</span>".into()),
             Wrap::Link => ("[".into(), "](https://)".into()),
         }
     }
 }
 
-/// `wrap` applied to the selection `anchor`..`caret` (chars) of `text`: the marks put around it, or taken off when
-/// they already wrap it. An empty selection gets the marks with the caret between them.
+/// `wrap` applied to the selection `anchor`..`caret` (chars) of `text`: the marks put around the words of each of its lines, or
+/// taken off when they already wrap them all. An empty selection gets the marks with the caret between them.
 pub fn wrap(text: &str, anchor: usize, caret: usize, wrap: Wrap) -> Edited {
-    let (open, close) = wrap.marks();
     let (from, to) = (byte_of(text, anchor.min(caret)), byte_of(text, anchor.max(caret)));
-    let before = &text[..from];
-    let after = &text[to..];
-    if !matches!(wrap, Wrap::Link | Wrap::Color(_) | Wrap::Back(_)) && before.ends_with(open.as_str()) && after.starts_with(close.as_str()) {
-        let mut out = String::with_capacity(text.len());
-        out.push_str(&before[..before.len() - open.len()]);
-        out.push_str(&text[from..to]);
-        out.push_str(&after[close.len()..]);
-        return edited(out, from - open.len(), to - open.len());
+    let mut pieces = if wrap == Wrap::Link { Vec::new() } else { words_of_lines(text, from, to) };
+    if wrap == Wrap::Math && from == to {
+        return insert_block(text, caret, None, Block::InlineFormula);
     }
-    let out = format!("{before}{open}{}{close}{after}", &text[from..to]);
-    if wrap == Wrap::Link {
-        // The caret goes to the address, ready to type over "https://".
-        let target = to + open.len() + 2;
-        return edited(out, target, target + "https://".len());
+    if pieces.is_empty() {
+        let (open, close) = wrap.marks();
+        let out = format!("{}{open}{}{close}{}", &text[..from], &text[from..to], &text[to..]);
+        if wrap == Wrap::Link {
+            // The caret goes to the address, ready to type over "https://".
+            let target = to + open.len() + 2;
+            return edited(out, target, target + "https://".len());
+        }
+        return edited(out, from + open.len(), to + open.len());
     }
-    edited(out, from + open.len(), to + open.len())
+    let tagged = matches!(wrap, Wrap::Color(_) | Wrap::Back(_) | Wrap::Size(_));
+    let (open, close) = wrap.marks();
+    // Whether the marks are right around a piece already.
+    let around = |p: &Range<usize>| {
+        let stars = |at: usize| {
+            let star = |c: &char| *c == '*';
+            text[..at].chars().rev().take_while(star).count() + text[at..].chars().take_while(star).count()
+        };
+        // One star of two is no italics.
+        let single = wrap != Wrap::Italic || stars(p.start) % 2 == 1 && stars(p.end) % 2 == 1;
+        single && text[..p.start].ends_with(open.as_str()) && text[p.end..].starts_with(close.as_str())
+    };
+    if !tagged {
+        // A selection that takes in the marks at its ends is of the words between them.
+        for piece in &mut pieces {
+            let words = &text[piece.clone()];
+            let start = piece.start + if words.starts_with(open.as_str()) { open.len() } else { 0 };
+            let end = piece.end - if words.ends_with(close.as_str()) { close.len() } else { 0 };
+            if let Some(inner) = [start..end, start..piece.end, piece.start..end].into_iter().find(|p| p.start < p.end && around(p)) {
+                *piece = inner;
+            }
+        }
+    }
+    let off = !tagged && pieces.iter().all(around);
+    let mut out = text.to_owned();
+    let (mut first, mut last) = (0, 0);
+    for (nth, piece) in pieces.iter().enumerate().rev() {
+        let (range, new, lead) = if tagged {
+            retagged(text, piece.clone(), wrap)
+        } else if off {
+            (piece.start - open.len()..piece.end + close.len(), text[piece.clone()].to_owned(), 0)
+        } else if around(piece) {
+            (piece.clone(), text[piece.clone()].to_owned(), 0)
+        } else {
+            (piece.clone(), format!("{open}{}{close}", &text[piece.clone()]), open.len())
+        };
+        let trail = if lead > 0 { close.len() } else { 0 };
+        if nth + 1 == pieces.len() {
+            last = range.start + new.len() - trail;
+        } else {
+            last = last + new.len() - range.len();
+        }
+        first = range.start + lead;
+        out.replace_range(range, &new);
+    }
+    if anchor <= caret { edited(out, first, last) } else { edited(out, last, first) }
+}
+
+/// The words of each line in `from`..`to`, without the marks of the lines and the spaces at their ends.
+fn words_of_lines(text: &str, from: usize, to: usize) -> Vec<Range<usize>> {
+    let mut out = Vec::new();
+    let mut start = 0;
+    for (line, kind) in text.split('\n').zip(lines(text)) {
+        let first = start;
+        start += line.len() + 1;
+        if start <= from || first >= to || matches!(kind, Line::Fence | Line::Code | Line::Rule | Line::TableRow) {
+            continue;
+        }
+        let words = words_in(line);
+        let (a, b) = ((first + words.start).max(from), (first + words.end).min(to));
+        let Some(piece) = text.get(a..b.max(a)) else { continue };
+        let (a, b) = (a + piece.len() - piece.trim_start().len(), b - (piece.len() - piece.trim_end().len()).min(b - a));
+        if a < b {
+            out.push(a..b);
+        }
+    }
+    // A selection of part of a table or of code is taken as it is.
+    out
+}
+
+/// `piece` of `text` in the colour or size `wrap`, in place of those it has: the stretch it takes the place of, its new text, and
+/// how long the tag before its words is.
+fn retagged(text: &str, piece: Range<usize>, wrap: Wrap) -> (Range<usize>, String, usize) {
+    let same =
+        |gives: Gives| matches!((wrap, gives), (Wrap::Color(_), Gives::Color(_)) | (Wrap::Back(_), Gives::Back(_)) | (Wrap::Size(_), Gives::Size(_)));
+    let line = line_around(text, piece.start);
+    let all: Vec<_> = tags(&text[line.clone()]).into_iter().filter(|(_, t)| same(t.gives)).map(|(at, t)| (line.start + at, t)).collect();
+    let mut range = piece;
+    // A tag around these words alone goes with them.
+    while let Some((at, tag)) = all.iter().find(|(at, t)| at + t.open == range.start && at + t.open + t.inner == range.end) {
+        range = *at..at + tag.open + tag.inner + tag.close;
+    }
+    let inside = all.iter().filter(|(at, t)| *at >= range.start && at + t.open + t.inner + t.close <= range.end);
+    let cuts: Vec<_> = inside
+        .flat_map(|(at, t)| {
+            let end = at + t.open + t.inner;
+            [at - range.start..at + t.open - range.start, end - range.start..end + t.close - range.start]
+        })
+        .collect();
+    let words = without(&text[range.clone()], cuts, 0, 0).text;
+    let wrap = match wrap {
+        Wrap::Size(size) => {
+            // Its size goes by the size around it.
+            let around = all.iter().filter(|(at, t)| at + t.open <= range.start && range.end <= at + t.open + t.inner);
+            let around = around.fold(100, |n, (_, t)| if let Gives::Size(size) = t.gives { scaled(Some(n), size) } else { n });
+            let size = (u32::from(size) * 100 / u32::from(around.max(1))).clamp(10, 1000) as u16;
+            if size == 100 {
+                return (range, words, 0);
+            }
+            Wrap::Size(size)
+        }
+        other => other,
+    };
+    let (open, close) = wrap.marks();
+    let lead = open.len();
+    (range, format!("{open}{words}{close}"), lead)
 }
 
 /// The selection `anchor`..`caret` (chars) of `text` without the colours put on it: the ones it lies in, and the ones inside it.
@@ -733,24 +1148,15 @@ pub fn untinted(text: &str, anchor: usize, caret: usize) -> Edited {
     let (from, to) = (byte_of(text, anchor.min(caret)), byte_of(text, anchor.max(caret)));
     let mut cuts: Vec<Range<usize>> = Vec::new();
     for (at, _) in text.match_indices('<') {
-        let Some(tint) = tint_at(&text[at..]) else { continue };
-        let inner = at + tint.open..at + tint.open + tint.inner;
-        let end = inner.end + tint.close;
+        let Some(tag) = tag_at(&text[at..]).filter(|t| t.gives.is_colour()) else { continue };
+        let inner = at + tag.open..at + tag.open + tag.inner;
+        let end = inner.end + tag.close;
         if (inner.start <= from && to <= inner.end) || (from <= at && end <= to) {
             cuts.push(at..inner.start);
             cuts.push(inner.end..end);
         }
     }
-    cuts.sort_by_key(|c| c.start);
-    let moved = |at: usize| at - cuts.iter().map(|c| c.end.min(at).saturating_sub(c.start)).sum::<usize>();
-    let mut out = String::with_capacity(text.len());
-    let mut done = 0;
-    for cut in &cuts {
-        out.push_str(&text[done..cut.start]);
-        done = cut.end;
-    }
-    out.push_str(&text[done..]);
-    edited(out, moved(from), moved(to))
+    without(text, cuts, from, to)
 }
 
 /// What a link in the text leads to.
@@ -791,25 +1197,34 @@ pub fn link_under(text: &str, at: usize) -> Option<LinkTo> {
     None
 }
 
-/// `line` put at the start of the caret's line in place of its list or heading marks, or the marks taken off when the
-/// line already starts with them: the toolbar's heading and list buttons.
-pub fn toggle_line(text: &str, caret: usize, block: Block) -> Edited {
-    let at = byte_of(text, caret);
-    let line = line_around(text, at);
-    let current = &text[line.clone()];
-    let marks_len = line_marks(current);
+/// `block` put at the start of each line of the selection in place of its list or heading marks, or the marks taken off when all
+/// of them have it: the toolbar's heading and list buttons.
+pub fn toggle_line(text: &str, anchor: usize, caret: usize, block: Block) -> Edited {
     let (insert, _) = block.text();
-    let single_line = !insert.contains('\n');
-    if !single_line {
+    if insert.contains('\n') || block == Block::InlineFormula {
         return insert_block(text, caret, None, block);
     }
-    let same = &current[..marks_len] == insert;
-    let mut out = text.to_owned();
-    let new_marks = if same { "" } else { insert };
-    out.replace_range(line.start..line.start + marks_len, new_marks);
-    let shift = new_marks.len() as isize - marks_len as isize;
-    let caret_byte = (at as isize + shift).max((line.start + new_marks.len()) as isize) as usize;
-    edited(out, caret_byte, caret_byte)
+    let lines = lines_of(text, anchor, caret);
+    let several = lines.len() > 1;
+    let alike = |line: &str| std::mem::discriminant(&classify(line)) == std::mem::discriminant(&classify(&format!("{insert}x")));
+    let same = |line: &str| alike(line) && (!matches!(classify(line), Line::Heading(_)) || line.trim_start().starts_with(insert));
+    let skipped = |line: &str| several && line.trim().is_empty();
+    let off = lines.iter().map(|l| &text[l.clone()]).filter(|l| !skipped(l)).all(same);
+    let mut left = lines.iter().filter(|l| !skipped(&text[(*l).clone()])).count();
+    each_line(text, anchor, caret, |line| {
+        if skipped(line) {
+            return None;
+        }
+        // The lines come from the last to the first.
+        let marks = match block {
+            _ if off => String::new(),
+            Block::Numbers => format!("{left}. "),
+            _ => insert.to_owned(),
+        };
+        left = left.saturating_sub(1);
+        let own = line_marks(line).min(line.len());
+        Some((format!("{marks}{}", &line[own..]), marks.len() + words_in(line).start - own))
+    })
 }
 
 /// The bytes of a line's own marks: its heading hashes, bullet, number, task box or quote bar.
@@ -885,7 +1300,10 @@ pub fn slash_query(text: &str, caret: usize) -> Option<(Range<usize>, String)> {
 /// The blocks whose label (or id) holds `query`, ignoring case: the "/" menu's rows.
 pub fn matching_blocks(query: &str, label: impl Fn(Block) -> String) -> Vec<Block> {
     let query = query.to_lowercase();
-    Block::ALL.into_iter().filter(|b| query.is_empty() || label(*b).to_lowercase().contains(&query) || b.id().contains(&query)).collect()
+    // What an equation is asked for as, too.
+    let maths = |b: Block| matches!(b, Block::Formula | Block::InlineFormula) && ["latex", "math"].iter().any(|word| word.starts_with(&query));
+    let named = |b: Block| label(b).to_lowercase().contains(&query) || b.id().contains(&query) || maths(b);
+    Block::ALL.into_iter().filter(|b| query.is_empty() || named(*b)).collect()
 }
 
 /// `text` with task `line` (0-based) checked or unchecked: the reading view's check boxes.
@@ -1017,9 +1435,9 @@ mod tests {
 
     #[test]
     fn heading_and_list_buttons_replace_the_line_marks() {
-        assert_eq!(toggle_line("- item", 3, Block::Heading1).text, "# item");
-        assert_eq!(toggle_line("# item", 3, Block::Heading1).text, "item");
-        assert_eq!(toggle_line("item", 0, Block::Tasks).text, "- [ ] item");
+        assert_eq!(toggle_line("- item", 3, 3, Block::Heading1).text, "# item");
+        assert_eq!(toggle_line("# item", 3, 3, Block::Heading1).text, "item");
+        assert_eq!(toggle_line("item", 0, 0, Block::Tasks).text, "- [ ] item");
     }
 
     #[test]
@@ -1027,5 +1445,46 @@ mod tests {
         assert_eq!(toggle_task("a\n- [ ] b", 1).as_deref(), Some("a\n- [x] b"));
         assert_eq!(toggle_task("- [x] b", 0).as_deref(), Some("- [ ] b"));
         assert!(toggle_task("plain", 0).is_none());
+    }
+
+    /// Formats go around the words of each selected line, never around the marks of a line or a break, and come off again.
+    #[test]
+    fn a_selection_of_several_lines_is_formatted_line_by_line() {
+        let text = "- one\n\n## two ";
+        let bold = wrap(text, 0, text.len(), Wrap::Bold);
+        assert_eq!(bold.text, "- **one**\n\n## **two** ");
+        assert_eq!(wrap(&bold.text, bold.anchor, bold.caret, Wrap::Bold).text, text);
+        let nested = wrap("**word**", 2, 6, Wrap::Italic);
+        assert_eq!(nested.text, "***word***");
+        assert_eq!(wrap(&nested.text, nested.anchor, nested.caret, Wrap::Italic).text, "**word**");
+        let listed = toggle_line("a\n\nb", 0, 4, Block::Numbers);
+        assert_eq!(listed.text, "1. a\n\n2. b");
+        assert_eq!(toggle_line(&listed.text, listed.anchor, listed.caret, Block::Numbers).text, "a\n\nb");
+    }
+
+    /// A new size takes the place of the one words have, and words sized inside sized words come out at the size asked for.
+    #[test]
+    fn a_size_is_the_one_asked_for() {
+        let once = wrap("some words here", 5, 10, Wrap::Size(200));
+        assert_eq!(once.text, "some <span style=\"font-size:2em\">words</span> here");
+        let twice = wrap(&once.text, once.anchor, once.caret, Wrap::Size(150));
+        assert_eq!(twice.text, "some <span style=\"font-size:1.5em\">words</span> here");
+        assert_eq!(wrap(&twice.text, twice.anchor, twice.caret, Wrap::Size(100)).text, "some words here");
+        let part = wrap(&once.text, once.anchor, once.anchor + 2, Wrap::Size(300));
+        let size = spans(&part.text).into_iter().find(|s| &part.text[s.range.clone()] == "wo").and_then(|s| s.look.size);
+        assert_eq!(size, Some(300), "{}", part.text);
+    }
+
+    /// An edit that leaves half of a tag, or joins two aligned lines, leaves no tag in sight.
+    #[test]
+    fn half_a_tag_is_taken_out() {
+        let aligned = align("one\ntwo", 0, 7, Some(NoteAlign::Right));
+        assert!(mended(&aligned.text, 0).is_none(), "whole tags stay");
+        assert_eq!(align(&aligned.text, aligned.anchor, aligned.caret, None).text, "one\ntwo");
+        let joined = aligned.text.replace('\n', "");
+        assert_eq!(mended(&joined, 0).unwrap().text, "onetwo");
+        assert_eq!(mended("a <span style=\"color:#112233\">b", 0).unwrap().text, "a b");
+        assert_eq!(mended("a</span> b\n<div>c</div>", 0).unwrap().text, "a b\n<div>c</div>");
+        assert!(mended("```\n</span>\n```", 0).is_none(), "code is left as it is");
     }
 }

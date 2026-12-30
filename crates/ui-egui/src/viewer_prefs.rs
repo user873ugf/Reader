@@ -4,7 +4,7 @@
 //! window around its first page.
 //!
 //! The hidden interface is the tab's own and is never saved: another tab shows the usual
-//! interface, and the command [`TOGGLE`] (F8) brings it back, so a document can't leave the user
+//! interface, and the command [`TOGGLE`] brings it back, so a document can't leave the user
 //! without the toolbar, menu or panels.
 
 use egui::{Pos2, Rect, Vec2, ViewportCommand, vec2};

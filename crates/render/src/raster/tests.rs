@@ -8570,6 +8570,53 @@ fn reading_colors_map_solid_paints_and_leave_images() {
     assert_eq!(pixel(&on, 150, 55), &[255, 255, 255, 255], "the image's white quadrant stays white");
 }
 
+/// A page that is one image: a scan takes the reading colours, from the paper's own shade to the ink's, with its coloured
+/// parts still coloured; a photograph stays as it is.
+#[test]
+fn reading_colors_reach_a_scanned_page_and_leave_a_photograph() {
+    // Eight by eight: aged paper with a line of ink and one red mark, or bands of strong colours.
+    let picture = |scan: bool| -> String {
+        (0..64)
+            .map(|i| match (scan, i / 8, i % 8) {
+                (true, 3, 1..=6) => "101010",
+                (true, 5, 2) => "C01818",
+                (true, ..) => "E8E0C8",
+                (false, 0..=3, _) => "1850B0",
+                (false, ..) => "207818",
+            })
+            .collect()
+    };
+    let content = "q 80 0 0 80 0 0 cm /Im Do Q";
+    let render = |scan: bool, reading_colors: ReadingColors, tile: Option<Tile>| {
+        let data = picture(scan);
+        let pdf = format!(
+            "%PDF-1.4\n\
+             1 0 obj << /Type /Catalog /Pages 2 0 R >> endobj\n\
+             2 0 obj << /Type /Pages /Kids [3 0 R] /Count 1 >> endobj\n\
+             3 0 obj << /Type /Page /Parent 2 0 R /MediaBox [0 0 80 80] /Contents 4 0 R /Resources << /XObject << /Im 6 0 R >> >> >> endobj\n\
+             4 0 obj << /Length {} >> stream\n{content}\nendstream endobj\n\
+             6 0 obj << /Type /XObject /Subtype /Image /Width 8 /Height 8 /ColorSpace /DeviceRGB /BitsPerComponent 8 /Filter /ASCIIHexDecode /Length {} >> stream\n{data}>\nendstream endobj\n\
+             trailer << /Root 1 0 R >>\n%%EOF",
+            content.len(),
+            data.len() + 1
+        );
+        let mut r = PageRenderer::new(Arc::new(pdf.into_bytes()), RenderConfig { reading_colors, ..Default::default() });
+        let page = r.render(RenderRequest { page: 0, kind: RequestKind::Pixels, tile, scale: 1.0, ..Default::default() });
+        assert!(page.error.is_none(), "{:?}", page.error);
+        page
+    };
+    let pixel = |page: &RenderedPage, x: u32, y: u32| -> [u8; 4] { page.rgba[((y * page.width + x) * 4) as usize..][..4].try_into().unwrap() };
+    let dark = ReadingColors::WHITE_ON_BLACK;
+    let page = render(true, dark, None);
+    let (paper, ink, red) = (pixel(&page, 75, 5), pixel(&page, 45, 35), pixel(&page, 25, 55));
+    assert!(paper[..3].iter().all(|v| *v < 24), "the paper is the background: {paper:?}");
+    assert!(ink[..3].iter().all(|v| *v > 200), "the ink is the text: {ink:?}");
+    assert!(red[0] > red[1].saturating_add(40), "a red mark stays red: {red:?}");
+    let tile = render(true, dark, Some(Tile { x: 40, y: 30, w: 10, h: 10 }));
+    assert_eq!(pixel(&tile, 5, 5), ink, "a tile has the page's colours");
+    assert_eq!(render(false, dark, None).rgba, render(false, ReadingColors::default(), None).rgba, "a photograph keeps its colours");
+}
+
 /// #2975: a stencil mask (`/ImageMask true`) is painted in the fill colour at the fill
 /// opacity, once: at `ca 0.5` it is as opaque as a rectangle filled at `ca 0.5` beside it
 /// (it was a quarter as opaque, the opacity applied by both the image's group and its paint).
@@ -9518,11 +9565,11 @@ fn decoded_images_with_identical_dictionaries_keep_their_own_pixels() {
     assert_eq!(rgb_at(&out.rgba, w, 100, 35), [255, 0, 0]);
     // One cache across a preview and then a final render, as a render worker keeps it.
     let pdf = parse(&Arc::new(pdf), None).expect("parses");
-    let cache = RenderCache::new();
+    let cache = PageCache::default();
     let settings = InterpreterSettings::default();
     let preview = render_page(&pdf, &cache, &settings, &RenderConfig::default(), req(true)).expect("preview renders");
     let fin = render_page(&pdf, &cache, &settings, &RenderConfig::default(), req(false)).expect("final renders");
-    let fresh = render_page(&pdf, &RenderCache::new(), &settings, &RenderConfig::default(), req(false)).expect("final renders");
+    let fresh = render_page(&pdf, &PageCache::default(), &settings, &RenderConfig::default(), req(false)).expect("final renders");
     assert_eq!(rgb_at(&preview.2, w, 35, 35), [0, 0, 255]);
     assert_eq!(&fin.2[..], &fresh.2[..], "a final render after a preview matches one with a fresh cache");
 }

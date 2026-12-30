@@ -3,6 +3,7 @@
 //! Obsidian reads: a block is a range of the text, and every change is a change of the text that leaves the rest of it
 //! byte for byte as it was.
 
+use std::collections::BTreeSet;
 use std::ops::Range;
 
 use super::markdown::{self, Block, Edited, Line};
@@ -29,6 +30,8 @@ pub enum Kind {
     },
     Table,
     Divider,
+    /// What follows starts a new page when the note is exported.
+    PageBreak,
     Formula,
     Embed(Embed),
     /// Lines of raw HTML.
@@ -122,6 +125,22 @@ fn line_ranges(text: &str) -> Vec<Range<usize>> {
         .collect()
 }
 
+/// The bytes of block `part` that are its words, without the marks around them.
+pub fn words_of(text: &str, part: &Part) -> Range<usize> {
+    let source = &text[part.range.clone()];
+    let first = source.split('\n').next().unwrap_or_default();
+    let (from, to) = match &part.kind {
+        Kind::Heading(_) | Kind::Bullet | Kind::Numbered(_) | Kind::Task(_) | Kind::Quote => (markdown::line_marks(first), source.len()),
+        Kind::Callout { .. } => (callout_head(first).map_or(0, |head| head.title.start.min(first.len())), source.len()),
+        Kind::Code { .. } | Kind::Properties => {
+            let last = source.rfind('\n').filter(|at| *at > first.len() && source[at + 1..].trim_start().starts_with(['`', '-']));
+            ((first.len() + 1).min(source.len()), last.unwrap_or(source.len()))
+        }
+        _ => (0, source.len()),
+    };
+    part.range.start + from..part.range.start + to.max(from)
+}
+
 /// The kind of the block that starts at line `at`, and its last line.
 fn part_at(text: &str, lines: &[Range<usize>], at: usize, line: &str) -> (Kind, usize) {
     let get = |i: usize| lines.get(i).map(|r| &text[r.clone()]);
@@ -138,21 +157,26 @@ fn part_at(text: &str, lines: &[Range<usize>], at: usize, line: &str) -> (Kind, 
     if let Some(info) = trimmed.strip_prefix("```") {
         // A block never closed runs to the end, as Markdown has it.
         let last = until(&|l| l.trim_start().starts_with("```")).unwrap_or(lines.len() - 1);
-        let mut words = info.split_whitespace();
+        // What it says of its place and size (`align=center`) is no language.
+        let mut words = info.split_whitespace().filter(|w| !w.contains('='));
         let language = words.next().unwrap_or_default().to_lowercase();
         let live = language == "html" && words.any(|w| w == "live");
         return (Kind::Code { language, live }, last);
     }
-    if let Some(rest) = trimmed.strip_prefix("$$") {
+    let bare = super::frame::bare(trimmed);
+    if let Some(rest) = bare.strip_prefix("$$") {
         if rest.trim_end().len() >= 2 && rest.trim_end().ends_with("$$") {
             return (Kind::Formula, at);
         }
-        if let Some(end) = until(&|l| l.trim_end().ends_with("$$")) {
+        if let Some(end) = until(&|l| super::frame::bare(l).trim_end().ends_with("$$")) {
             return (Kind::Formula, end);
         }
     }
     if let Some(embed) = embed(trimmed) {
         return (Kind::Embed(embed), at);
+    }
+    if is_page_break(trimmed) {
+        return (Kind::PageBreak, at);
     }
     if let Some(tag) = html_tag(trimmed) {
         // A script or a style runs to its end; other HTML to the next blank line.
@@ -184,6 +208,14 @@ fn part_at(text: &str, lines: &[Range<usize>], at: usize, line: &str) -> (Kind, 
 
 fn is_callout(line: &str) -> bool {
     line.trim_start().strip_prefix('>').is_some_and(|rest| rest.trim_start().starts_with("[!"))
+}
+
+/// The line that starts a new page: an empty `<div>` styled to, as people write it for Obsidian, or LaTeX's command.
+pub(super) fn is_page_break(line: &str) -> bool {
+    let line = line.trim().to_ascii_lowercase();
+    let asks = ["page-break-after", "page-break-before", "break-after: page", "break-after:page", "break-before: page", "break-before:page"];
+    matches!(line.as_str(), "\\newpage" | "\\pagebreak")
+        || (line.starts_with("<div") && line.ends_with("></div>") && line.matches('<').count() == 2 && asks.iter().any(|ask| line.contains(ask)))
 }
 
 /// The HTML tag `line` opens a block with, in lower case.
@@ -231,13 +263,14 @@ fn unquote(line: &str) -> &str {
 
 /// The inside of a code block or a formula, without its fences.
 pub fn inside(text: &str) -> String {
-    let trimmed = text.trim();
+    let fenced = text.trim_start().starts_with("```");
+    let trimmed = if fenced { text.trim() } else { super::frame::bare(text.trim()) };
     if let Some(one) = trimmed.strip_prefix("$$").and_then(|t| t.strip_suffix("$$"))
         && !one.contains('\n')
     {
         return one.trim().to_owned();
     }
-    let mut lines: Vec<&str> = text.split('\n').collect();
+    let mut lines: Vec<&str> = if fenced { text } else { trimmed }.split('\n').collect();
     lines.remove(0);
     if lines.last().is_some_and(|l| l.trim_start().starts_with("```") || l.trim_end().ends_with("$$")) {
         let last = lines.pop().unwrap_or_default();
@@ -249,13 +282,36 @@ pub fn inside(text: &str) -> String {
     lines.join("\n")
 }
 
+/// The block of code `source` said to be in `language`, or in none; `None` for another block.
+pub fn in_language(source: &str, language: Option<&str>) -> Option<String> {
+    let (first, rest) = source.split_once('\n').unwrap_or((source, ""));
+    let fence = first.trim_start();
+    let marks = fence.len() - fence.trim_start_matches('`').len();
+    if marks < 3 {
+        return None;
+    }
+    let lead = &first[..first.len() - fence.len() + marks];
+    let mut kept = fence[marks..].split_whitespace().peekable();
+    _ = kept.next_if(|word| !word.contains('='));
+    let words: Vec<&str> = language.into_iter().chain(kept).collect();
+    let break_after = if source.contains('\n') { "\n" } else { "" };
+    Some(format!("{lead}{}{break_after}{rest}", words.join(" ")))
+}
+
+/// A page begun after the block that char `caret` is in, or at the end of the note: what follows goes on it, after the caret.
+pub fn new_page(text: &str, caret: Option<usize>) -> Edited {
+    let at = caret.map_or(text.len(), |caret| markdown::byte_of(text, caret));
+    let end = parts(text).into_iter().find(|p| (p.range.start..=p.range.end).contains(&at)).map_or(text.len(), |p| p.range.end);
+    markdown::insert_block(text, markdown::char_of(text, end), None, Block::PageBreak)
+}
+
 const PICTURES: [&str; 9] = ["png", "jpg", "jpeg", "gif", "webp", "bmp", "tif", "tiff", "svg"];
 const VIDEOS: [&str; 6] = ["mp4", "webm", "ogv", "mov", "mkv", "m4v"];
 const SOUNDS: [&str; 7] = ["mp3", "wav", "m4a", "ogg", "flac", "3gp", "opus"];
 
 /// The embed `line` holds and nothing else: `![…](…)`, `![[…]]` or an `<iframe>`.
 pub fn embed(line: &str) -> Option<Embed> {
-    let line = line.trim();
+    let line = super::frame::bare(line.trim());
     if let Some(inner) = line.strip_prefix("![[").and_then(|l| l.strip_suffix("]]")) {
         if inner.contains("]]") {
             return None;
@@ -412,6 +468,46 @@ pub fn duplicated(text: &str, at: usize) -> Option<Edited> {
     Some(at_end_of(joined(&all), group.end))
 }
 
+/// The blocks `picked` as Markdown, one under the other.
+pub fn text_of(text: &str, picked: &BTreeSet<usize>) -> String {
+    let parts = parts(text);
+    joined(&pieces(text, &parts).into_iter().enumerate().filter(|(n, _)| picked.contains(n)).map(|(_, p)| p).collect::<Vec<_>>())
+}
+
+/// The blocks `picked` taken out.
+pub fn deleted_all(text: &str, picked: &BTreeSet<usize>) -> Option<Edited> {
+    let first = *picked.first()?;
+    let parts = parts(text);
+    let left: Vec<&str> = pieces(text, &parts).into_iter().enumerate().filter(|(n, _)| !picked.contains(n)).map(|(_, p)| p).collect();
+    Some(at_end_of(joined(&left), first.saturating_sub(1)))
+}
+
+/// The blocks `picked` again, right after the last of them. Returns the copies' places too.
+pub fn duplicated_all(text: &str, picked: &BTreeSet<usize>) -> Option<(Edited, BTreeSet<usize>)> {
+    let last = *picked.last()?;
+    let parts = parts(text);
+    let mut all = pieces(text, &parts);
+    let copies: Vec<&str> = picked.iter().filter_map(|n| all.get(*n).map(|p| without_id(p))).collect();
+    let after = (last + 1).min(all.len());
+    let places = (after..after + copies.len()).collect();
+    all.splice(after..after, copies);
+    Some((at_end_of(joined(&all), last), places))
+}
+
+/// The blocks `picked` put together before block `to` (`to` = the number of blocks: at the end), and their new places.
+pub fn moved_all(text: &str, picked: &BTreeSet<usize>, to: usize) -> Option<(Edited, BTreeSet<usize>)> {
+    let parts = parts(text);
+    let (taken, mut left): (Vec<_>, Vec<_>) = pieces(text, &parts).into_iter().enumerate().partition(|(n, _)| picked.contains(n));
+    let target = left.iter().position(|(n, _)| *n >= to).unwrap_or(left.len());
+    let places: BTreeSet<usize> = (target..target + taken.len()).collect();
+    if taken.is_empty() || places == *picked {
+        return None;
+    }
+    let last = target + taken.len() - 1;
+    left.splice(target..target, taken);
+    Some((at_end_of(joined(&left.into_iter().map(|(_, p)| p).collect::<Vec<_>>()), last), places))
+}
+
 /// Block `at` (with the items under it) taken out.
 pub fn deleted(text: &str, at: usize) -> Option<Edited> {
     let parts = parts(text);
@@ -451,7 +547,7 @@ fn body(text: &str, kind: &Kind) -> Option<String> {
             }
         }
         Kind::Code { .. } | Kind::Formula => inside(text),
-        Kind::Table | Kind::Divider | Kind::Embed(_) | Kind::Html | Kind::Properties => return None,
+        Kind::Table | Kind::Divider | Kind::PageBreak | Kind::Embed(_) | Kind::Html | Kind::Properties => return None,
     })
 }
 
@@ -485,7 +581,16 @@ pub fn turned(text: &str, at: usize, to: Block) -> Option<Edited> {
         }
         Block::Code => format!("```\n{words}\n```"),
         Block::Formula => format!("$$\n{words}\n$$"),
-        Block::Table | Block::Divider | Block::Picture | Block::Video | Block::YouTube | Block::Html => return None,
+        Block::Table
+        | Block::Divider
+        | Block::PageBreak
+        | Block::InlineFormula
+        | Block::Picture
+        | Block::PictureLink
+        | Block::Video
+        | Block::YouTube
+        | Block::Embed
+        | Block::Html => return None,
     };
     let mut out = text.to_owned();
     out.replace_range(part.range.clone(), &new);
@@ -522,16 +627,27 @@ pub fn entered(text: &str, anchor: usize, caret: usize) -> Option<Edited> {
     let line = markdown::line_around(text, at);
     let current = &text[line.clone()];
     let marks = markdown::line_marks(current);
+    let words = markdown::words_in(current);
+    if marks > 0 && words.is_empty() && words.start > marks && !matches!(markdown::classify(current), Line::Heading(_)) {
+        // An empty item with an alignment of its own ends the list too.
+        let mut out = text.to_owned();
+        out.replace_range(line.start..line.start + marks, "");
+        let at = line.start + words.start - marks;
+        return Some(markdown::edited(out, at, at));
+    }
     let lead = &current[..current.len() - current.trim_start_matches([' ', '\t']).len()];
     let mark = match markdown::classify(current) {
         Line::Bullet { .. } => current[lead.len()..marks].to_owned(),
         Line::Task { .. } => "- [ ] ".to_owned(),
         Line::Numbered { number, .. } => format!("{}. ", number.saturating_add(1)),
         Line::Quote | Line::Callout => "> ".to_owned(),
-        _ => return None,
+        _ => return markdown::split_tags(text, caret, ""),
     };
     if at < line.start + marks {
         return None;
+    }
+    if let Some(edit) = markdown::split_tags(text, caret, &format!("{lead}{mark}")) {
+        return Some(edit);
     }
     let piece = format!("\n{lead}{mark}");
     let mut out = text.to_owned();
@@ -539,7 +655,7 @@ pub fn entered(text: &str, anchor: usize, caret: usize) -> Option<Edited> {
     Some(markdown::edited(out, at + piece.len(), at + piece.len()))
 }
 
-/// Backspace at the start of a block's words: its marks go first, so a heading or an item becomes text before it joins the
+/// Backspace at the start of a block's words: its alignment and its marks go first, so a heading or an item becomes text before it joins the
 /// line above.
 pub fn unmarked(text: &str, anchor: usize, caret: usize) -> Option<Edited> {
     if anchor != caret {
@@ -548,6 +664,10 @@ pub fn unmarked(text: &str, anchor: usize, caret: usize) -> Option<Edited> {
     let at = markdown::byte_of(text, caret);
     let line = markdown::line_around(text, at);
     let marks = markdown::line_marks(&text[line.clone()]);
+    if markdown::aligned(&text[line.clone()]).is_some_and(|a| at == line.start + a.start) {
+        // An alignment of its own goes before its marks do.
+        return Some(markdown::align(text, caret, caret, None));
+    }
     if marks == 0 || at != line.start + marks {
         return None;
     }

@@ -1,5 +1,5 @@
 //! Viewer preferences applied when a document opens (ISO 32000-2 §12.2, Table 147): hiding the
-//! toolbars, menu and window controls in its tab, with F8 to bring them back; fitting and
+//! toolbars, menu and window controls in its tab, with Ctrl+Shift+B to bring them back; fitting and
 //! centring the window; and the zoom a one-page-at-a-time layout opens at.
 
 use crate::support::AppHarness as _;
@@ -74,7 +74,7 @@ fn shown(h: &Harness<'static, MyAppApp>) -> (bool, bool, bool) {
 }
 
 #[test]
-fn a_document_that_hides_the_interface_opens_without_it_and_f8_brings_it_back() {
+fn a_document_that_hides_the_interface_opens_without_it_and_its_keys_bring_it_back() {
     let mut h = harness(|_| {}, &["", HIDE_ALL]);
     assert_eq!(shown(&h), (false, false, false), "the toolbar, menu and rail are hidden");
     assert_eq!(h.state().hidden_interface(), HiddenInterface::ALL);
@@ -83,11 +83,11 @@ fn a_document_that_hides_the_interface_opens_without_it_and_f8_brings_it_back() 
     // The tab strip stays: the tabs and the library are still there.
     h.get_by_role_and_label(egui::accesskit::Role::Button, "Library");
 
-    h.key_press(egui::Key::F8);
+    h.key_press_modifiers(egui::Modifiers::COMMAND | egui::Modifiers::SHIFT, egui::Key::B);
     h.run_steps(3);
-    assert_eq!(shown(&h), (true, true, true), "F8 shows them");
+    assert_eq!(shown(&h), (true, true, true), "Ctrl+Shift+B shows them");
     h.get_by_role_and_label(egui::accesskit::Role::Toolbar, "Toolbar");
-    h.key_press(egui::Key::F8);
+    h.key_press_modifiers(egui::Modifiers::COMMAND | egui::Modifiers::SHIFT, egui::Key::B);
     h.run_steps(3);
     assert_eq!(shown(&h), (false, false, false), "and hides them again");
 
@@ -118,12 +118,12 @@ fn a_reloaded_document_keeps_its_interface() {
     };
     reload(&mut h);
     assert_eq!(shown(&h), (false, true, true), "still hidden after the reload");
-    h.key_press(egui::Key::F8);
+    h.key_press_modifiers(egui::Modifiers::COMMAND | egui::Modifiers::SHIFT, egui::Key::B);
     h.run_steps(3);
     assert_eq!(shown(&h), (true, true, true));
     reload(&mut h);
     assert_eq!(shown(&h), (true, true, true), "still shown after the reload");
-    h.key_press(egui::Key::F8);
+    h.key_press_modifiers(egui::Modifiers::COMMAND | egui::Modifiers::SHIFT, egui::Key::B);
     h.run_steps(3);
     assert_eq!(shown(&h), (false, true, true), "F8 hides only what the document asked for");
 }
@@ -134,10 +134,10 @@ fn each_preference_hides_its_own_part() {
     let mut h = harness(|_| {}, &["/ViewerPreferences << /HideToolbar true >>"]);
     assert_eq!(shown(&h), (false, true, true), "HideToolbar");
     // Shown and hidden again, F8 hides only what the document asked for.
-    h.key_press(egui::Key::F8);
+    h.key_press_modifiers(egui::Modifiers::COMMAND | egui::Modifiers::SHIFT, egui::Key::B);
     h.run_steps(3);
     assert_eq!(shown(&h), (true, true, true));
-    h.key_press(egui::Key::F8);
+    h.key_press_modifiers(egui::Modifiers::COMMAND | egui::Modifiers::SHIFT, egui::Key::B);
     h.run_steps(3);
     assert_eq!(shown(&h), (false, true, true));
     let h = harness(|_| {}, &["/ViewerPreferences << /HideMenubar true >>"]);
@@ -160,7 +160,7 @@ fn hiding_the_window_controls_leaves_the_document_the_width_beside_the_tools() {
     let mut h = harness(|_| {}, &["/PageMode /UseThumbs /ViewerPreferences << /HideWindowUI true >>"]);
     let width = |h: &Harness<'static, MyAppApp>| h.state().views[0].viewport_rect().width();
     assert!(width(&h) > 1400.0 - 60.0, "{}", width(&h));
-    h.key_press(egui::Key::F8);
+    h.key_press_modifiers(egui::Modifiers::COMMAND | egui::Modifiers::SHIFT, egui::Key::B);
     settle(&mut h);
     // The rail and the Pages panel are back beside the document.
     assert!(width(&h) < 1400.0 - 48.0 - 200.0, "{}", width(&h));
@@ -190,14 +190,14 @@ fn the_preference_to_ignore_document_views_keeps_the_interface() {
 }
 
 #[test]
-fn f8_hides_the_interface_of_any_document_and_shows_it_again() {
+fn its_keys_hide_the_interface_of_any_document_and_shows_it_again() {
     let mut h = harness(|_| {}, &[""]);
     assert_eq!(shown(&h), (true, true, true));
-    h.key_press(egui::Key::F8);
+    h.key_press_modifiers(egui::Modifiers::COMMAND | egui::Modifiers::SHIFT, egui::Key::B);
     h.run_steps(3);
     assert_eq!(shown(&h), (false, false, false));
-    h.get_by_label_contains("Press F8 to show them");
-    h.key_press(egui::Key::F8);
+    h.get_by_label_contains("Press Ctrl+Shift+B to show them");
+    h.key_press_modifiers(egui::Modifiers::COMMAND | egui::Modifiers::SHIFT, egui::Key::B);
     h.run_steps(3);
     assert_eq!(shown(&h), (true, true, true));
 }
@@ -372,16 +372,16 @@ fn a_maximized_window_or_a_second_tab_is_left_alone() {
 fn the_user_is_told_which_key_brings_the_interface_back() {
     let mut h = windowed(&[HIDE_ALL]);
     h.run_steps(3);
-    h.get_by_label_contains("This document hides the toolbars and panels. Press F8 to show them.");
+    h.get_by_label_contains("This document hides the toolbars and panels. Press Ctrl+Shift+B to show them.");
     // Not when nothing is hidden.
     let mut h = windowed(&["/ViewerPreferences << /HideToolbar false /HideMenubar false /HideWindowUI false >>"]);
     h.run_steps(3);
-    assert!(h.query_by_label_contains("Press F8").is_none());
+    assert!(h.query_by_label_contains("Press Ctrl+Shift+B").is_none());
     // Nor when the user opens documents their own way.
     let mut h = windowed(&[]);
     h.state_mut().always_default_view = true;
     let ctx_h = h.ctx.clone();
     h.state_mut().open_bytes(&ctx_h, "0.pdf", None, fixture(HIDE_ALL)).unwrap();
     h.run_steps(3);
-    assert!(h.query_by_label_contains("Press F8").is_none());
+    assert!(h.query_by_label_contains("Press Ctrl+Shift+B").is_none());
 }

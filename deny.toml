@@ -74,6 +74,10 @@ ignore = [
     # craft-pkcs7, craft-mime, craft-update) depend on it, so a successor is chosen in
     # craft-contrib's standards/house-rules-rust.md first. Revisit when that names one (#7647).
     { id = "RUSTSEC-2026-0543", reason = "chrono unmaintained; required by the Rust house rules and craft-libs (#7647)" },
+    # bincode 1.x is unmaintained (no vulnerability). syntect unpacks the grammars of the notes' code
+    # colours with it, and those are compiled into the app by two-face: nothing from a file or the
+    # network goes through it. Revisit when syntect moves off it.
+    { id = "RUSTSEC-2025-0141", reason = "bincode unmaintained; syntect reads only the grammars compiled in" },
 ]
 
 # egui's default UI fonts (Ubuntu-Light, Hack, emoji-icon-font): font licences on the AGENTS.md

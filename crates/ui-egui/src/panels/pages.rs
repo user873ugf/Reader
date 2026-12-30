@@ -1,22 +1,15 @@
 use super::right::PanelResult;
 use super::{MyAppApp, Nav};
 use craft::behavior::GesturePhase;
-use craft::keymap::CommandRef;
 use craft::pages::ui::{PageThumbnails, ThumbnailEvent, moved_page};
 use craft::ui::contract::{Props, Show, ShowContainer};
 use craft::ui::display::Text;
-use craft::ui::menu::{Menu, MenuItem, PanelRow};
+use craft::ui::menu::{Menu, MenuItem};
 use craft::ui::style::DataColor;
 
 /// The Pages panel's tools menu rows: insert a blank page or pages from a file, rotate, extract and delete. Each
 /// runs its command on the selected pages (the current page when none is), so it does what Pages ▸ … does.
-pub(super) fn tools_menu(_app: &MyAppApp) -> Vec<PanelRow> {
-    // The commands are enabled by the catalog's own gate (`doc.allows_assembly()`, no dialog).
-    ["page.insert_blank", "page.insert", "page.rotate_ccw", "page.rotate", "page.extract", "page.delete"]
-        .into_iter()
-        .map(|id| PanelRow::Command(CommandRef::new(id)))
-        .collect()
-}
+pub(super) const MENU: &[&str] = &["page.insert_blank", "page.insert", "page.rotate_ccw", "page.rotate", "page.extract", "page.delete"];
 
 /// The page thumbnails. A click goes to the page; ⌘/Ctrl-click and ⇧-click pick several pages (the selection page
 /// commands and Print act on) without moving the document. The context menu offers Extract, Cut, Copy and Paste on

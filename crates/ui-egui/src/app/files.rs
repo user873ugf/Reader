@@ -60,7 +60,8 @@ impl MyAppApp {
                 N::Pages => Some(RightPanel::Pages),
                 N::Attachments => Some(RightPanel::Attachments),
                 N::Layers => Some(RightPanel::Layers),
-            };
+            }
+            .filter(|panel: &RightPanel| self.columns.yields_to((*panel).into()));
             if panel.is_some() {
                 self.set_right(panel);
             }
@@ -405,14 +406,14 @@ impl MyAppApp {
         if activate {
             self.leave_portfolio();
         }
-        let right_before = self.left_panel();
+        let right_before = self.columns.in_place_of(RightPanel::Attachments.into());
         // The reading-colours preference is app-wide: a newly opened document starts with it.
         // Idempotent: the engine returns `false` when the document has the setting already.
         // A file whose reading profile was picked before opens with it.
         self.start_reading(id);
         let doc = self.session.get(id).ok_or("the document could not be opened")?;
         let pages = doc.info.pages.len();
-        // Acrobat opens straight to the Comments panel when a document has comments.
+        // A document with drawings opens with its layers beside it.
         // Read mode opens with the panes closed; the rail still opens them (#932). A right panel
         // the user closed stays closed (#1590).
         let opening_mode = self.mode_override.unwrap_or(self.default_mode);
@@ -425,7 +426,7 @@ impl MyAppApp {
                 myapp_render::AttachmentSource::Annotation { .. } => None,
             });
         let opens_with = if activate && self.left_panel().is_none() && !self.right_panel_closed && opening_mode != Mode::Read {
-            if !doc.info.annotations.is_empty() {
+            if crate::panels::drawing::count(&doc.info) > 0 {
                 Some(RightPanel::Comments)
             // A full-screen document names its panel for outside full screen, and with
             // `/NonFullScreenPageMode /UseNone` (the default) no outline is visible (Table 147).
@@ -436,7 +437,8 @@ impl MyAppApp {
             }
         } else {
             None
-        };
+        }
+        .filter(|panel| self.columns.yields_to((*panel).into()));
         let view = DocView::new(id, &doc.info, self.view_defaults, self.highlight_fields); // PLAN: assumed signature (pdf-canvas-w8)
         if opens_with.is_some() {
             self.set_right(opens_with);
@@ -697,10 +699,10 @@ impl MyAppApp {
         self.leave_portfolio();
         if let Some(id) = active
             && self.mode != Mode::Read
-            && self.left_panel() != Some(RightPanel::Attachments)
+            && !crate::side_panels::panel_shows(self, RightPanel::Attachments)
             && self.lists_files(id)
         {
-            self.show_portfolio_files(id, self.left_panel());
+            self.show_portfolio_files(id, self.columns.in_place_of(RightPanel::Attachments.into()));
         }
         self.portfolio_seen = active;
     }
@@ -755,8 +757,11 @@ impl MyAppApp {
             if self.right_before_read == Some(RightPanel::Attachments) {
                 self.right_before_read = before;
             }
-        } else if self.left_panel() == Some(RightPanel::Attachments) {
-            self.set_right(before);
+        } else if crate::side_panels::panel_shows(self, RightPanel::Attachments) {
+            crate::side_panels::set_panel_visible(self, RightPanel::Attachments.into(), false);
+            if before.is_some() {
+                self.set_right(before);
+            }
         }
     }
 
@@ -990,6 +995,8 @@ impl MyAppApp {
         if let Some(i) = self.tab_showing(path) {
             self.startup_superseded = true;
             self.active = Some(i);
+            self.fill_empty_pane(i);
+            let i = self.active.unwrap_or(i);
             if let Some((layout, continuous)) = display_override
                 && let Some(view) = self.views.get_mut(i)
             {

@@ -27,7 +27,7 @@ fn pattern(h: &Harness<'static, MyAppApp>) -> Option<String> {
 
 /// Opens the settings tab that holds Fill & Sign.
 fn fill_and_sign_tab(h: &mut Harness<'static, MyAppApp>) {
-    crate::support::settings_tab(h, "Advanced");
+    crate::support::settings_tab(h, "Fill & Sign");
 }
 
 fn retype(h: &mut Harness<'static, MyAppApp>, text: &str) {
@@ -153,7 +153,7 @@ fn month_names_follow_the_date_language_or_else_the_interface_language() {
         }
     });
     h.run_steps(3);
-    crate::support::settings_tab(&mut h, "Advanced");
+    crate::support::settings_tab(&mut h, "Fill & Sign");
     let text = |h: &Harness<'static, MyAppApp>| h.state().date_text(None).unwrap();
     assert_eq!(text(&h), h.state().session.today_text(None, Some("cs")).unwrap(), "follows the interface (Czech)");
     // The picker offers following the interface first, then the interface languages.
@@ -206,7 +206,7 @@ fn a_date_the_pdf_cannot_hold_is_refused_with_a_warning_first() {
         }
     });
     h.run_steps(3);
-    crate::support::settings_tab(&mut h, "Advanced");
+    crate::support::settings_tab(&mut h, "Fill & Sign");
     h.get_by_label_contains("can't be written into the PDF yet");
 
     h.set_option("dialog", "none").unwrap();

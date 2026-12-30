@@ -119,7 +119,7 @@ fn drawn_color(c: &[Object]) -> Option<[f32; 3]> {
 
 /// The bytes a listed annotation keeps.
 pub(super) fn retained(a: &Annotation) -> usize {
-    let text = [&a.author, &a.contents, &a.modified, &a.modified_pdf, &a.name, &a.in_reply_to, &a.state, &a.intent];
+    let text = [&a.author, &a.contents, &a.modified, &a.modified_pdf, &a.name, &a.in_reply_to, &a.state, &a.intent, &a.layer, &a.layer_group];
     text.into_iter()
         .map(|t| t.as_ref().map_or(0, String::len))
         .chain([
@@ -225,7 +225,7 @@ impl<'a> Inspector<'a> {
             }
             // Text that trims to nothing is not kept, so `retained` never sees it: charge what is
             // read, so many comments sharing one huge blank string stop being decoded over and over.
-            let raw: usize = [&b"T"[..], b"Contents", b"M", b"NM", b"State", b"DA"]
+            let raw: usize = [&b"T"[..], b"Contents", b"M", b"NM", b"State", b"DA", b"PCLayer", b"PCLayerGroup"]
                 .iter()
                 .filter_map(|k| match d.get(k).map(|o| self.resolve(o)) {
                     Ok(Object::String(b, _) | Object::Name(b)) => Some(b.len()),
@@ -333,6 +333,9 @@ impl<'a> Inspector<'a> {
                 state: state_or_default(self.text(d, b"State"), self.text(d, b"StateModel").as_deref()),
                 quads,
                 locked: d.get(b"F").ok().and_then(|f| self.resolve(f).as_i64().ok()).unwrap_or(0) & 128 != 0,
+                hidden: d.get(b"F").ok().and_then(|f| self.resolve(f).as_i64().ok()).unwrap_or(0) & 2 != 0,
+                layer: self.text(d, b"PCLayer"),
+                layer_group: self.text(d, b"PCLayerGroup"),
                 intent: self.name(d, b"IT"),
                 fill_sign,
                 no_rotate: d.get(b"F").is_ok_and(|f| draw_flags(self.resolve(f)) & 16 != 0),

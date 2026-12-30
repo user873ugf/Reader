@@ -50,6 +50,10 @@ rfd = { workspace = true }
 craft-image-codecs = { workspace = true }
 # Formulas in notes, written on a line.
 craft-math = { workspace = true }
+# The colours of code in notes: Sublime Text's grammars, read by syntect with a regex engine in Rust, and the grammars
+# bat collects for some two hundred languages.
+syntect = { version = "5.3", default-features = false, features = ["parsing", "regex-fancy"] }
+two-face = { version = "0.5.3", default-features = false, features = ["syntect-fancy"] }
 base64 = "0.23"
 # Unicode bidi paragraph segmentation for right-to-left comment wrapping; egui 0.37's epaint owns
 # display reordering. Already in the tree through egui’s epaint.

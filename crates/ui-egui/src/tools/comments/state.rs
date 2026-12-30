@@ -1,12 +1,13 @@
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 use craft::review::AnnotationEdit;
-use craft::review::ui::{AnnotateTool, CommentsPanelState, NoteDrafts};
+use craft::review::ui::AnnotateTool;
 
 use super::bridge::{self, PageMap};
 use super::geometry::{frame, is_markup};
 use super::tool::PastePlacement;
-use super::{Annotation, CommentPrefs, CommentTool, DocInfo, Edit, PageXform, Pos2, Rect};
+use super::{Annotation, CommentPrefs, CommentTool, DocInfo, Edit, PageXform, Pos2, Rect, is_drawing};
+use crate::panels::drawing::LayerKey;
 
 /// The user's login name, which Acrobat uses as the default comment author.
 pub(super) fn login_name() -> String {
@@ -23,36 +24,20 @@ pub(super) fn login_name() -> String {
 
 #[derive(Clone, Debug, PartialEq)]
 pub enum ComposerKind {
-    Note,
-    /// A comment anchored to selected text; replacing the composer drops its quads.
-    TextNote {
-        quads: Vec<[f64; 8]>,
-    },
     /// A text box; `size` is the box dragged out (displayed width and height, in user space
     /// units), `None` after a click: then the box fits its text.
-    TextBox {
-        size: Option<[f64; 2]>,
-    },
+    TextBox { size: Option<[f64; 2]> },
     /// A callout whose arrow touches `point`; the composer's anchor is the text box's top-left.
-    Callout {
-        point: [f64; 2],
-    },
-    /// Insert text at the anchor (the caret's tip); `size` is the side of the caret's square box,
-    /// in user space units.
-    Caret {
-        size: f64,
-    },
-    /// Replace the selected text (`CommentView::replace` holds the quads).
-    Replace,
+    Callout { point: [f64; 2] },
     /// Edit the text of the comment at this index on the composer's page.
     Edit(usize),
 }
 
-/// The floating "Add a comment" card.
+/// The floating card a text is typed in.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Composer {
     pub page: usize,
-    /// Anchor in user space (the note's top-left, the text box's top-left, the comment's corner).
+    /// Anchor in user space (the text box's top-left).
     pub at: [f64; 2],
     pub kind: ComposerKind,
     pub text: String,
@@ -128,8 +113,6 @@ pub struct CommentView {
     pub paste: Option<PastePlacement>,
     /// Copy the selected comments (set by the menus; the app has the clipboard).
     pub copy_request: bool,
-    /// Text for the clipboard, set by the Comments panel's Copy Text; the side panel's pass puts it there.
-    pub copy_text_request: Option<String>,
     /// Paste the copied comments onto this page, centred at this user-space point (set by the
     /// page's menu, which knows where it was opened).
     pub paste_request: Option<(usize, [f64; 2])>,
@@ -143,25 +126,21 @@ pub struct CommentView {
     /// committed annotation arrives, so the stroke never vanishes in between (#1858).
     pub(crate) settling: Vec<Settling>,
     pub composer: Option<Composer>,
-    /// The Comments panel's own state: search, sort, filter, folded pages, inline edit and drafts.
-    pub panel: CommentsPanelState,
-    /// What is typed or being dragged in each open pop-up window, by the comment's (page, index).
-    pub popup_drafts: HashMap<(usize, usize), NoteDrafts>,
-    /// Stable per-window id for each entry in [`Self::popup_drafts`], so a pop-up's unsaved text
-    /// inside [`NoteDrafts`] still matches when a deletion shifts its comment's index.
-    popup_ids: HashMap<(usize, usize), u64>,
-    next_popup_id: u64,
-    /// The panel should scroll the selected card into view.
+    /// The rows of the Drawing panel that are folded.
+    pub(crate) folded: HashSet<LayerKey>,
+    /// The row the Drawing panel's menu is open on.
+    pub(crate) layer_menu: Option<LayerKey>,
+    /// The opacity or thickness being dragged in the Drawing panel, until it is let go.
+    pub(crate) look_drag: Option<f64>,
+    /// The panel should scroll the selected layer into view.
     pub reveal: bool,
-    /// Comment Properties was asked for from the panel: (page, index).
+    /// The properties were asked for: (page, index).
     pub props_request: Option<(usize, usize)>,
     /// Make Current Properties Default was asked for: (page, index).
     pub default_request: Option<(usize, usize)>,
     /// A file attachment comment's file was asked for: (page, index, open it in a new tab
     /// rather than save it).
     pub attachment_request: Option<(usize, usize, bool)>,
-    /// Replace Text: the struck-out text's quads while the replacement is typed.
-    pub replace: Option<Vec<[f64; 8]>>,
     /// Attach file: where the icon goes (page, top-left in user space), for the app to pick a file.
     pub attach_at: Option<(usize, [f64; 2])>,
     /// Where the canvas context menu was opened: (page, user-space point).
@@ -233,12 +212,6 @@ impl CommentView {
         let primary = self.primary();
         if self.member.is_some_and(|((mp, mi), (gp, gi))| Some((gp, gi)) != primary || !same_slot(mp, mi)) {
             self.member = None;
-        }
-        if self.panel.editing.as_ref().is_some_and(|(thread, _, _)| {
-            let (p, i) = bridge::thread_key(*thread);
-            !same_slot(p, i)
-        }) {
-            self.panel.editing = None;
         }
         if self.composer.as_ref().is_some_and(|c| match c.kind {
             ComposerKind::Edit(i) => !same_slot(c.page, i),
@@ -351,24 +324,8 @@ impl CommentView {
         self.member = cx.picked(p, self.primary());
     }
 
-    /// Open the inline editor on the root message of comment (page, index) with `text`; it takes
-    /// the keyboard when its card is next built.
-    pub(crate) fn open_editor(&mut self, page: usize, index: usize, text: String) {
-        self.panel.edit(bridge::thread_id(page, index), 0, text);
-    }
-
-    /// A comment was just added. An empty editor open on another one closes; one holding text
-    /// stays open with it.
-    pub(crate) fn comment_added(&mut self) {
-        if self.panel.editing.as_ref().is_some_and(|(_, _, text)| text.is_empty()) {
-            self.panel.editing = None;
-        }
-    }
-
     /// The annotation at `gone` was just deleted; `before` and `info` hold the document's
-    /// annotations until then and now. The selection and the inline editor stay on what they
-    /// were on, where it now is (deleting a reply keeps its comment selected), and close when it
-    /// went too.
+    /// annotations until then and now. The selection stays on what it was on, where it now is.
     pub(crate) fn annotation_deleted(&mut self, before: &[Annotation], info: &DocInfo, gone: (usize, usize)) {
         let after = &info.annotations;
         let moved = |k: (usize, usize)| after_delete(before, after, gone, k);
@@ -376,63 +333,17 @@ impl CommentView {
             .into_iter()
             .filter_map(|id| moved(bridge::key_of(id)).map(|(p, i)| bridge::id_of(p, i)))
             .collect();
-        let editing = self
-            .panel
-            .editing
-            .take()
-            .and_then(|(thread, message, text)| moved(bridge::thread_key(thread)).map(|(p, i)| (bridge::thread_id(p, i), message, text)));
-        // What is typed in a pop-up, and a window being dragged or resized, follow theirs too.
-        let drafts: HashMap<(usize, usize), NoteDrafts> =
-            std::mem::take(&mut self.popup_drafts).into_iter().filter_map(|(key, d)| moved(key).map(|key| (key, d))).collect();
-        let popup_ids: HashMap<(usize, usize), u64> =
-            std::mem::take(&mut self.popup_ids).into_iter().filter_map(|(key, id)| moved(key).map(|key| (key, id))).collect();
         // Other transient state still needs conservative pruning; refresh the slot snapshot too.
         self.document_changed(info);
         self.tool.selected = selected;
         self.member = None;
-        self.panel.editing = editing;
-        self.popup_drafts = drafts;
-        self.popup_ids = popup_ids;
     }
 
     /// Undo or Redo just ran. Either may have put annotations back or taken them away, on any
-    /// page, so a (page, index) held here may now name another one. The selection and the inline
-    /// editor close, its unsaved text with it, rather than Save writing that text over whatever
-    /// took its place; so do the pop-ups' unsaved text and drags.
+    /// page, so a (page, index) held here may now name another one: nothing stays selected.
     pub(crate) fn history_stepped(&mut self) {
         self.clear_selection();
-        self.panel.editing = None;
-        self.popup_drafts.clear();
-        self.popup_ids.clear();
-    }
-
-    /// The stable window id for the open pop-up of `key`, kept across index shifts after deletions.
-    pub(super) fn popup_id(&mut self, key: (usize, usize)) -> u64 {
-        *self.popup_ids.entry(key).or_insert_with(|| {
-            self.next_popup_id = self.next_popup_id.wrapping_add(1);
-            self.next_popup_id
-        })
-    }
-
-    /// The comments the pop-ups hold unsaved text, a reply or a drag for, in page order.
-    pub(crate) fn popup_keys(&self) -> Vec<(usize, usize)> {
-        let mut keys: Vec<_> = self.popup_drafts.keys().copied().collect();
-        keys.sort_unstable();
-        keys
-    }
-
-    /// An edit other than a deletion just ran: `before` are the comments at [`Self::popup_keys`]
-    /// until then, `after` the document's annotations now. When pages moved, came or went, a pop-up's (page, index)
-    /// may now name another comment: what was typed in that pop-up and not saved, and a window
-    /// being dragged or resized, are dropped rather than written to whatever took its place.
-    pub(crate) fn popups_after_edit(&mut self, before: &[Annotation], after: &[Annotation]) {
-        // The same comment: its kind, author and `/NM`, at that place before and after.
-        let who = |list: &[Annotation], k: (usize, usize)| {
-            list.iter().find(|a| (a.page, a.index) == k).map(|a| (a.subtype.clone(), a.author.clone(), a.name.clone()))
-        };
-        let kept = |p: usize, i: usize| who(before, (p, i)).is_some_and(|w| who(after, (p, i)) == Some(w));
-        self.popup_drafts.retain(|&(p, i), _| kept(p, i));
-        self.popup_ids.retain(|&(p, i), _| kept(p, i));
+        self.layer_menu = None;
     }
 }
 
@@ -515,7 +426,7 @@ impl PageCx<'_> {
         self.info.pages.get(self.page).map_or(0, |p| p.rotation)
     }
 
-    /// Where a comment is drawn on screen (a sticky note stays upright on a turned page).
+    /// Where a comment is drawn on screen.
     pub(super) fn screen_rect(&self, a: &Annotation) -> Rect {
         self.xf.user_rect(self.info, self.page, a.shown_rect(self.rotation()))
     }
@@ -525,9 +436,9 @@ impl PageCx<'_> {
         self.xf.user_rect(self.info, self.page, frame(a, self.rotation()))
     }
 
-    /// Top-level comments on this page, in inspection order.
+    /// The drawings of this page's layers that show, in inspection order.
     pub(super) fn comments(&self) -> impl Iterator<Item = &Annotation> {
-        self.info.annotations.iter().filter(move |a| !self.hidden && a.page == self.page && a.is_comment() && a.subtype != "Popup")
+        self.info.annotations.iter().filter(move |a| !self.hidden && !a.hidden && a.page == self.page && is_drawing(a))
     }
 
     /// Where a comment is on screen: one rectangle, or one per marked line for text markup.
@@ -547,24 +458,9 @@ impl PageCx<'_> {
     }
 
     /// The topmost comment's body under `p`: the one drawn last, in `/Annots` order (inspection lists
-    /// comments by position, not in paint order). A Replace Text strikeout is grouped under its
-    /// caret (`/RT /Group`), which holds the proposal, so the strikeout is hit as that caret: the
-    /// proposal is picked by either part, not only by its small caret. A marker's hit is the
-    /// framework's (`bridge::parts`).
+    /// comments by position, not in paint order).
     pub(super) fn comment_at(&self, p: Pos2) -> Option<&Annotation> {
-        let under = |a: &&Annotation| self.screen_rects(a).any(|r| r.expand(3.0).contains(p));
-        let strikes = self
-            .info
-            .annotations
-            .iter()
-            .filter(|a| !self.hidden && a.page == self.page && a.grouped && a.intent.as_deref() == Some("StrikeOutTextEdit"))
-            .filter(under)
-            .filter_map(|s| {
-                let (page, index) = s.parent?;
-                let caret = self.get(index).filter(|c| page == self.page && c.subtype == "Caret")?;
-                Some((s.index, caret))
-            });
-        self.comments().filter(under).map(|a| (a.index, a)).chain(strikes).max_by_key(|(index, _)| *index).map(|(_, a)| a)
+        self.comments().filter(|a| self.screen_rects(a).any(|r| r.expand(3.0).contains(p))).max_by_key(|a| a.index)
     }
 
     pub(crate) fn get(&self, index: usize) -> Option<&Annotation> {
@@ -583,7 +479,7 @@ impl PageCx<'_> {
         all.iter()
             .zip(primaries)
             .filter(|(a, _)| a.is_group_member() && a.page == self.page)
-            .filter_map(|(a, p)| Some((a, all.get(p?).filter(|p| p.page == self.page && p.is_comment())?)))
+            .filter_map(|(a, p)| Some((a, all.get(p?).filter(|p| p.page == self.page && is_drawing(p) && !p.hidden)?)))
             .collect()
     }
 
