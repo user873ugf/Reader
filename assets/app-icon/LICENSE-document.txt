@@ -1,9 +1,8 @@
 MyApp PDF document icon (myapp-document.svg and myapp-document.ico).
 SPDX-License-Identifier: MIT OR Apache-2.0
 
-PLACEHOLDER: a generic page outline with a coloured band, drawn for this project as a stand-in
-until the new project has its own artwork. No third-party material. Licensed like the rest of
-MyApp, under either of
+A generic page outline that carries the program's own logo, drawn for this project. No third-party
+material. Licensed like the rest of MyApp, under either of
 
   * Apache License, Version 2.0 (https://www.apache.org/licenses/LICENSE-2.0)
   * MIT license (https://opensource.org/licenses/MIT)

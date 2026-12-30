@@ -11,7 +11,7 @@ use craft::ui::contract::{PopupKind, Props as _, Show as _, ShowContainer as _, 
 use craft::ui::display::{Shade, Text};
 use craft::ui::menu::{Menu, MenuItem};
 use craft::ui::notices::Notice;
-use egui::text::{ByteIndex, CCursor, CCursorRange, LayoutJob};
+use egui::text::{CCursor, CCursorRange};
 use egui::text_edit::TextEditState;
 use egui::{Color32, Rect, Stroke, Ui, vec2};
 
@@ -135,37 +135,6 @@ impl Inks {
     }
 }
 
-/// `text` laid out with its formatting, wrapped at `width`.
-pub(super) fn layout(text: &str, style: &NotesStyle, inks: Inks, width: f32, hide_marks: bool) -> LayoutJob {
-    let mut job = LayoutJob { text: text.to_owned(), ..Default::default() };
-    job.wrap.max_width = width;
-    if text.len() > markdown::MAX_STYLED_BYTES {
-        job.sections.push(egui::text::LayoutSection {
-            leading_space: 0.0,
-            byte_range: ByteIndex(0)..ByteIndex(text.len()),
-            format: super::page::format(style, inks, &Look::default()),
-        });
-        return job;
-    }
-    if hide_marks {
-        // The reading view leaves the marks out; a list's bullet or number stays.
-        let mut shown = LayoutJob::default();
-        shown.wrap.max_width = width;
-        for span in markdown::spans(text).into_iter().filter(|span| !span.look.mark || span.look.bullet) {
-            shown.append(&text[span.range.clone()], 0.0, super::page::format(style, inks, &span.look));
-        }
-        return shown;
-    }
-    for span in markdown::spans(text) {
-        job.sections.push(egui::text::LayoutSection {
-            leading_space: 0.0,
-            byte_range: ByteIndex(span.range.start)..ByteIndex(span.range.end),
-            format: super::page::format(style, inks, &span.look),
-        });
-    }
-    job
-}
-
 /// A few lines of a note in `style`, for the settings: a heading, a paragraph and a citation.
 pub(crate) fn sample(ui: &mut Ui, style: &NotesStyle, page: Option<super::cite_look::PageInks>) {
     let mut text = format!(
@@ -191,6 +160,8 @@ pub(crate) fn sample(ui: &mut Ui, style: &NotesStyle, page: Option<super::cite_l
                 state: &mut state,
                 embeds: &mut embeds,
                 chosen: None,
+                search: None,
+                scale: 1.0,
                 paper: None,
                 printing: None,
             }
@@ -216,6 +187,10 @@ struct Asked {
     look: Option<NotesStyle>,
     looks: bool,
     zoom: Option<f32>,
+    /// Begin a new page after the block the caret is in.
+    page: bool,
+    /// Open or shut the find bar.
+    find: Option<bool>,
     /// Show the note's file in the file manager.
     reveal: bool,
 }
@@ -321,6 +296,7 @@ fn toolbar(ui: &mut Ui, text: &str, style: &NotesStyle, inks: Inks, asked: &mut 
             ("text_strikethrough", "Strikethrough", Wrap::Strike, here.look.strike && !here.look.done),
             ("highlighter", "Highlight", Wrap::Highlight, here.look.highlight),
             ("code-xml", "Code", Wrap::Code, here.look.code),
+            ("text_superscript", "Inline equation", Wrap::Math, here.look.math),
             ("link", "Link", Wrap::Link, here.look.link),
         ] {
             if IconButton::new(IconId::new(icon)).label(tl!(label)).selected(on).show(ui).clicked() {
@@ -367,7 +343,8 @@ pub(super) fn picture_size(file: &Path) -> Option<[f32; 2]> {
 }
 
 /// A picture of the note, `file`, in at most `room`; a picture that can't be read says so.
-pub(super) fn picture(ui: &mut Ui, file: &Path, room: egui::Vec2) {
+/// It is `wide` when it was made so, and stands as `align` says. Returns where it is.
+pub(super) fn picture(ui: &mut Ui, file: &Path, room: egui::Vec2, wide: Option<f32>, align: Option<NoteAlign>) -> Option<Rect> {
     let id = egui::Id::unique(("myapp.notes.picture", file));
     let texture: Option<Option<egui::TextureHandle>> = ui.data(|d| d.get_temp(id));
     let texture = texture.unwrap_or_else(|| {
@@ -391,8 +368,11 @@ pub(super) fn picture(ui: &mut Ui, file: &Path, room: egui::Vec2) {
     match texture {
         Some(texture) => {
             let size = texture.size_vec2();
-            let scale = (room / size).min_elem().min(1.0);
-            ui.add(egui::Image::new((texture.id(), size * scale)));
+            let most = wide.map_or(1.0, |wide| wide / size.x);
+            let size = size * (room / size).min_elem().min(most);
+            let at = Rect::from_min_size(ui.cursor().min + vec2(super::frame::inset(align, size.x, room.x), 0.0), size);
+            ui.put(at, egui::Image::new((texture.id(), size)));
+            Some(at)
         }
         None => {
             Text::new(crate::i18n::fmt(
@@ -401,6 +381,7 @@ pub(super) fn picture(ui: &mut Ui, file: &Path, room: egui::Vec2) {
             ))
             .shade(Shade::Faint)
             .show(ui);
+            None
         }
     }
 }
@@ -491,9 +472,11 @@ impl MyAppApp {
                 self.note_changed(now);
             }
             Ask::Blocks(edit, picked) => {
+                if !picked.is_empty() {
+                    ctx.memory_mut(|m| m.request_focus(super::pick::picked_id()));
+                }
                 self.notes.editor.pick(picked, &edit.text);
                 if let Some(open) = self.notes.open.as_mut() {
-                    // The keys stay with the blocks chosen.
                     open.text = edit.text;
                 }
                 self.note_changed(now);
@@ -595,6 +578,13 @@ pub(crate) fn show(app: &mut MyAppApp, ui: &mut Ui) {
     let mut paper = own.breaks.then(|| Paper::of(&own, scale));
     let mut state = std::mem::take(&mut app.notes.editor);
     let mut title = app.notes.title.take();
+    let mut search = app.notes.search.take();
+    if ui.is_enabled() {
+        let pressed = ctx.input(|i| i.pointer.any_pressed().then(|| i.pointer.interact_pos()).flatten());
+        let whole = ui.max_rect();
+        let used = pressed.map_or(app.notes.used.is_some(), |at| whole.contains(at));
+        app.notes.used = used.then(|| ctx.cumulative_pass_nr());
+    }
     let mut named = None;
     let inks = Inks::of(ui, &style, page);
     let chosen = app.notes.selection.map(|[r, g, b]| Color32::from_rgb(r, g, b).gamma_multiply(0.35));
@@ -642,6 +632,8 @@ pub(crate) fn show(app: &mut MyAppApp, ui: &mut Ui) {
             state: &mut state,
             embeds: &mut app.notes.embeds,
             chosen,
+            search: search.as_mut(),
+            scale,
             paper,
             printing: None,
         };
@@ -670,6 +662,14 @@ pub(crate) fn show(app: &mut MyAppApp, ui: &mut Ui) {
             ui.add_space(SHEET_GAP);
         }
     });
+    if ui.is_enabled() && search.as_mut().is_some_and(|search| search.bar(ui, all)) {
+        // The keys go back to the words.
+        search = None;
+        if !reading {
+            ctx.memory_mut(|m| m.request_focus(editor_id()));
+        }
+    }
+    app.notes.search = search;
     app.notes.editor = state;
     app.notes.title = title;
     if let Some(name) = named {
@@ -757,12 +757,20 @@ fn header(app: &MyAppApp, ui: &mut Ui, asked: &mut Asked) {
         if !app.notes.reading {
             let insert = IconButton::new(IconId::new("plus")).label(tl!("Insert a block")).popup(PopupKind::Menu).show(ui);
             Menu::new(tl!("Insert a block")).opened_by(&insert.response, Trigger::Press).show(ui, |ui, _| {
-                for block in Block::ALL {
+                for block in Block::ALL.into_iter().filter(|b| app.notes.style.breaks || *b != Block::PageBreak) {
                     if MenuItem::new(tl!(block.label())).icon(IconId::new(block.icon())).show(ui).ran {
                         asked.insert = Some(block);
                     }
                 }
             });
+        }
+        // Sheets are only there to be added to when the note is divided into them.
+        if !app.notes.reading && app.notes.style.breaks && IconButton::new(IconId::new("file-plus-2")).label(tl!("New page")).show(ui).clicked() {
+            asked.page = true;
+        }
+        let finding = app.notes.search.is_some();
+        if IconButton::new(IconId::new("search")).label(tl!("Find in this note")).selected(finding).show(ui).clicked() {
+            asked.find = Some(!finding);
         }
         if app.notes.left.is_some() {
             Button::command("notes.back").show(ui);
@@ -852,6 +860,19 @@ fn act(app: &mut MyAppApp, ctx: &egui::Context, asked: Asked) {
             let edit = markdown::insert_block(&open.text, caret, None, block);
             open.apply(edit, now);
         }
+    }
+    if asked.page
+        && let Some(open) = app.notes.open.as_mut()
+    {
+        let edit = super::blocks::new_page(&open.text, open.caret);
+        open.apply(edit, now);
+        app.notes.editor.reveal = true;
+        app.note_changed(now);
+    }
+    match asked.find {
+        Some(true) => app.notes.open_find(),
+        Some(false) => app.notes.search = None,
+        None => {}
     }
     if let Some(edit) = asked.edit {
         app.note_asked(ctx, Ask::Edit(edit));

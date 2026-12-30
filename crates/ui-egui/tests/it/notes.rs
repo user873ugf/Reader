@@ -15,10 +15,10 @@ use crate::support::AppHarness as _;
 use crate::support::fixtures::pdf_pages;
 
 /// A library folder under the temp dir with `Essays/Plato.pdf`, removed when dropped.
-struct Shelf(PathBuf);
+pub struct Shelf(PathBuf);
 
 impl Shelf {
-    fn new(name: &str) -> Self {
+    pub fn new(name: &str) -> Self {
         let dir = std::env::temp_dir().join(format!("myapp-notes-{name}-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(dir.join("Essays")).unwrap();
@@ -37,13 +37,13 @@ impl Drop for Shelf {
     }
 }
 
-struct Session {
-    h: Harness<'static, MyAppApp>,
+pub struct Session {
+    pub h: Harness<'static, MyAppApp>,
     jobs: Arc<ManualJobs>,
 }
 
 impl Session {
-    fn settle(&mut self) {
+    pub fn settle(&mut self) {
         for _ in 0..4 {
             self.h.run_steps(2);
             self.jobs.run_all();
@@ -51,7 +51,7 @@ impl Session {
         self.h.run_steps(2);
     }
 
-    fn notes(&self) -> serde_json::Value {
+    pub fn notes(&self) -> serde_json::Value {
         self.h.state().notes_state()
     }
 
@@ -68,7 +68,7 @@ impl Session {
 }
 
 /// The app with the shelf as its library and its book open in the Notes panel.
-fn session(shelf: &Shelf) -> Session {
+pub fn session(shelf: &Shelf) -> Session {
     let jobs = Arc::new(ManualJobs::new());
     let host_jobs = jobs.clone();
     let root = shelf.0.to_string_lossy().into_owned();
@@ -428,7 +428,7 @@ fn the_title_of_a_note_is_its_files_name() {
 }
 
 /// Clicks at `at` with the mouse.
-fn click_at(h: &mut Harness<'static, MyAppApp>, at: egui::Pos2) {
+pub fn click_at(h: &mut Harness<'static, MyAppApp>, at: egui::Pos2) {
     h.hover_at(at);
     h.run_steps(1);
     h.drag_at(at);
@@ -568,16 +568,16 @@ fn the_notes_open_at_half_and_can_be_made_larger_than_the_book() {
     assert!((share(&s) - 0.5).abs() < 0.05, "it opens at half again: {}", share(&s));
 }
 
-fn note_rect(s: &Session) -> egui::Rect {
+pub fn note_rect(s: &Session) -> egui::Rect {
     s.h.get_by_role_and_label(Role::MultilineTextInput, "Note").rect()
 }
 
-fn press(s: &mut Session, label: &str) {
+pub fn press(s: &mut Session, label: &str) {
     s.h.get_by_role_and_label(Role::Button, label).click();
     s.h.run_steps(4);
 }
 
-fn text(s: &Session) -> String {
+pub fn text(s: &Session) -> String {
     s.notes()["text"].as_str().unwrap().to_owned()
 }
 
@@ -746,4 +746,44 @@ fn a_sheet_shows_its_number() {
         _ => false,
     });
     assert!(shown);
+}
+
+/// The words of a block, the colour over it when it is chosen and its handles have the same middle, in an empty note too.
+#[test]
+fn the_words_of_a_block_stand_in_its_middle() {
+    let shelf = Shelf::new("middle");
+    let mut s = session(&shelf);
+    for (text, block) in [("", 0), ("One line", 0), ("One line\n# Heading\nAnother", 1), ("One line\n# Heading\nAnother", 2)] {
+        s.h.set_option("note_text", text).unwrap();
+        s.h.run_steps(4);
+        // Down the note until the handles are at the block.
+        let note = note_rect(&s);
+        let mut tops = Vec::new();
+        let mut at = note.top() + 2.0;
+        while tops.len() <= block {
+            s.h.hover_at(egui::pos2(note.left() + 40.0, at));
+            s.h.run_steps(2);
+            let top = s.h.get_by_label(GRIP).rect().top();
+            if tops.last() != Some(&top) {
+                tops.push(top);
+            }
+            at += 4.0;
+            assert!(at < note.top() + 400.0, "block {block} of {text:?}");
+        }
+        let grip = s.h.get_by_label(GRIP).rect().center();
+        click_at(&mut s.h, grip);
+        s.h.run_steps(3);
+        let chosen = s.h.get_by_label("1 blocks chosen").rect().center().y;
+        assert!((chosen - grip.y).abs() < 1.5, "block {block} of {text:?}: the colour at {chosen}, the handles at {}", grip.y);
+        if text.is_empty() {
+            let hint = s.h.output().shapes.iter().find_map(|shape| match &shape.shape {
+                egui::Shape::Text(text) if text.galley.text().starts_with("Write your notes") => Some(text.visual_bounding_rect().center().y),
+                _ => None,
+            });
+            let hint = hint.expect("the hint shows");
+            assert!((chosen - hint).abs() < 3.0, "the colour at {chosen}, the hint at {hint}");
+        }
+        s.h.key_press(egui::Key::Escape);
+        s.h.run_steps(3);
+    }
 }

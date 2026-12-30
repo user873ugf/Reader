@@ -2,7 +2,7 @@
 //! room, and tables, pictures and the like leave a gap where the editor puts what they show. The line with the caret
 //! shows its marks, so what is typed is what is there.
 
-use std::collections::HashMap;
+use std::collections::{BTreeSet, HashMap};
 use std::hash::{Hash as _, Hasher as _};
 use std::ops::Range;
 use std::sync::Arc;
@@ -13,9 +13,12 @@ use egui::{Color32, FontFamily, FontId, Galley, Stroke, Ui, Vec2, vec2};
 use super::NotesStyle;
 use super::blocks::{self, Kind, Part};
 use super::cite_look::CiteLook;
+use super::equation::{self, Equation, Pen};
+use super::frame::{self, Frame};
 use super::markdown::{self, Line, Look, Span};
 use super::panel::Inks;
 use super::style::{NoteAlign, NoteBorder, NotePart, NoteWeight, PartLook};
+use crate::typeface::Typeface;
 
 /// The size marks are laid out at where they don't show: too small to see or to take room.
 const HIDDEN: f32 = 0.02;
@@ -52,6 +55,26 @@ pub(super) struct PartAt {
     pub live: bool,
     /// It cites a book.
     pub cites: bool,
+    /// How it stands on the page and how large it is, as the note says.
+    pub frame: Frame,
+    /// How far in the ground under its words starts, and how wide it is.
+    pub inset: f32,
+    pub width: f32,
+    /// How many of its lines its height leaves out.
+    pub rest: usize,
+    /// The language of its code, and whether it was told from the code.
+    pub language: Option<(&'static str, bool)>,
+}
+
+/// An equation among the words of a line.
+pub(super) struct MathAt {
+    /// Its first character in the note (chars), and its bytes.
+    pub at: usize,
+    pub range: Range<usize>,
+    pub drawn: Equation,
+    /// How far under the middle of its row the words' baseline is.
+    pub down: f32,
+    pub ink: Color32,
 }
 
 pub(super) struct Page {
@@ -62,6 +85,7 @@ pub(super) struct Page {
     pub starts: Vec<usize>,
     /// The room over each row of a table (by its block) that the sheets it lies on put there.
     pub apart: HashMap<usize, Vec<f32>>,
+    pub maths: Vec<MathAt>,
 }
 
 /// How the page is drawn.
@@ -75,6 +99,14 @@ pub(super) struct Drawing<'a> {
     pub heights: &'a HashMap<u64, f32>,
     /// It is laid out for paper: folded boxes are open.
     pub printing: bool,
+    /// How much larger than on paper it shows: sizes in the note are for paper.
+    pub scale: f32,
+    /// What equations are set in.
+    pub math: Typeface,
+    /// The blocks that show all their lines whatever their height.
+    pub open: &'a BTreeSet<usize>,
+    /// The block whose sides are being dragged, and how it stands meanwhile.
+    pub sizing: Option<(usize, Frame)>,
 }
 
 /// The kind of block a look is chosen for; a citation has looks of its own.
@@ -150,11 +182,6 @@ fn behind([r, g, b]: [u8; 3]) -> Color32 {
     Color32::from_rgba_unmultiplied(r, g, b, 102)
 }
 
-/// The format of a stretch that looks like `look`.
-pub(super) fn format(style: &NotesStyle, inks: Inks, look: &Look) -> TextFormat {
-    format_in(style, inks, look, part_by(look))
-}
-
 /// The format of a stretch that looks like `look` in a block that is `part`.
 pub(super) fn format_in(style: &NotesStyle, inks: Inks, look: &Look, part: NotePart) -> TextFormat {
     let own = style.looks.of(part);
@@ -226,12 +253,56 @@ struct Dress {
 /// How much smaller than the text the source of a citation is.
 const SOURCE: f32 = 0.84;
 
-/// One line of the note, `line`, laid out in `width`. `spans` are its stretches, at bytes of the note from `at`.
-fn line_galley(ui: &Ui, drawing: &Drawing<'_>, line: &str, at: usize, spans: &[Span], dress: Dress, width: f32) -> Arc<Galley> {
+/// The equation that starts at span `nth` of a line: its bytes with its signs, unless the caret is in it.
+fn formula_at(drawing: &Drawing<'_>, spans: &[Span], nth: usize) -> Option<Range<usize>> {
+    let [open, inner, close] = spans.get(nth..nth + 3)? else { return None };
+    let whole = open.range.start..close.range.end;
+    let typed_in = drawing.caret.is_some_and(|c| c > whole.start && c < whole.end);
+    (open.look.mark && inner.look.math && close.look.mark && !typed_in).then_some(whole)
+}
+
+/// The stretches of code `code`, at byte `at` of the note, in the colours of its `language`.
+fn coloured(code: &str, at: usize, language: Option<&str>, inks: Inks) -> Vec<Span> {
+    let plain = Look { code: true, ..Look::default() };
+    let words = language.map(|name| super::code::words(code, name)).unwrap_or_default();
+    let mut out = Vec::new();
+    let mut put = |range: Range<usize>, look: Look| {
+        // A line break belongs to no line.
+        let mut from = range.start;
+        for piece in code[range].split('\n') {
+            if !piece.is_empty() {
+                out.push(Span { range: at + from..at + from + piece.len(), look });
+            }
+            from += piece.len() + 1;
+        }
+    };
+    let mut done = 0;
+    for (range, word) in words {
+        let ink = word.ink(inks.text, inks.paper).map(|c| [c.r(), c.g(), c.b()]);
+        put(done..range.start, plain);
+        done = range.end;
+        put(range, Look { color: ink, italic: word == super::code::Word::Comment, ..plain });
+    }
+    put(done..code.len(), plain);
+    out
+}
+
+/// One line of the note, `line`, laid out in `width`. `spans` are its stretches, at bytes of the note from `at`; its equations
+/// are added to `maths`.
+fn line_galley(
+    ui: &Ui,
+    drawing: &Drawing<'_>,
+    (line, at): (&str, usize),
+    spans: &[Span],
+    dress: Dress,
+    width: f32,
+    maths: &mut Vec<MathAt>,
+) -> Arc<Galley> {
     let Dress { lead, live, .. } = dress;
     let mut job = LayoutJob { text: line.to_owned(), ..Default::default() };
     job.wrap.max_width = width;
     let mut sections = Vec::with_capacity(spans.len() + 1);
+    let mut stands: Vec<Range<usize>> = Vec::new();
     job.halign = match dress.align {
         NoteAlign::Center => egui::Align::Center,
         NoteAlign::Right => egui::Align::RIGHT,
@@ -287,13 +358,45 @@ fn line_galley(ui: &Ui, drawing: &Drawing<'_>, line: &str, at: usize, spans: &[S
         push(0..0, words(&Look::default()));
     }
     // A line of marks alone is as high as one with words: its caret has a place, and what follows stands clear of it.
-    let tagged = |span: &Span| span.look.tag && !dress.bare;
+    // The comment with a block's place and size shows nowhere.
+    let tagged = |span: &Span| span.look.tag && (!dress.bare || line[span.range.start - at..].trim_start().starts_with("<!--"));
     let alone = !line.is_empty() && (lead >= line.len() || spans.iter().all(|s| s.range.end <= at + lead || tagged(s)));
     let unseen = TextFormat { line_height: if alone { words(&Look::default()).line_height } else { Some(HIDDEN) }, ..hidden() };
     if lead > 0 {
         push(0..lead, unseen.clone());
     }
-    for span in spans {
+    let mut past = 0;
+    for (nth, span) in spans.iter().enumerate() {
+        if span.range.start < past {
+            continue;
+        }
+        if !dress.bare
+            && let Some(whole) = formula_at(drawing, spans, nth)
+        {
+            let format = words(&Look { code: false, math: false, italic: false, mark: false, ..spans[nth + 1].look });
+            let latex = &line[whole.start + 1 - at..whole.end - 1 - at];
+            let pen = Pen { face: drawing.math, words: drawing.style.face, size: format.font_id.size, ink: format.color };
+            if let Some(drawn) = equation::laid(ui, latex, pen, false, width - dress.indent) {
+                let (range, high) = (whole.start - at..whole.end - at, format.line_height.unwrap_or(format.font_id.size * 1.4));
+                let down = equation::baseline(ui, &format.font_id, high);
+                // Its row is high enough for all of it.
+                let past_row = (drawn.over - down).max(drawn.under + down) - high * 0.5;
+                let count = line[range.clone()].chars().count();
+                let room = TextFormat {
+                    line_height: Some(high + 2.0 * past_row.max(0.0)),
+                    extra_letter_spacing: (drawn.width - count as f32 * HIDDEN).max(0.0) / count.saturating_sub(1).max(1) as f32,
+                    ..hidden()
+                };
+                // An equation's first letter has none of it: egui puts it before each letter of a section, the first too.
+                let first = range.start..range.start + 1;
+                push(first.clone(), TextFormat { extra_letter_spacing: 0.0, ..room.clone() });
+                push(first.end..range.end, room);
+                stands.push(range);
+                past = whole.end;
+                maths.push(MathAt { at: 0, range: whole, drawn, down, ink: format.color });
+                continue;
+            }
+        }
         let range = span.range.start.max(at + lead) - at..span.range.end.max(at + lead) - at;
         if dress.bare && !span.look.mark {
             push(range, words(&Look { bullet: false, ..span.look }));
@@ -302,6 +405,17 @@ fn line_galley(ui: &Ui, drawing: &Drawing<'_>, line: &str, at: usize, spans: &[S
         } else {
             push(range, words(&span.look));
         }
+    }
+    if !stands.is_empty() {
+        // The words stay in the middle of a row an equation makes higher, as the equation is.
+        for section in &mut sections {
+            section.format.valign = egui::Align::Center;
+        }
+    }
+    // The room of an equation is one word: no line breaks in it.
+    for range in stands {
+        let letters = equation::stood_in(&line[range.clone()]);
+        job.text.replace_range(range, &letters);
     }
     // The spaces of what doesn't show take no part in filling a justified line.
     if job.justify {
@@ -406,6 +520,29 @@ struct Place {
 }
 
 /// How a line of a block of `kind` is dressed; `lead` is what starts it as the kind of line it is.
+/// The words of a table's cell in at most `width`, and the equations among them.
+pub(super) fn cell(ui: &Ui, drawing: &Drawing<'_>, text: &str, width: f32) -> (Arc<Galley>, Vec<MathAt>) {
+    let mut maths = Vec::new();
+    let dress = Dress {
+        part: NotePart::Text,
+        align: NoteAlign::Left,
+        indent: 0.0,
+        italic: false,
+        color: None,
+        mono: false,
+        bare: false,
+        lead: 0,
+        live: false,
+        source: false,
+        behind: None,
+    };
+    let galley = line_galley(ui, drawing, (text, 0), &markdown::spans(text), dress, width, &mut maths);
+    for math in &mut maths {
+        math.at = markdown::char_of(text, math.range.start);
+    }
+    (galley, maths)
+}
+
 fn dress_of(drawing: &Drawing<'_>, kind: &Kind, look: &PartLook, at: Place, (lead, align): (usize, NoteAlign)) -> Dress {
     let (style, inks) = (drawing.style, drawing.inks);
     let Place { nth, own, cites, caret_here } = at;
@@ -430,6 +567,31 @@ fn dress_of(drawing: &Drawing<'_>, kind: &Kind, look: &PartLook, at: Place, (lea
     }
 }
 
+/// The stretches of the code in block `source` in their colours, none for another block, and the language it is in.
+fn colours_of(source: &str, part: &Part, inks: Inks) -> (Vec<Span>, Option<(&'static str, bool)>) {
+    let at = part.range.start;
+    match &part.kind {
+        Kind::Code { language, .. } => {
+            let Some(from) = source.find('\n').map(|n| n + 1) else { return (Vec::new(), None) };
+            let closed = source[from..].rfind('\n').filter(|n| source[from + n + 1..].trim_start().starts_with("```"));
+            let ends_at_once = source[from..].trim_start().starts_with("```");
+            let to = if ends_at_once { from } else { closed.map_or(source.len(), |n| from + n + 1) };
+            let code = &source[from..to];
+            let found = super::code::language(language, code);
+            (coloured(code, at + from, found.map(|(name, _)| name), inks), found)
+        }
+        Kind::Html => {
+            let shown = frame::bare(source);
+            let mut spans = coloured(shown, at, super::code::named("html"), inks);
+            if shown.len() < source.len() {
+                spans.push(Span { range: at + shown.len()..at + source.len(), look: Look { mark: true, tag: true, ..Look::default() } });
+            }
+            (spans, None)
+        }
+        _ => (Vec::new(), None),
+    }
+}
+
 /// Lays `text` out as `drawing` says.
 pub(super) fn compose(ui: &Ui, text: &str, drawing: &Drawing<'_>) -> Page {
     let style = drawing.style;
@@ -439,6 +601,7 @@ pub(super) fn compose(ui: &Ui, text: &str, drawing: &Drawing<'_>) -> Page {
     let mut galleys: Vec<Arc<Galley>> = Vec::with_capacity(kinds.len());
     let mut lines: Vec<LineAt> = Vec::with_capacity(kinds.len());
     let mut parts: Vec<PartAt> = Vec::new();
+    let mut maths = Vec::new();
     let (mut y, mut span_at) = (0.0f32, 0usize);
     for part in blocks::parts(text) {
         let source = &text[part.range.clone()];
@@ -448,10 +611,21 @@ pub(super) fn compose(ui: &Ui, text: &str, drawing: &Drawing<'_>) -> Page {
         let boxed = matches!(part.kind, Kind::Callout { .. } | Kind::Code { live: false, .. } | Kind::Html);
         let shut = matches!(part.kind, Kind::Callout { folded: Some(true), .. }) && !live && !drawing.printing;
         let first = lines.len();
+        let frame = drawing.sizing.filter(|(index, _)| *index == parts.len()).map_or_else(|| frame::of(source, &part.kind), |(_, f)| f);
+        // Code stands on a ground of its own, as wide and as high as the note says.
+        let framed = matches!(part.kind, Kind::Code { live: false, .. } | Kind::Html);
+        let wide = frame.width.filter(|_| framed).map_or(drawing.width, |w| (w * drawing.scale).clamp(40.0_f32.min(drawing.width), drawing.width));
+        let aside = frame::inset(frame.align.filter(|_| framed), wide, drawing.width);
+        let (colours, language) = colours_of(source, &part, drawing.inks);
+        let mut colours = colours.into_iter().peekable();
         let look = look_of(style, &part.kind, cites);
         let room = Room::around(style, &part.kind, &look, (cites, boxed), parts.is_empty());
         let from = y + room.top;
         y += room.words;
+        if framed {
+            // The name of its language stands over its lines.
+            y += style.size * 1.1;
+        }
         let (pad, side, inset) = (room.pad, room.side, room.inset);
         let mut start = part.range.start;
         for (nth, line) in source.split('\n').enumerate() {
@@ -462,19 +636,26 @@ pub(super) fn compose(ui: &Ui, text: &str, drawing: &Drawing<'_>) -> Page {
             while spans.get(span_at).is_some_and(|s| s.range.start < range.end) {
                 span_at += 1;
             }
-            let line_spans = &spans[from_span..span_at];
+            let mut line_spans = &spans[from_span..span_at];
+            let mut own_spans = Vec::new();
+            while let Some(span) = colours.next_if(|s| s.range.start <= range.end) {
+                own_spans.push(span);
+            }
+            if !own_spans.is_empty() {
+                line_spans = &own_spans;
+            }
             // The span of the line break itself.
             while spans.get(span_at).is_some_and(|s| s.range.start == range.end && s.range.end == range.end + 1) {
                 span_at += 1;
             }
             let caret_here = drawing.caret.is_some_and(|c| (range.start..=range.end).contains(&c));
             let fence = matches!(kind, Line::Fence) && matches!(part.kind, Kind::Code { .. });
-            let gone = (own && !live) || (shut && nth > 0) || (fence && !live) || (part.kind == Kind::Properties && !live);
+            let gone = (own && !live) || (shut && nth > 0) || (fence && !caret_here) || (part.kind == Kind::Properties && !live);
             let depth = blocks::indent(line) as f32;
-            let left = style.size * left_of(&kind, own, boxed || cites, cites && style.cite == CiteLook::Marks, depth) + inset + side;
+            let left = style.size * left_of(&kind, own, boxed || cites, cites && style.cite == CiteLook::Marks, depth) + inset + side + aside;
             let at = Place { nth, own, cites, caret_here };
             // A line may have an alignment of its own.
-            let own_align = if own || cites || matches!(part.kind, Kind::Code { .. } | Kind::Html) { None } else { markdown::aligned(line) };
+            let own_align = if own || matches!(part.kind, Kind::Code { .. } | Kind::Html) { None } else { markdown::aligned(line) };
             let align = own_align.map_or(look.align, |a| a.align);
             let dress = dress_of(drawing, &part.kind, &look, at, (own_align.map_or_else(|| lead_of(line, &kind), |a| a.start), align));
             let lead = dress.lead;
@@ -486,13 +667,13 @@ pub(super) fn compose(ui: &Ui, text: &str, drawing: &Drawing<'_>) -> Page {
                 ui.fonts_mut(|fonts| fonts.layout_job(job))
             } else {
                 let right = if boxed { style.size * 0.9 } else { side };
-                let room = (drawing.width - left - right).max(40.0);
+                let room = (aside + wide - left - right).max(40.0);
                 shift = match align {
                     NoteAlign::Center => room * 0.5,
                     NoteAlign::Right => room,
                     NoteAlign::Left | NoteAlign::Justify => 0.0,
                 };
-                line_galley(ui, drawing, line, range.start, line_spans, dress, room)
+                line_galley(ui, drawing, (line, range.start), line_spans, dress, room, &mut maths)
             };
             if !gone {
                 // An empty line between a citation's paragraphs is half as high, unless it is being typed in.
@@ -511,11 +692,40 @@ pub(super) fn compose(ui: &Ui, text: &str, drawing: &Drawing<'_>) -> Page {
             y += kept.unwrap_or_else(|| guessed_height(&part.kind, source, row));
         }
         y += if boxed { BOX_PAD } else { pad };
-        parts.push(PartAt { lines: first..lines.len(), top: from, bottom: y, gap, live, cites, part });
+        let mut rest = 0;
+        if let Some(high) = frame.height.filter(|_| framed).map(|h| h * drawing.scale) {
+            let end = from + high;
+            if y > end + 0.5 && !live && !drawing.printing && !drawing.open.contains(&parts.len()) {
+                // What is under its lower edge doesn't show; a line there says how much that is.
+                let last = end - BOX_PAD - row;
+                for (line, galley) in lines[first..].iter_mut().zip(&mut galleys[first..]) {
+                    if line.bottom > last && line.bottom > line.top {
+                        rest += 1;
+                        let mut job = LayoutJob::single_section(text[line.range.clone()].to_owned(), hidden());
+                        job.wrap.max_width = f32::INFINITY;
+                        *galley = ui.fonts_mut(|fonts| fonts.layout_job(job));
+                        line.laid = galley.clone();
+                        (line.top, line.bottom) = (last, last);
+                    }
+                }
+                y = end;
+            }
+            y = y.max(end);
+        }
+        let lines = first..lines.len();
+        parts.push(PartAt { part, lines, top: from, bottom: y, gap, live, cites, frame, inset: aside, width: wide, rest, language });
         // Blocks breathe a little, and boxes more.
         y += room.after;
     }
-    Page { galley: Arc::new(together(ui, text, drawing, &galleys, &lines, y)), lines, parts, starts: Vec::new(), apart: HashMap::new() }
+    // The characters before each equation, counted once from the one before it.
+    let (mut chars, mut bytes) = (0, 0);
+    for math in &mut maths {
+        chars += text[bytes..math.range.start].chars().count();
+        bytes = math.range.start;
+        math.at = chars;
+    }
+    let galley = Arc::new(together(ui, text, drawing, &galleys, &lines, y));
+    Page { galley, lines, parts, starts: Vec::new(), apart: HashMap::new(), maths }
 }
 
 /// The lines' galleys as one of the whole text, each line's rows where the page has the line.
@@ -535,6 +745,13 @@ fn together(ui: &Ui, text: &str, drawing: &Drawing<'_>, galleys: &[Arc<Galley>],
     galley.rect = egui::Rect::from_min_size(egui::Pos2::ZERO, vec2(drawing.width, height));
     galley.mesh_bounds = bounds;
     galley
+}
+
+impl LineAt {
+    /// How tall the first row of its words is; nothing for a line that doesn't show.
+    pub fn row(&self) -> f32 {
+        self.laid.rows.first().map_or(0.0, |row| row.height()).min(self.bottom - self.top)
+    }
 }
 
 impl Page {

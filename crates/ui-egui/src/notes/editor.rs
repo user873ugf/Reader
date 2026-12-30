@@ -105,7 +105,7 @@ pub(crate) struct State {
     caret: Option<usize>,
     /// The block whose menu is open.
     menu: Option<usize>,
-    drag: Option<usize>,
+    pub(super) drag: Option<usize>,
     /// The keys were used after the mouse last moved: the handles go with the caret, not with a mouse at rest.
     typing: bool,
     /// Where the mouse was when it last moved.
@@ -133,6 +133,18 @@ pub(crate) struct State {
     pub(super) rows: HashMap<usize, Vec<f32>>,
     /// Where each exported page starts in the text (bytes), as last worked out.
     pub(super) breaks: Vec<usize>,
+    /// Where the menu of a block was asked for with a press on the block itself.
+    menu_at: Option<egui::Pos2>,
+    /// The block whose edge is being dragged.
+    pub(super) sizing: Option<super::size::Sizing>,
+    /// The blocks that show all their lines whatever height they were given.
+    open: BTreeSet<usize>,
+    /// Where what a block shows was drawn this pass.
+    shown: Option<Rect>,
+    /// The caret was put somewhere that may be out of sight: it is brought into it.
+    pub(super) reveal: bool,
+    pub(super) language: Option<super::language::LanguageCard>,
+    pub(super) language_at: Option<Rect>,
 }
 
 impl State {
@@ -244,6 +256,10 @@ pub(super) struct Editor<'a> {
     pub chosen: Option<Color32>,
     /// The sheets it is divided into; none for one that runs on.
     pub paper: Option<Paper>,
+    /// How much larger than on paper the note shows: the sizes its blocks have are for paper.
+    pub scale: f32,
+    /// The search in the note, while its bar is open.
+    pub search: Option<&'a mut super::find::NoteFind>,
     /// The note is laid out for paper, in these colours: its pictures are only given their place.
     pub printing: Option<(Inks, &'a mut Vec<(Rect, PathBuf)>)>,
 }
@@ -294,7 +310,13 @@ fn held_keys() -> egui::Id {
 pub(crate) fn hold_caret_keys(ctx: &egui::Context, raw: &mut egui::RawInput) {
     let Some(focused) = ctx.memory(|m| m.focused()) else { return };
     let cell = ctx.data(|d| d.get_temp::<egui::Id>(cell_field()));
-    if focused != editor_id() && focused != super::pick::picked_id() && focused != title_id() && focused != link_field() && Some(focused) != cell {
+    if focused != editor_id()
+        && focused != super::pick::picked_id()
+        && focused != title_id()
+        && focused != link_field()
+        && focused != super::language::language_field()
+        && Some(focused) != cell
+    {
         return;
     }
     let mut held = Vec::new();
@@ -338,7 +360,7 @@ fn link_field() -> egui::Id {
 }
 
 /// What a control over the words senses: a drag too, which would else reach the words under it and move the caret there.
-fn over_text() -> Sense {
+pub(super) fn over_text() -> Sense {
     Sense::click_and_drag()
 }
 
@@ -383,6 +405,47 @@ fn more_of(ui: &mut Ui, table: Rect, index: usize, inks: Inks) -> Option<i32> {
     pressed
 }
 
+/// How wide the columns of `table` are in `room`, each as its widest words, which `wide` tells for a text and whether it is in
+/// the first row. Drawn out over the room unless it is `loose`.
+fn column_widths(table: &blocks::Table, room: f32, loose: bool, wide: impl Fn(&str, bool) -> f32) -> Vec<f32> {
+    let widest = |c: usize| table.rows.iter().enumerate().map(|(r, row)| row.get(c).map_or(0.0, |t| wide(t, r == 0))).fold(0.0, f32::max);
+    let widths = (0..table.columns().max(1)).map(|c| (widest(c) + 18.0).clamp(56.0, room.max(56.0)));
+    let sum: f32 = widths.clone().sum();
+    let scale = match room / sum {
+        fits if fits > 1.0 && loose => 1.0,
+        fits => fits.min(1.6),
+    };
+    widths.map(|w| w * scale).collect()
+}
+
+/// The words of a cell, and the equations among them, from `corner`.
+fn cell_words(ui: &Ui, corner: egui::Pos2, galley: Arc<egui::Galley>, maths: &[page::MathAt], inks: Inks) {
+    for math in maths {
+        let row = galley.pos_from_cursor(CCursor { index: math.at.into(), prefer_next_row: true }).translate(corner.to_vec2());
+        math.drawn.paint(ui.painter(), super::equation::on_row(row, math.down), math.ink);
+    }
+    ui.painter().galley(corner, galley, inks.text);
+}
+
+/// The menu of a cell: where its table, which stands as `now`, is to stand, and which row or column to add (0, 1) or take out
+/// (2, 3).
+fn table_menu(ui: &mut Ui, cell: &Response, now: Option<super::style::NoteAlign>) -> (Option<super::style::NoteAlign>, Option<i32>) {
+    let (mut to, mut picked) = (None, None);
+    Menu::context(tl!("Table"), cell).show(ui, |ui, _| {
+        for (icon, label, align) in super::size::ALIGNS.into_iter().take(3) {
+            if MenuItem::new(tl!(label)).icon(IconId::new(icon)).selected(now == Some(align)).show(ui).ran {
+                to = Some(align);
+            }
+        }
+        for (label, what) in [(tl!("Insert row below"), 0), (tl!("Insert column after"), 1), (tl!("Delete row"), 2), (tl!("Delete column"), 3)] {
+            if MenuItem::new(label.to_string()).show(ui).ran {
+                picked = Some(what);
+            }
+        }
+    });
+    (to, picked)
+}
+
 /// A triangle that points right (shut) or down (open).
 fn fold_mark(ui: &Ui, at: egui::Pos2, open: bool, ink: Color32) {
     let r = 3.5;
@@ -392,6 +455,26 @@ fn fold_mark(ui: &Ui, at: egui::Pos2, open: bool, ink: Color32) {
         vec![at + vec2(-r * 0.6, -r), at + vec2(r * 0.8, 0.0), at + vec2(-r * 0.6, r)]
     };
     ui.painter().add(Shape::convex_polygon(points, ink, Stroke::NONE));
+}
+
+/// Before Backspace or Delete takes a character at byte `at` of `text`: past what `hidden` says never shows in a line, so the
+/// key takes the character on its other side.
+fn step_over(ctx: &egui::Context, text: &str, at: usize, hidden: impl Fn(&str) -> Vec<Range<usize>>) {
+    for (key, back) in [(egui::Key::Backspace, true), (egui::Key::Delete, false)] {
+        if ctx.input(|i| i.key_pressed(key)) {
+            let line = markdown::line_around(text, at);
+            let tags = hidden(&text[line.clone()]);
+            let mut to = at - line.start;
+            let past = |to: usize| tags.iter().find(|t| if back { t.end == to } else { t.start == to }).filter(|t| !t.is_empty());
+            while let Some(tag) = past(to) {
+                to = if back { tag.start } else { tag.end };
+            }
+            if to != at - line.start {
+                let to = markdown::char_of(text, line.start + to);
+                select(ctx, to, to);
+            }
+        }
+    }
 }
 
 /// The picture pasted into the note this pass.
@@ -478,6 +561,7 @@ impl Editor<'_> {
         }
         // The grounds of boxes lie under the words.
         let ground: Vec<_> = (0..page.parts.len() + 4).map(|_| ui.painter().add(Shape::Noop)).collect();
+        self.look_at(ui, &page, origin, inks, range.map(|(_, caret)| caret));
         let before = out.ask.is_none().then(|| self.text.clone());
         let had_focus = focused;
         let response = {
@@ -487,14 +571,21 @@ impl Editor<'_> {
             let laid = page.galley.clone();
             let before = self.text.clone();
             let (style, state, paper) = (self.style, &*self.state, self.paper);
+            let (scale, math) = (self.scale, self.math_face(ui));
             let fresh = |ui: &Ui, text: &str| {
                 let caret = state.lit.map(|c| markdown::byte_of(text, markdown::char_of(&before, c.min(before.len()))));
-                laid_out(ui, text, &Drawing { style, inks, width, caret, heights: &state.heights, printing: false }, &state.rows, paper).galley
+                let sizing = state.sizing.map(|s| (s.part, s.frame));
+                let (heights, open) = (&state.heights, &state.open);
+                let drawing = Drawing { style, inks, width, caret, heights, printing: false, scale, math, open, sizing };
+                laid_out(ui, text, &drawing, &state.rows, paper).galley
             };
             let mut layouter = |ui: &Ui, buf: &dyn egui::TextBuffer, _: f32| {
                 if buf.as_str() == before { laid.clone() } else { fresh(ui, buf.as_str()) }
             };
-            let hint = tl!("Write your notes here. Type / for headings, lists, tables and more.");
+            // As the first words will stand: in their type, in the middle of their line.
+            let row = page.lines.first().map(super::page::LineAt::row);
+            let hint = egui::RichText::new(tl!("Write your notes here. Type / for headings, lists, tables and more."));
+            let hint = hint.font(page::font(self.style, &markdown::Look::default())).line_height(row);
             if self.printing.is_some() {
                 for line in page.lines.iter().filter(|l| l.bottom - l.top > 0.5) {
                     child.painter().galley(origin + vec2(line.left + line.shift, line.top), line.laid.clone(), inks.text);
@@ -598,21 +689,41 @@ impl Editor<'_> {
             if let Some(ask) = self.handles(ui, &page, origin, width, inks) {
                 out.ask = Some(ask);
             }
-            if let Some(ask) = self.bar(ui, &page, origin, inks) {
-                out.ask = Some(ask);
-            }
-            if let Some(ask) = self.link_card(ui, &page, origin, inks) {
-                out.ask = Some(ask);
-            }
-            if let Some((range, blocks)) = slash
-                && let Some(ask) = self.slash_rows(ui, &page, origin, range, &blocks, inks)
-            {
+            if let Some(ask) = self.floating(ui, &page, origin, inks, slash) {
                 out.ask = Some(ask);
             }
         }
         self.links(ui, &page, origin, &response, &mut out);
         self.snap(&ctx, &page);
         out
+    }
+
+    /// Brings into sight what was asked for, and marks what is looked for in the note.
+    fn look_at(&mut self, ui: &Ui, page: &Page, origin: egui::Pos2, inks: Inks, caret: Option<usize>) {
+        if !ui.is_enabled() {
+            return;
+        }
+        if let Some(caret) = caret.filter(|_| self.state.reveal) {
+            self.state.reveal = false;
+            let at = page.galley.pos_from_cursor(CCursor::new(caret)).translate(origin.to_vec2());
+            ui.scroll_to_rect(at, Some(egui::Align::Center));
+        }
+        if let Some(search) = self.search.as_deref_mut() {
+            search.refresh(self.text, caret);
+            search.paint(ui, page, self.text, origin, inks);
+        }
+    }
+
+    /// What floats over the note while it is written: the bar of formats, the cards and the "/" menu.
+    fn floating(&mut self, ui: &mut Ui, page: &Page, origin: egui::Pos2, inks: Inks, slash: Option<(Range<usize>, Vec<Block>)>) -> Option<Ask> {
+        let mut ask = self.bar(ui, page, origin, inks);
+        ask = self.link_card(ui, page, origin, inks).or(ask);
+        ask = self.language_card(ui, inks).or(ask);
+        self.formula_card(ui, page, origin, inks);
+        if let Some((range, blocks)) = slash {
+            ask = self.slash_rows(ui, page, origin, range, &blocks, inks).or(ask);
+        }
+        ask
     }
 
     /// [`Self::dress`] for every block in sight.
@@ -627,12 +738,66 @@ impl Editor<'_> {
         let clip = ui.clip_rect();
         let mut asked = None;
         for (index, (part, under)) in page.parts.iter().zip(ground).enumerate() {
-            let rect = Rect::from_min_max(origin + vec2(0.0, part.top), origin + vec2(width, part.bottom));
+            let (left, right) = (part.inset, part.inset + part.width.min(width));
+            let rect = Rect::from_min_max(origin + vec2(left, part.top), origin + vec2(right, part.bottom));
             if rect.expand(40.0).intersects(clip) {
+                self.state.shown = None;
                 asked = self.dress(ui, page, index, rect, *under, inks).or(asked);
+                if self.printing.is_none()
+                    && !self.reading
+                    && let Some(at) = self.state.shown.take()
+                {
+                    asked = self.edges(ui, page, index, at, inks).or(asked);
+                }
+            }
+        }
+        for math in &page.maths {
+            let row = page.galley.pos_from_cursor(CCursor { index: math.at.into(), prefer_next_row: true }).translate(origin.to_vec2());
+            if row.expand(math.drawn.height()).intersects(clip) || self.printing.is_some() {
+                math.drawn.paint(ui.painter(), super::equation::on_row(row, math.down), math.ink);
             }
         }
         asked
+    }
+
+    /// What the note's equations are set in; it is looked for once a note has one.
+    fn math_face(&self, ui: &Ui) -> crate::typeface::Typeface {
+        if self.text.contains('$') { super::equation::face(ui.ctx(), self.style.face) } else { self.style.face }
+    }
+
+    /// The equation the caret is in, drawn under its line as it is typed.
+    fn formula_card(&self, ui: &Ui, page: &Page, origin: egui::Pos2, inks: Inks) {
+        let ctx = ui.ctx();
+        let Some((anchor, caret)) = selection(ctx).filter(|_| ctx.memory(|m| m.has_focus(editor_id()))) else { return };
+        let at = markdown::byte_of(self.text, caret);
+        let part = page.parts.iter().find(|p| (p.part.range.start..=p.part.range.end).contains(&at));
+        if part.is_none_or(|p| p.gap.is_some() || matches!(p.part.kind, Kind::Code { .. } | Kind::Html | Kind::Properties)) {
+            return;
+        }
+        let line = markdown::line_around(self.text, at);
+        let source = &self.text[line.clone()];
+        let spans = markdown::spans(source);
+        let here = |s: &&markdown::Span| s.look.math && (s.range.start..=s.range.end).contains(&(at - line.start));
+        let Some(math) = spans.iter().find(here) else { return };
+        let anchor = markdown::byte_of(self.text, anchor);
+        if !(line.start + math.range.start..=line.start + math.range.end).contains(&anchor) {
+            return;
+        }
+        let pen = super::equation::Pen { face: self.math_face(ui), words: self.style.face, size: self.style.size * 1.15, ink: inks.text };
+        let Some(drawn) = super::equation::laid(ui, &source[math.range.clone()], pen, false, 420.0) else { return };
+        let first = markdown::char_of(self.text, line.start + math.range.start);
+        let under = page.galley.pos_from_cursor(CCursor::new(first)).translate(origin.to_vec2());
+        egui::Area::new(egui::Id::unique("myapp.notes.formula-card"))
+            .order(egui::Order::Foreground)
+            .interactable(false)
+            .fixed_pos(under.left_bottom() + vec2(-8.0, 6.0))
+            .constrain_to(ctx.content_rect())
+            .show(ctx, |ui| {
+                inks.sheet(ui).show(ui, |ui| {
+                    let rect = ui.allocate_exact_size(vec2(drawn.width, drawn.height()), Sense::hover()).0;
+                    drawn.paint(ui.painter(), rect.left_top() + vec2(0.0, drawn.over), inks.text);
+                });
+            });
     }
 
     /// The page for the text as it is, kept while nothing about it changes.
@@ -647,6 +812,11 @@ impl Editor<'_> {
         }
         self.style.key().hash(&mut hasher);
         inks.hash(&mut hasher);
+        self.scale.to_bits().hash(&mut hasher);
+        let (math, sizing) = (self.math_face(ui), self.state.sizing.map(|s| (s.part, s.frame)));
+        math.hash(&mut hasher);
+        self.state.open.hash(&mut hasher);
+        format!("{sizing:?}").hash(&mut hasher);
         let mut heights: Vec<(u64, u32)> = self.state.heights.iter().map(|(k, h)| (*k, h.to_bits())).collect();
         heights.sort_unstable();
         heights.hash(&mut hasher);
@@ -664,7 +834,8 @@ impl Editor<'_> {
         }
         let caret = self.state.lit.map(|c| c.min(self.text.len()));
         let printing = self.printing.is_some();
-        let drawing = Drawing { style: self.style, inks, width, caret, heights: &self.state.heights, printing };
+        let (heights, open) = (&self.state.heights, &self.state.open);
+        let drawing = Drawing { style: self.style, inks, width, caret, heights, printing, scale: self.scale, math, open, sizing };
         let page = Arc::new(laid_out(ui, self.text, &drawing, &self.state.rows, self.paper));
         self.state.breaks.clone_from(&page.starts);
         self.state.page = Some((key, page.clone()));
@@ -708,6 +879,9 @@ impl Editor<'_> {
         if pressed(command | Modifiers::SHIFT, Key::X) {
             return Some(markdown::wrap(text, anchor, caret, Wrap::Strike));
         }
+        if pressed(command | Modifiers::SHIFT, Key::E) {
+            return Some(markdown::wrap(text, anchor, caret, Wrap::Math));
+        }
         if pressed(command | Modifiers::SHIFT, Key::H) {
             return Some(markdown::wrap(text, anchor, caret, Wrap::Highlight));
         }
@@ -745,6 +919,23 @@ impl Editor<'_> {
         }
         let kind = parts.get(index).map(|p| &p.kind);
         let words = !matches!(kind, Some(Kind::Code { .. } | Kind::Html | Kind::Table | Kind::Formula | Kind::Properties));
+        if anchor == caret && matches!(kind, Some(Kind::Html | Kind::Formula)) {
+            step_over(ctx, text, at, |line| super::frame::comment(line).map(|(at, _)| at).into_iter().collect());
+        }
+        if anchor == caret
+            && matches!(kind, Some(Kind::Code { live: false, .. }))
+            && let Some(part) = parts.get(index)
+        {
+            // The marks around code don't show: the keys never run its lines into them, and take an empty block away whole.
+            let lines = &text[part.range.clone()];
+            let first = lines.find('\n').map(|n| part.range.start + n + 1);
+            let last = lines.rfind('\n').map(|n| part.range.start + n);
+            let back = first == Some(at) && ctx.input(|i| i.key_pressed(Key::Backspace));
+            if back || (last == Some(at) && ctx.input(|i| i.key_pressed(Key::Delete))) {
+                ctx.input_mut(|i| i.events.retain(|e| !matches!(e, egui::Event::Key { key: Key::Backspace | Key::Delete, pressed: true, .. })));
+                return if back && blocks::inside(lines).trim().is_empty() { blocks::deleted(text, index) } else { None };
+            }
+        }
         if anchor == caret && words {
             if ctx.input(|i| i.key_pressed(Key::Enter) && i.modifiers.is_none()) {
                 let line = markdown::line_around(text, at);
@@ -770,22 +961,7 @@ impl Editor<'_> {
                 pressed(Modifiers::NONE, Key::Backspace);
                 return Some(edit);
             }
-            // A tag never shows: the key takes the character on its other side.
-            for (key, back) in [(Key::Backspace, true), (Key::Delete, false)] {
-                if ctx.input(|i| i.key_pressed(key)) {
-                    let line = markdown::line_around(text, at);
-                    let tags = markdown::hidden_tags(&text[line.clone()]);
-                    let mut to = at - line.start;
-                    let past = |to: usize| tags.iter().find(|t| if back { t.end == to } else { t.start == to }).filter(|t| !t.is_empty());
-                    while let Some(tag) = past(to) {
-                        to = if back { tag.start } else { tag.end };
-                    }
-                    if to != at - line.start {
-                        let to = markdown::char_of(text, line.start + to);
-                        select(ctx, to, to);
-                    }
-                }
-            }
+            step_over(ctx, text, at, markdown::hidden_tags);
             for (modifiers, deeper) in [(Modifiers::SHIFT, false), (Modifiers::NONE, true)] {
                 if ctx.input(|i| i.key_pressed(Key::Tab) && i.modifiers == modifiers)
                     && let Some(edit) = blocks::shifted(text, caret, deeper)
@@ -818,7 +994,9 @@ impl Editor<'_> {
         if self.state.slash.1 != query {
             self.state.slash = (0, query.clone());
         }
-        let blocks = markdown::matching_blocks(&query, |b| tl!(b.label()).to_string());
+        let mut blocks = markdown::matching_blocks(&query, |b| tl!(b.label()).to_string());
+        // A note that runs on has no pages to begin.
+        blocks.retain(|b| self.style.breaks || *b != Block::PageBreak);
         (!blocks.is_empty()).then_some((range, blocks))
     }
 
@@ -1040,18 +1218,20 @@ impl Editor<'_> {
                 );
             }
             Kind::Callout { name, folded } => return self.boxed(ui, page, index, (rect, under), inks, (name, *folded)),
-            Kind::Code { live: false, language } => {
+            Kind::Code { live: false, .. } => {
                 if look.background.is_none() {
                     ui.painter().set(under, Shape::rect_filled(rect, CornerRadius::same(6), inks.code_bg));
                 }
-                if !part.live && !language.is_empty() {
-                    ui.painter().text(rect.right_top() + vec2(-8.0, 5.0), Align2::RIGHT_TOP, language, egui::FontId::proportional(11.0), inks.faint);
-                }
+                self.language_name(ui, part, index, rect, inks);
+                self.rest_of(ui, part, index, rect, inks);
+                self.state.shown = Some(rect);
             }
             Kind::Html => {
                 if look.background.is_none() {
                     ui.painter().set(under, Shape::rect_filled(rect, CornerRadius::same(6), inks.code_bg));
                 }
+                self.rest_of(ui, part, index, rect, inks);
+                self.state.shown = Some(rect);
                 if !self.reading {
                     let at = Rect::from_min_size(rect.right_top() + vec2(-112.0, 4.0), vec2(106.0, 18.0));
                     let label = tl!("Show as a page");
@@ -1061,7 +1241,9 @@ impl Editor<'_> {
                     ui.painter().text(at.right_center(), Align2::RIGHT_CENTER, label, egui::FontId::proportional(11.5), ink);
                     if button.clicked() {
                         let mut text = self.text.clone();
-                        text.replace_range(part.part.range.clone(), &format!("```html live\n{source}\n```"));
+                        let live = format!("```html live\n{}\n```", super::frame::bare(&source));
+                        let kind = Kind::Code { language: "html".to_owned(), live: true };
+                        text.replace_range(part.part.range.clone(), &super::frame::with(&live, &kind, &part.frame).unwrap_or(live));
                         return Some(Ask::Text(text));
                     }
                 }
@@ -1088,6 +1270,28 @@ impl Editor<'_> {
             }
         }
         None
+    }
+
+    /// Under code its height cuts: how many lines more there are, which a press shows; and one that hides them again.
+    fn rest_of(&mut self, ui: &Ui, part: &PartAt, index: usize, rect: Rect, inks: Inks) {
+        let opened = self.state.open.contains(&index) && part.frame.height.is_some() && !part.live;
+        if self.printing.is_some() || (part.rest == 0 && !opened) {
+            return;
+        }
+        let label =
+            if opened { tl!("Show fewer lines").to_owned() } else { crate::i18n::fmt(tl!("Show {n} more lines"), &[("n", &part.rest.to_string())]) };
+        let font = egui::FontId::proportional((self.style.size * 0.8).max(8.0));
+        let galley = ui.fonts_mut(|f| f.layout_no_wrap(label.clone(), font, inks.link));
+        let at = Align2::LEFT_BOTTOM.anchor_size(rect.left_bottom() + vec2(self.style.size * 1.1, -4.0), galley.size());
+        let button = ui.interact(at.expand(3.0), editor_id().with(("rest", index)), over_text());
+        button.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, &label));
+        if button.hovered() || button.has_focus() {
+            ui.painter().rect_filled(button.rect, CornerRadius::same(4), inks.hover);
+        }
+        ui.painter().galley(at.min, galley, inks.link);
+        if button.on_hover_cursor(egui::CursorIcon::PointingHand).clicked() && !self.state.open.remove(&index) {
+            self.state.open.insert(index);
+        }
     }
 
     /// A box: its ground, its bar, its title and its fold. A citation is one, and a click anywhere on it goes to its words.
@@ -1143,8 +1347,12 @@ impl Editor<'_> {
             if let Some(first) = shown.get_mut(..1) {
                 first.make_ascii_uppercase();
             }
-            let at = pos2(rect.left() + first.left, y);
-            ui.painter().text(at, Align2::LEFT_CENTER, shown, page::font(self.style, &markdown::Look { bold: true, ..Default::default() }), tint);
+            let (at, align) = match part.frame.align {
+                Some(super::style::NoteAlign::Center) => (pos2(rect.center().x, y), Align2::CENTER_CENTER),
+                Some(super::style::NoteAlign::Right) => (pos2(rect.right() - size * 0.9, y), Align2::RIGHT_CENTER),
+                _ => (pos2(rect.left() + first.left, y), Align2::LEFT_CENTER),
+            };
+            ui.painter().text(at, align, shown, page::font(self.style, &markdown::Look { bold: true, ..Default::default() }), tint);
         }
         if self.printing.is_some() {
             return None;
@@ -1197,12 +1405,39 @@ impl Editor<'_> {
                 None
             }
             Kind::Formula => {
-                let shown = craft_math::latex_text::latex_to_linear(&blocks::inside(source));
-                let font = egui::FontId::proportional(self.style.size * 1.15);
-                let galley = ui.fonts_mut(|f| f.layout(shown, font, inks.text, width));
-                let rect = ui.allocate_exact_size(vec2(width, galley.size().y + self.style.size * 0.6), Sense::hover()).0;
-                ui.painter().galley(rect.center() - galley.size() / 2.0, galley, inks.text);
-                None
+                let latex = blocks::inside(source);
+                let size = self.style.size;
+                let pen = super::equation::Pen { face: self.math_face(ui), words: self.style.face, size: size * 1.2, ink: inks.text };
+                let label = format!("{}: {}", tl!("Equation"), craft_math::latex_text::latex_to_linear(&latex));
+                let drawn = super::equation::laid(ui, &latex, pen, true, width);
+                let (rect, response) = if let Some(drawn) = drawn {
+                    let (rect, response) = ui.allocate_exact_size(vec2(width, drawn.height() + size * 0.8), self.over_formula());
+                    // In the middle of the page unless the note says otherwise.
+                    let align = part.frame.align.or(Some(super::style::NoteAlign::Center));
+                    let left = rect.left() + super::frame::inset(align, drawn.width, width);
+                    drawn.paint(ui.painter(), pos2(left, rect.top() + size * 0.4 + drawn.over), inks.text);
+                    (rect, response)
+                } else {
+                    let hint = if latex.trim().is_empty() { tl!("An empty equation: write it in LaTeX") } else { latex.as_str() };
+                    let galley = ui.fonts_mut(|f| f.layout(hint.to_owned(), egui::FontId::proportional(size), inks.faint, width));
+                    let (rect, response) = ui.allocate_exact_size(vec2(width, galley.size().y + size * 0.6), self.over_formula());
+                    ui.painter().galley(rect.center() - galley.size() / 2.0, galley, inks.faint);
+                    (rect, response)
+                };
+                response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, &label));
+                if self.reading || self.printing.is_some() || part.live {
+                    return None;
+                }
+                if response.hovered() || response.has_focus() {
+                    ui.painter().rect_filled(rect, CornerRadius::same(6), inks.hover.gamma_multiply(0.5));
+                }
+                // A press opens it, the caret at the end of what is written.
+                response.on_hover_cursor(egui::CursorIcon::Text).clicked().then(|| {
+                    let start = part.part.range.start;
+                    let end = start + super::frame::bare(source).trim_end().trim_end_matches("$$").trim_end().len();
+                    let caret = markdown::char_of(self.text, end.max(start + 2));
+                    Ask::Edit(Edited { text: self.text.clone(), anchor: caret, caret })
+                })
             }
             Kind::Table => self.table(ui, part, index, (source, page.apart.get(&index).map_or(&[], Vec::as_slice)), inks),
             Kind::Embed(Embed::Picture(target)) if !embeds::is_address(target) => {
@@ -1211,11 +1446,16 @@ impl Editor<'_> {
                     // The picture goes in as its file; here it takes its place, never taller than a page.
                     let [w, h] = super::panel::picture_size(&file).unwrap_or([1.0, 0.0]);
                     let tallest = (self.style.page[1] - self.style.page_margins[0] - self.style.page_margins[2]) / super::style::PRINT - 4.0;
-                    let scale = (width / w).min(1.0).min(tallest / h.max(1.0));
-                    let rect = ui.allocate_exact_size(vec2(w, h) * scale, Sense::hover()).0;
-                    pictures.push((rect, file));
+                    let wide = part.frame.width.unwrap_or(w).min(width);
+                    let scale = (wide / w).min(tallest / h.max(1.0));
+                    let size = vec2(w, h) * scale;
+                    let rect = ui.allocate_exact_size(vec2(width, size.y), Sense::hover()).0;
+                    let at = rect.min + vec2(super::frame::inset(part.frame.align, size.x, width), 0.0);
+                    pictures.push((Rect::from_min_size(at, size), file));
                 } else {
-                    super::panel::picture(ui, &file, vec2(width, self.paper.map_or(f32::INFINITY, |p| p.tall() - 4.0)));
+                    let room = vec2(width, self.paper.map_or(f32::INFINITY, |p| p.tall() - 4.0));
+                    let wide = part.frame.width.map(|w| w * self.scale);
+                    self.state.shown = super::panel::picture(ui, &file, room, wide, part.frame.align);
                 }
                 None
             }
@@ -1235,7 +1475,7 @@ impl Editor<'_> {
                     ui.painter().galley(rect.min, galley, inks.link);
                     return None;
                 }
-                self.player(ui, source, (icon, &name), embeds::page_of(embed, folder), Some(embed), inks)
+                self.player(ui, (source, part.frame), (icon, &name), embeds::page_of(embed, folder), Some(embed), inks)
             }
             Kind::Code { live: true, .. } if self.printing.is_some() => {
                 // What runs can't be printed: its place says so.
@@ -1246,10 +1486,15 @@ impl Editor<'_> {
                 let key = editor_id().with(("online", source));
                 let online = ui.data(|d| d.get_temp::<bool>(key)).unwrap_or(false);
                 let play = WebPage::Html { source: blocks::inside(source), online };
-                self.player(ui, source, ("code-xml", tl!("Interactive HTML")), Some(play), None, inks)
+                self.player(ui, (source, part.frame), ("code-xml", tl!("Interactive HTML")), Some(play), None, inks)
             }
             _ => None,
         }
+    }
+
+    /// What an equation of its own senses: a press while the note is written.
+    fn over_formula(&self) -> Sense {
+        if self.reading || self.printing.is_some() { Sense::hover() } else { over_text() }
     }
 
     /// A card for something that plays: its name, a button that plays it here, and one for the person's own browser. While
@@ -1257,17 +1502,22 @@ impl Editor<'_> {
     fn player(
         &mut self,
         ui: &mut Ui,
-        source: &str,
+        (source, frame): (&str, super::frame::Frame),
         (icon, name): (&'static str, &str),
         plays: Option<WebPage>,
         embed: Option<&Embed>,
         inks: Inks,
     ) -> Option<Ask> {
         let mut ask = None;
-        let width = ui.max_rect().width();
+        let room = ui.max_rect().width();
+        let width = frame.width.map_or(room, |w| (w * self.scale).min(room));
+        let at = Rect::from_min_size(ui.max_rect().min + vec2(super::frame::inset(frame.align, width, room), 0.0), vec2(width, f32::INFINITY));
+        let mut inner = ui.new_child(egui::UiBuilder::new().max_rect(at).id_salt("player"));
+        let high = frame.height.map(|h| h * self.scale);
         let playing = self.embeds.plays(source);
         let html = matches!(plays, Some(WebPage::Html { .. }));
-        egui::Frame::new().fill(inks.code_bg).corner_radius(CornerRadius::same(8)).inner_margin(8.0).show(ui, |ui| {
+        let card = egui::Frame::new().fill(inks.code_bg).corner_radius(CornerRadius::same(8)).inner_margin(8.0).show(&mut inner, |ui| {
+            let top = ui.cursor().top();
             ui.set_width(width - 16.0);
             ui.horizontal_wrapped(|ui| {
                 craft::ui::display::Icon::new(craft::ui::primitives::IconSpec::svg(IconId::new(icon))).show(ui);
@@ -1319,8 +1569,10 @@ impl Editor<'_> {
                 } else if html {
                     420.0
                 } else {
-                    ((width - 16.0) * 9.0 / 16.0).max(200.0)
+                    (width - 16.0) * 9.0 / 16.0
                 };
+                // What it was made high is all of the card.
+                let height = high.map_or(height, |high| (high - 8.0 - (ui.cursor().top() - top) - 8.0).max(60.0));
                 // On a sheet, it stays whole.
                 let height = height.min(self.paper.map_or(f32::INFINITY, |paper| (paper.tall() - 90.0).max(60.0)));
                 let rect = ui.allocate_exact_size(vec2(width - 16.0, height), Sense::hover()).0;
@@ -1329,8 +1581,13 @@ impl Editor<'_> {
                 if ui.clip_rect().contains_rect(rect) {
                     self.embeds.placed = Some(rect);
                 }
+            } else if let Some(high) = high {
+                ui.add_space((high - 16.0 - (ui.cursor().top() - top)).max(0.0));
             }
         });
+        let card = card.response.rect;
+        ui.allocate_rect(Rect::from_min_size(ui.max_rect().min, vec2(room, card.height())), Sense::hover());
+        self.state.shown = Some(card);
         ask
     }
 
@@ -1342,39 +1599,46 @@ impl Editor<'_> {
         let size = self.style.size;
         let edges = if self.reading { 0.0 } else { 16.0 };
         let room = (ui.max_rect().width() - edges).max(60.0);
+        let math = self.math_face(ui);
         let words = |ui: &Ui, text: &str, header: bool, width: f32| {
             let text = if header && !text.is_empty() { format!("**{text}**") } else { text.to_owned() };
-            ui.fonts_mut(|f| f.layout_job(super::panel::layout(&text, self.style, inks, width, true)))
+            let drawing = Drawing {
+                style: self.style,
+                inks,
+                width,
+                caret: None,
+                heights: &self.state.heights,
+                printing: false,
+                scale: self.scale,
+                math,
+                open: &self.state.open,
+                sizing: None,
+            };
+            page::cell(ui, &drawing, &text, width)
         };
-        let mut widths: Vec<f32> = (0..columns)
-            .map(|c| {
-                let widest = table.rows.iter().enumerate().map(|(r, row)| row.get(c).map_or(0.0, |t| words(ui, t, r == 0, f32::INFINITY).size().x));
-                (widest.fold(0.0, f32::max) + 18.0).clamp(56.0, room.max(56.0))
-            })
-            .collect();
-        let sum: f32 = widths.iter().sum();
-        let scale = if sum > room { room / sum } else { (room / sum).min(1.6) };
-        for w in &mut widths {
-            *w *= scale;
-        }
-        let origin = ui.max_rect().min;
+        // One put in the middle or at the right is as wide as its words: across the whole page it has nowhere to go.
+        let loose = !matches!(part.frame.align, None | Some(super::style::NoteAlign::Left));
+        let widths = column_widths(&table, room, loose, |text, header| words(ui, text, header, f32::INFINITY).0.size().x);
+        let total: f32 = widths.iter().sum();
+        let origin = ui.max_rect().min + vec2(super::frame::inset(part.frame.align, total, room), 0.0);
         let mut done = None;
         let mut next: Option<(usize, usize)> = None;
         let mut edit_table = None;
+        let mut aligned = None;
+        let hits = self.search.as_ref().map(|search| search.cells(self.text, &part.part.range)).unwrap_or_default();
         let mut y = origin.y;
-        let total: f32 = widths.iter().sum();
         let mut tops = Vec::with_capacity(table.rows.len());
         for (r, row) in table.rows.iter().enumerate() {
             let galleys: Vec<_> =
                 widths.iter().enumerate().map(|(c, w)| words(ui, row.get(c).map_or("", String::as_str), r == 0, (w - 16.0).max(10.0))).collect();
-            let height = galleys.iter().map(|g| g.size().y).fold(size * self.style.spacing, f32::max) + 8.0;
+            let height = galleys.iter().map(|(g, _)| g.size().y).fold(size * self.style.spacing, f32::max) + 8.0;
             let above = apart.get(r).copied().unwrap_or(0.0);
             if r == 0 && !table.rule.is_empty() && self.style.looks.table.background.is_none() {
                 ui.painter().rect_filled(Rect::from_min_size(pos2(origin.x, y), vec2(total, height)), CornerRadius::ZERO, inks.code_bg);
             }
             tops.push(y - origin.y);
             let mut x = origin.x;
-            for (c, galley) in galleys.into_iter().enumerate() {
+            for (c, (galley, maths)) in galleys.into_iter().enumerate() {
                 let rect = Rect::from_min_size(pos2(x, y + above), vec2(widths[c], height));
                 x += widths[c];
                 ui.painter().rect_stroke(rect, CornerRadius::ZERO, Stroke::new(1.0, inks.edge), egui::StrokeKind::Middle);
@@ -1423,7 +1687,10 @@ impl Editor<'_> {
                     }
                     continue;
                 }
-                ui.painter().galley(rect.min + vec2(8.0, 4.0), galley, inks.text);
+                for (_, now) in hits.iter().filter(|(at, _)| *at == (r, c)) {
+                    super::find::tint(ui, rect.shrink(1.0), *now, inks);
+                }
+                cell_words(ui, rect.min + vec2(8.0, 4.0), galley, &maths, inks);
                 if self.reading {
                     continue;
                 }
@@ -1436,15 +1703,11 @@ impl Editor<'_> {
                 if response.clicked() {
                     self.state.cell = Some(Cell { part: index, row: r, column: c, typed: shown, fresh: true });
                 }
-                Menu::context(tl!("Table"), &response).show(ui, |ui, _| {
-                    for (label, what) in
-                        [(tl!("Insert row below"), 0), (tl!("Insert column after"), 1), (tl!("Delete row"), 2), (tl!("Delete column"), 3)]
-                    {
-                        if MenuItem::new(label.to_string()).show(ui).ran {
-                            edit_table = Some((what, r, c));
-                        }
-                    }
-                });
+                let (to, what) = table_menu(ui, &response, part.frame.align);
+                if let Some(to) = to {
+                    aligned = super::frame::align(self.text, &BTreeSet::from([index]), to, room);
+                }
+                edit_table = what.map(|what| (what, r, c)).or(edit_table);
             }
             y += height;
         }
@@ -1479,7 +1742,10 @@ impl Editor<'_> {
             self.state.cell = None;
             changed = true;
         }
-        ui.allocate_rect(Rect::from_min_max(origin, pos2(origin.x + total, y)), Sense::hover());
+        ui.allocate_rect(Rect::from_min_max(ui.max_rect().min, pos2(origin.x + total, y)), Sense::hover());
+        if let Some(text) = aligned {
+            return Some(Ask::Text(text));
+        }
         changed.then(|| {
             let mut text = self.text.clone();
             text.replace_range(part.part.range.clone(), &table.write());
@@ -1524,6 +1790,7 @@ impl Editor<'_> {
         let pointer = ui.input(|i| i.pointer.latest_pos()).filter(|p| band.contains(*p) && ui.clip_rect().contains(*p));
         let over_page = pointer.filter(|p| ui.ctx().layer_id_at(*p).is_none_or(|l| l == ui.layer_id()));
         let of_keys = self.block_of_keys(ui.ctx(), page);
+        self.press_for_menu(ui, page, over_page, origin);
         let index = self
             .state
             .drag
@@ -1533,7 +1800,7 @@ impl Editor<'_> {
             .or(of_keys)?;
         let part = page.parts.get(index)?;
         let line = page.lines.get(part.lines.start)?;
-        let row = (line.bottom - line.top).min(self.style.size * self.style.spacing * 1.8).max(HANDLE);
+        let row = line.row().max(HANDLE);
         let y = origin.y + line.top + row.min(part.bottom - part.top) * 0.5;
         let slot = |n: f32| Rect::from_center_size(pos2(origin.x - GUTTER + 10.0 + n * HANDLE, y), vec2(HANDLE - 2.0, HANDLE + 2.0));
         let mut ask = None;
@@ -1589,16 +1856,45 @@ impl Editor<'_> {
         self.block_menu(ui, &grip, page, index).or(ask)
     }
 
-    /// The menu of block `index`, hung from its handle.
+    /// A right-click on a block opens its menu there. The cells of a table have one of their own.
+    fn press_for_menu(&mut self, ui: &Ui, page: &Page, over_page: Option<egui::Pos2>, origin: egui::Pos2) {
+        let Some(at) = over_page.filter(|at| at.x >= origin.x - 4.0 && ui.input(|i| i.pointer.secondary_clicked())) else { return };
+        let on = page.parts.iter().position(|p| (p.top..=p.bottom).contains(&(at.y - origin.y)));
+        let Some((index, part)) = on.and_then(|n| Some((n, page.parts.get(n)?))) else { return };
+        if part.part.kind != Kind::Table || part.live {
+            (self.state.menu, self.state.menu_at) = (Some(index), Some(at));
+        }
+    }
+
+    /// The menu of block `index`, hung from its handle, or from where it was asked for.
     fn block_menu(&mut self, ui: &mut Ui, grip: &Response, page: &Page, index: usize) -> Option<Ask> {
         let was = self.state.menu.is_some();
         let by_keys = grip.has_focus() && ui.input(|i| i.modifiers.shift && i.key_pressed(egui::Key::F10));
+        if grip.secondary_clicked() || by_keys {
+            self.state.menu_at = None;
+        }
         let mut open = was || grip.secondary_clicked() || by_keys;
         let part = page.parts.get(index)?;
         let kind = &part.part.kind;
         let turns = blocks::can_turn(kind);
         let mut ask = None;
-        Menu::new(tl!("Block").to_string()).opened_by(grip, Trigger::Context).open(Bind::bound(&mut open)).show(ui, |ui, _| {
+        let menu = Menu::new(tl!("Block").to_string()).opened_by(grip, Trigger::Context);
+        let menu = match self.state.menu_at {
+            Some(at) => menu.anchor(craft::ui::contract::overlay::Anchor::Point(at)),
+            None => menu,
+        };
+        menu.open(Bind::bound(&mut open)).show(ui, |ui, _| {
+            if let Some(aligned) = self.align_rows(ui, page, index) {
+                ask = Some(aligned);
+            }
+            if let Some(sized) = self.size_rows(ui, page, index) {
+                ask = Some(sized);
+            }
+            if matches!(kind, Kind::Code { live: false, .. })
+                && MenuItem::new(tl!("Language of the code…")).icon(IconId::new("languages")).show(ui).ran
+            {
+                self.state.language = Some(super::language::LanguageCard::of(index));
+            }
             if turns {
                 Menu::submenu_row(ui, tl!("Turn into"), |ui, _| {
                     for block in TURNS {
@@ -1641,6 +1937,9 @@ impl Editor<'_> {
             self.choose(ui, self.state.picked.clone());
         }
         self.state.menu = open.then_some(index);
+        if !open {
+            self.state.menu_at = None;
+        }
         ask
     }
 
@@ -1685,6 +1984,7 @@ impl Editor<'_> {
                             ("text_strikethrough", tl!("Strikethrough"), Wrap::Strike),
                             ("highlighter", tl!("Highlight"), Wrap::Highlight),
                             ("code-xml", tl!("Code"), Wrap::Code),
+                            ("text_superscript", tl!("Inline equation"), Wrap::Math),
                             ("link", tl!("Link"), Wrap::Link),
                         ] {
                             if IconButton::new(IconId::new(icon)).label(label).show(ui).clicked() {

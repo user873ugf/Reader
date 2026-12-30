@@ -211,5 +211,4 @@ to 16 and directory entries to 32,768. Cyclic includes are skipped.
   names Adobe as author, except a font under OFL-1.1 alone. The Adobe non-visual data allowed is the
   closed list in `xtask/src/assets.rs` (`adobe_data = true`). `cargo xtask demo-pdf` fails if the PDF
   embeds a font that is not an `ATTRIBUTION.toml` entry.
-- `docs/brand/placeholder-mark.svg` is a generic placeholder mark (`MIT OR Apache-2.0`) until the
-  new project has its own logo.
+- `docs/brand/logo.svg` is the program's logo (`MIT OR Apache-2.0`), the drawing of `assets/app-icon/myapp.svg`.

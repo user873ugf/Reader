@@ -784,6 +784,8 @@ impl MyAppApp {
             "edit.attach" => self.attach_file_dialog(),
             "edit.undo" => self.undo(ctx),
             "edit.redo" => self.redo(ctx),
+            #[cfg(not(target_arch = "wasm32"))]
+            "edit.find" if self.notes.has_keys(ctx) => self.notes.open_find(),
             "edit.find" => {
                 if let Some(i) = active {
                     self.views[i].open_find();

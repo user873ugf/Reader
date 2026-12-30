@@ -20,11 +20,19 @@ use crate::MyAppApp;
 pub mod blocks;
 pub mod cite;
 pub mod cite_look;
+pub mod code;
 #[cfg(not(target_arch = "wasm32"))]
 pub(crate) mod editor;
 #[cfg(not(target_arch = "wasm32"))]
 pub mod embeds;
+#[cfg(not(target_arch = "wasm32"))]
+mod equation;
 pub mod export;
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) mod find;
+pub mod frame;
+#[cfg(not(target_arch = "wasm32"))]
+mod language;
 pub mod markdown;
 #[cfg(not(target_arch = "wasm32"))]
 mod page;
@@ -36,6 +44,8 @@ mod pick;
 pub(crate) mod print;
 #[cfg(not(target_arch = "wasm32"))]
 mod sheets;
+#[cfg(not(target_arch = "wasm32"))]
+mod size;
 pub mod style;
 
 pub use style::NotesStyle;
@@ -140,6 +150,12 @@ pub struct Notes {
     pub(crate) left: Option<cite::Left>,
     #[cfg(not(target_arch = "wasm32"))]
     pub(crate) editor: editor::State,
+    /// The search in the note, while its bar is open.
+    #[cfg(not(target_arch = "wasm32"))]
+    pub(crate) search: Option<find::NoteFind>,
+    /// The pass the panel was last drawn in while the note was what the person last pressed.
+    #[cfg(not(target_arch = "wasm32"))]
+    pub(crate) used: Option<u64>,
     /// The videos and pages that play in the note.
     #[cfg(not(target_arch = "wasm32"))]
     pub embeds: embeds::Embeds,
@@ -175,6 +191,10 @@ impl Notes {
             left: None,
             #[cfg(not(target_arch = "wasm32"))]
             editor: editor::State::default(),
+            #[cfg(not(target_arch = "wasm32"))]
+            search: None,
+            #[cfg(not(target_arch = "wasm32"))]
+            used: None,
             #[cfg(not(target_arch = "wasm32"))]
             embeds: embeds::Embeds::default(),
             export_citations: true,
@@ -213,6 +233,17 @@ impl Notes {
                 self.zoom = (self.zoom * by).clamp(*Self::ZOOMS.start(), *Self::ZOOMS.end());
             }
         }
+    }
+
+    /// Whether the keys mean the note rather than the book: the note has them, or was what the person last pressed.
+    pub(crate) fn has_keys(&self, ctx: &egui::Context) -> bool {
+        let shown = self.used.is_some_and(|pass| ctx.cumulative_pass_nr().saturating_sub(pass) <= 2);
+        self.open.as_ref().is_some_and(OpenNote::ready) && (shown || ctx.memory(|m| m.focused()).is_some_and(panel::has_keys))
+    }
+
+    /// Opens the note's find bar, or gives it the keys.
+    pub(crate) fn open_find(&mut self) {
+        self.search.get_or_insert_default().open();
     }
 
     fn step_zoom(&mut self, larger: bool) {
@@ -758,6 +789,16 @@ impl MyAppApp {
         Vec::new()
     }
 
+    /// What is looked for in the note, how often it is there and which one is current (from 1).
+    fn note_find(&self) -> serde_json::Value {
+        #[cfg(not(target_arch = "wasm32"))]
+        if let Some(find) = &self.notes.search {
+            let current = find.matches.current().map(|n| n + 1);
+            return serde_json::json!({ "query": find.query, "matches": find.matches.len(), "current": current });
+        }
+        serde_json::Value::Null
+    }
+
     /// `ui.state`'s `notes`.
     pub fn notes_state(&self) -> serde_json::Value {
         let open = self.notes.open.as_ref();
@@ -779,10 +820,14 @@ impl MyAppApp {
             "selection": self.notes.selection,
             "templates": style::templates(&self.notes.templates).map(|t| t.name).collect::<Vec<_>>(),
             "pages": self.note_pages(),
+            "find": self.note_find(),
         })
     }
 
-    /// `ui.set`'s notes keys: `note_text` (the whole note), `note_block` (a "/" block put at the end), `note_reading`
+    /// `ui.set`'s notes keys: `note_text` (the whole note), `note_block` (a "/" block put at the end), `note_align` (a block's
+    /// number, from 1, and left, center, right or justify: `3 center`), `note_frame` (a block's number and its size in points,
+    /// `3 480x300`, `3 480` or `3 own`), `note_code_language` (`3 rust`, `3 auto`), `note_new_page` (after the block of that
+    /// number, in a note divided into pages), `note_find` (looks for words in the note; none shuts the bar), `note_reading`
     /// (true or false), `note_follow` (goes to the words of the note's nth citation), `note_size`, `note_spacing`, `note_width`, `note_margin` (the share of the panel free at each side), `note_cite_look` and `note_cite_colours` (how
     /// citations look), `note_title` (the note's name, and its file's), `note_folder` (where new notes go), `note_font` (a family installed on this computer), `note_mono`, `note_quote` (the selected text, quoted),
     /// `note_zoom`, `note_selection` (the colour of what is chosen), `note_style` (any part of the look, as JSON), `note_template`
@@ -806,12 +851,39 @@ impl MyAppApp {
                     open.caret = None;
                 } else {
                     let block = markdown::Block::parse(value).ok_or(
-                        "note_block must be one of text, heading1, heading2, heading3, bullets, numbers, tasks, quote, callout, toggle, code, table, divider, page_break, formula, picture, picture_link, video, youtube, embed, html",
+                        "note_block must be one of text, heading1, heading2, heading3, bullets, numbers, tasks, quote, callout, toggle, code, table, divider, page_break, formula, inline_formula, picture, picture_link, video, youtube, embed, html",
                     )?;
+                    if block == markdown::Block::PageBreak && !self.notes.style.breaks {
+                        return Err("note_block: the note runs on; divide it into pages first (note_style {\"breaks\": true})".into());
+                    }
                     let end = open.text.chars().count();
                     open.text = markdown::insert_block(&open.text, end, None, block).text;
                 }
                 self.note_changed(now);
+            }
+            "note_align" | "note_frame" | "note_code_language" | "note_new_page" => {
+                let style = self.notes.style;
+                let open = self.notes.open.as_mut().filter(|o| o.ready()).ok_or(format!("{key}: open a book and the Notes panel first"))?;
+                open.text = block_changed(&open.text, key, value, &style)?;
+                self.note_changed(now);
+            }
+            // The words looked for in the note; none shuts the find bar.
+            #[cfg(not(target_arch = "wasm32"))]
+            "note_find" => {
+                if value.is_empty() {
+                    self.notes.search = None;
+                } else {
+                    let text = self
+                        .notes
+                        .open
+                        .as_ref()
+                        .filter(|o| o.ready())
+                        .map(|o| o.text.clone())
+                        .ok_or("note_find: open a book and the Notes panel first")?;
+                    let find = self.notes.search.get_or_insert_default();
+                    find.ask(value);
+                    find.refresh(&text, None);
+                }
             }
             // The folder new notes go to; empty for the usual one.
             "note_folder" => self.set_notes_folder((!value.is_empty()).then(|| PathBuf::from(value)))?,
@@ -874,6 +946,52 @@ impl MyAppApp {
             _ => return Err(format!("unknown option {key}")),
         }
         Ok(())
+    }
+}
+
+/// The note `text` with the block `value` begins with the number of changed as `key` says, for [`MyAppApp::set_notes_option`].
+fn block_changed(text: &str, key: &str, value: &str, style: &NotesStyle) -> Result<String, String> {
+    let (number, asked) = value.trim().split_once(' ').unwrap_or((value.trim(), ""));
+    let parts = blocks::parts(text);
+    let index = number.parse::<usize>().ok().and_then(|n| n.checked_sub(1)).filter(|n| *n < parts.len());
+    let index = index.ok_or(format!("{key} must begin with a block's number, from 1 to {}", parts.len()))?;
+    let (part, only) = (&parts[index], std::collections::BTreeSet::from([index]));
+    let refused = || format!("{key}: block {number} takes no such change");
+    match key {
+        "note_align" => {
+            let to = frame::named(asked).ok_or("note_align must end in left, center, right or justify")?;
+            if !frame::alignments(&part.kind).contains(&to) {
+                return Err(refused());
+            }
+            frame::align(text, &only, to, style.width).ok_or_else(refused)
+        }
+        "note_frame" => {
+            let (wide, tall) = frame::sides(&part.kind);
+            let side = |s: &str, least: f32| {
+                s.parse::<f32>().ok().filter(|n| (least..=5000.0).contains(n)).ok_or("note_frame must end in a size such as 480x300 or 480, or own")
+            };
+            let (width, height) = match asked.split_once('x') {
+                _ if asked == "own" => (None, None),
+                Some((w, h)) => (Some(side(w, frame::SMALLEST[0])?), Some(side(h, frame::SMALLEST[1])?)),
+                None => (Some(side(asked, frame::SMALLEST[0])?), None),
+            };
+            if !wide || (height.is_some() && !tall) {
+                return Err(refused());
+            }
+            frame::resize(text, &only, width, height).ok_or_else(refused)
+        }
+        "note_code_language" => {
+            let name = match asked {
+                "auto" => None,
+                said => Some(code::named(said).ok_or("note_code_language: there are no colours for that language")?),
+            };
+            let new = blocks::in_language(&text[part.range.clone()], name.map(code::written).as_deref()).ok_or_else(refused)?;
+            let mut text = text.to_owned();
+            text.replace_range(part.range.clone(), &new);
+            Ok(text)
+        }
+        _ if !style.breaks => Err("note_new_page: the note runs on; divide it into pages first (note_style {\"breaks\": true})".into()),
+        _ => Ok(blocks::new_page(text, Some(markdown::char_of(text, part.range.end))).text),
     }
 }
 

@@ -157,16 +157,18 @@ fn part_at(text: &str, lines: &[Range<usize>], at: usize, line: &str) -> (Kind, 
     if let Some(info) = trimmed.strip_prefix("```") {
         // A block never closed runs to the end, as Markdown has it.
         let last = until(&|l| l.trim_start().starts_with("```")).unwrap_or(lines.len() - 1);
-        let mut words = info.split_whitespace();
+        // What it says of its place and size (`align=center`) is no language.
+        let mut words = info.split_whitespace().filter(|w| !w.contains('='));
         let language = words.next().unwrap_or_default().to_lowercase();
         let live = language == "html" && words.any(|w| w == "live");
         return (Kind::Code { language, live }, last);
     }
-    if let Some(rest) = trimmed.strip_prefix("$$") {
+    let bare = super::frame::bare(trimmed);
+    if let Some(rest) = bare.strip_prefix("$$") {
         if rest.trim_end().len() >= 2 && rest.trim_end().ends_with("$$") {
             return (Kind::Formula, at);
         }
-        if let Some(end) = until(&|l| l.trim_end().ends_with("$$")) {
+        if let Some(end) = until(&|l| super::frame::bare(l).trim_end().ends_with("$$")) {
             return (Kind::Formula, end);
         }
     }
@@ -261,13 +263,14 @@ fn unquote(line: &str) -> &str {
 
 /// The inside of a code block or a formula, without its fences.
 pub fn inside(text: &str) -> String {
-    let trimmed = text.trim();
+    let fenced = text.trim_start().starts_with("```");
+    let trimmed = if fenced { text.trim() } else { super::frame::bare(text.trim()) };
     if let Some(one) = trimmed.strip_prefix("$$").and_then(|t| t.strip_suffix("$$"))
         && !one.contains('\n')
     {
         return one.trim().to_owned();
     }
-    let mut lines: Vec<&str> = text.split('\n').collect();
+    let mut lines: Vec<&str> = if fenced { text } else { trimmed }.split('\n').collect();
     lines.remove(0);
     if lines.last().is_some_and(|l| l.trim_start().starts_with("```") || l.trim_end().ends_with("$$")) {
         let last = lines.pop().unwrap_or_default();
@@ -279,13 +282,36 @@ pub fn inside(text: &str) -> String {
     lines.join("\n")
 }
 
+/// The block of code `source` said to be in `language`, or in none; `None` for another block.
+pub fn in_language(source: &str, language: Option<&str>) -> Option<String> {
+    let (first, rest) = source.split_once('\n').unwrap_or((source, ""));
+    let fence = first.trim_start();
+    let marks = fence.len() - fence.trim_start_matches('`').len();
+    if marks < 3 {
+        return None;
+    }
+    let lead = &first[..first.len() - fence.len() + marks];
+    let mut kept = fence[marks..].split_whitespace().peekable();
+    _ = kept.next_if(|word| !word.contains('='));
+    let words: Vec<&str> = language.into_iter().chain(kept).collect();
+    let break_after = if source.contains('\n') { "\n" } else { "" };
+    Some(format!("{lead}{}{break_after}{rest}", words.join(" ")))
+}
+
+/// A page begun after the block that char `caret` is in, or at the end of the note: what follows goes on it, after the caret.
+pub fn new_page(text: &str, caret: Option<usize>) -> Edited {
+    let at = caret.map_or(text.len(), |caret| markdown::byte_of(text, caret));
+    let end = parts(text).into_iter().find(|p| (p.range.start..=p.range.end).contains(&at)).map_or(text.len(), |p| p.range.end);
+    markdown::insert_block(text, markdown::char_of(text, end), None, Block::PageBreak)
+}
+
 const PICTURES: [&str; 9] = ["png", "jpg", "jpeg", "gif", "webp", "bmp", "tif", "tiff", "svg"];
 const VIDEOS: [&str; 6] = ["mp4", "webm", "ogv", "mov", "mkv", "m4v"];
 const SOUNDS: [&str; 7] = ["mp3", "wav", "m4a", "ogg", "flac", "3gp", "opus"];
 
 /// The embed `line` holds and nothing else: `![…](…)`, `![[…]]` or an `<iframe>`.
 pub fn embed(line: &str) -> Option<Embed> {
-    let line = line.trim();
+    let line = super::frame::bare(line.trim());
     if let Some(inner) = line.strip_prefix("![[").and_then(|l| l.strip_suffix("]]")) {
         if inner.contains("]]") {
             return None;
@@ -558,6 +584,7 @@ pub fn turned(text: &str, at: usize, to: Block) -> Option<Edited> {
         Block::Table
         | Block::Divider
         | Block::PageBreak
+        | Block::InlineFormula
         | Block::Picture
         | Block::PictureLink
         | Block::Video

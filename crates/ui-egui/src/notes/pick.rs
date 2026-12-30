@@ -178,7 +178,10 @@ impl Editor<'_> {
         }
         let rect_of = |n: &usize| {
             let part = page.parts.get(*n)?;
-            Some(Rect::from_min_max(origin + vec2(-6.0, part.top), origin + vec2(width + 6.0, part.bottom.max(part.top + 4.0))))
+            let (first, last) = (page.lines.get(part.lines.start)?, page.lines.get(part.lines.end.checked_sub(1)?)?);
+            // The room a heading keeps above it is no part of the colour, so the words stand in its middle.
+            let top = part.top.max(first.top - (part.bottom - last.bottom).max(0.0));
+            Some(Rect::from_min_max(origin + vec2(-6.0, top), origin + vec2(width + 6.0, part.bottom.max(part.top + 4.0))))
         };
         if let Some(first) = self.state.picked.first().and_then(rect_of) {
             // The one thing that has the keys for all of them, and says how many there are.
@@ -191,8 +194,13 @@ impl Editor<'_> {
                 let filter = egui::EventFilter { tab: false, horizontal_arrows: true, vertical_arrows: true, escape: true };
                 ui.memory_mut(|m| m.set_focus_lock_filter(picked_id(), filter));
             } else if ui.is_enabled() && ui.memory(|m| m.has_focus(editor_id())) {
-                // The caret is back in the words.
-                self.state.picked.clear();
+                if ui.input(|i| i.pointer.secondary_down() || i.pointer.secondary_clicked()) {
+                    // A right-click asks for the menu of what is chosen: the words, which it was on, give the keys back.
+                    ui.memory_mut(|m| m.request_focus(picked_id()));
+                } else {
+                    // The caret is back in the words.
+                    self.state.picked.clear();
+                }
             }
         }
         for rect in self.state.picked.iter().filter_map(rect_of).filter(|r| r.intersects(ui.clip_rect())) {

@@ -101,6 +101,11 @@ pub(super) fn cut_up(page: &Page, tables: &HashMap<usize, Vec<f32>>, text: &str,
             continue;
         }
         if part.part.kind == Kind::PageBreak {
+            if forced {
+                // One break right after another: the page between them has nothing on it.
+                let top = part.top + down;
+                out.push(Piece { top, bottom: top, start: part.part.range.start, lead: 0.0, breaks: true, forced: true, blank: false });
+            }
             (forced, above) = (true, part.bottom + down);
             continue;
         }

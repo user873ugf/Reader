@@ -5,9 +5,8 @@ use craft::ui::patterns::form_dialogs::{AboutImage, AboutInfo, AboutLink, AboutT
 
 use crate::MyAppApp;
 
-/// The brand mark (PLACEHOLDER until the new project has its own logo); the framework draws it through its
-/// SVG picture.
-const MARK: &[u8] = include_bytes!("../../../../docs/brand/placeholder-mark.svg");
+/// The program's logo; the framework draws it through its SVG picture.
+const MARK: &[u8] = include_bytes!("../../../../docs/brand/logo.svg");
 
 /// The address of the About window's Copy button. The framework's link row reports an activated link's
 /// address and the app acts on it; this one is no web address, so it is never opened.

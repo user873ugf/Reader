@@ -1,13 +1,14 @@
-# MyApp app icon (placeholder)
+# MyApp app icon
 
-<img src="myapp-small.svg" alt="MyApp app icon: a generic page on a blue tile" width="128">
+<img src="myapp-small.svg" alt="MyApp app icon: a white ring between two quarter arcs, on black" width="128">
 
-**PLACEHOLDER.** These icons are generic stand-ins (a white page on a blue rounded tile) until the new
-project has its own artwork. They contain no artwork from any earlier project.
+The program's logo: a white ring between two quarter arcs, on a black ground. The project's owner supplied it as a
+1024 px picture; `myapp.svg` draws the same shapes as vectors. `docs/brand/logo.svg` is the same drawing for the About
+window.
 
-**Tile:** `viewBox="0 0 512 512"`, a rounded square with `rx=112`. Windows and Linux icons use the
-full-bleed tile. macOS icons put it on Apple's grid (an 824 px body centred on a transparent 1024 px
-canvas). The nightly variants use a darker blue tile.
+**Ground:** `viewBox="0 0 512 512"`, a full-bleed black square. Windows and Linux icons use it as it is. macOS icons put
+it on Apple's grid (an 824 px body with round corners, centred on a transparent 1024 px canvas). The nightly variants
+have a grey ground.
 
 Licence: [LICENSE.txt](LICENSE.txt) (`MIT OR Apache-2.0`, like the repo).
 
@@ -21,7 +22,7 @@ Licence: [LICENSE.txt](LICENSE.txt) (`MIT OR Apache-2.0`, like the repo).
 | `myapp.icns` | macOS icon |
 | `myapp.ico` | Windows icon (16–256 px), embedded in `myapp.exe` by `apps/myapp/build.rs` |
 | `myapp-nightly-1024.png`, `myapp-nightly.png`, `myapp-nightly.ico`, `myapp-nightly.icns` | nightly-channel variants |
-| `myapp-document.svg` | Windows PDF file icon master: a page outline with a coloured band |
+| `myapp-document.svg` | Windows PDF file icon master: a page outline that carries the logo |
 | `myapp-document.ico` | Windows PDF file icon (16–256 px), embedded as resource 2 in `myapp.exe` |
 | `hicolor/<n>x<n>/apps/com.example.myapp.png` | Linux hicolor theme, 16–512 px; the 256 px one is the runtime icon on Windows and Linux |
 | `hicolor/scalable/apps/com.example.myapp.svg` | Linux scalable icon (copy of the master) |
@@ -33,9 +34,9 @@ reader; the app keeps resource 1. The document icon is covered by [LICENSE-docum
 
 ## Regenerate
 
-When the real artwork exists, replace `myapp.svg` and `myapp-document.svg` and run:
+After a change to `myapp.svg` or `myapp-document.svg`, run:
 
 ```sh
-packaging/icons.sh        # needs resvg and python3; iconutil (macOS) for the .icns
+packaging/icons.sh        # needs resvg and python3
 cargo xtask assets        # then update the sha256 values in ATTRIBUTION.toml and run with --write
 ```

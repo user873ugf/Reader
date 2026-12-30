@@ -269,6 +269,14 @@ fn inline_spans(text: &str, at: usize, base: Look, out: &mut Vec<Span>) {
             plain = i;
             continue;
         }
+        // Where a block stands and how large it is, in a comment behind it.
+        if let Some((comment, _)) = rest.starts_with("<!--").then(|| super::frame::comment(rest)).flatten().filter(|(at, _)| at.start == 0) {
+            flush(plain, i, out);
+            out.push(Span { range: at + i..at + i + comment.end, look: Look { mark: true, tag: true, ..base } });
+            i += comment.end;
+            plain = i;
+            continue;
+        }
         // $x$: a formula, not two prices ("$5 and $6").
         if let Some(inner) = math_at(rest) {
             flush(plain, i, out);
@@ -409,7 +417,7 @@ fn math_at(text: &str) -> Option<usize> {
     if after.starts_with(|c: char| c.is_whitespace() || c == '$') {
         return None;
     }
-    let inner = after.find('$')?;
+    let inner = after.match_indices('$').map(|(at, _)| at).find(|at| after[..*at].bytes().rev().take_while(|b| *b == b'\\').count() % 2 == 0)?;
     let next = after[inner + 1..].chars().next();
     (inner > 0 && !after[..inner].ends_with(char::is_whitespace) && !after[..inner].contains('\n') && !next.is_some_and(|c| c.is_ascii_digit()))
         .then_some(inner)
@@ -545,7 +553,7 @@ pub(super) struct Aligned {
 
 /// The alignment of `line`, whose tag is around all of its words.
 pub(super) fn aligned(line: &str) -> Option<Aligned> {
-    let from = line_marks(line);
+    let from = own_marks(line);
     let tag = tag_at(&line[from..])?;
     let Gives::Align(align) = tag.gives else { return None };
     let (start, end) = (from + tag.open, from + tag.open + tag.inner);
@@ -554,7 +562,16 @@ pub(super) fn aligned(line: &str) -> Option<Aligned> {
 
 /// Where the words of `line` start and end: past its own marks and the tag of its alignment.
 pub(super) fn words_in(line: &str) -> Range<usize> {
-    aligned(line).map_or_else(|| line_marks(line).min(line.len())..line.len(), |a| a.start..a.end)
+    aligned(line).map_or_else(|| own_marks(line)..line.len(), |a| a.start..a.end)
+}
+
+/// The bytes of `line` before its words: its marks, and for the first line of a box all that is before its title.
+fn own_marks(line: &str) -> usize {
+    let marks = match classify(line) {
+        Line::Callout => super::blocks::callout_head(line).map_or(line.len(), |head| head.title.start),
+        _ => line_marks(line),
+    };
+    marks.min(line.len())
 }
 
 /// The tags in `line`, each with where it starts.
@@ -565,6 +582,7 @@ fn tags(line: &str) -> Vec<(usize, Tag)> {
 /// Where the tags that never show are in `line`.
 pub(super) fn hidden_tags(line: &str) -> Vec<Range<usize>> {
     let mut out: Vec<_> = tags(line).iter().flat_map(|(at, t)| [*at..at + t.open, at + t.open + t.inner..at + t.open + t.inner + t.close]).collect();
+    out.extend(super::frame::comment(line).map(|(at, _)| at));
     out.sort_by_key(|r| r.start);
     out
 }
@@ -690,13 +708,15 @@ pub fn align(text: &str, anchor: usize, caret: usize, to: Option<NoteAlign>) -> 
     each_line(text, anchor, caret, |line| {
         let fits = match classify(line) {
             Line::Blank => one,
-            Line::Rule | Line::TableRow | Line::Callout | Line::Fence | Line::Code => false,
+            Line::Rule | Line::TableRow | Line::Fence | Line::Code => false,
+            // A box without a title has nothing there to align.
+            Line::Callout => !line[own_marks(line)..].trim().is_empty(),
             _ => true,
         };
         if !fits {
             return None;
         }
-        let (marks, words) = (&line[..line_marks(line).min(line.len())], &line[words_in(line)]);
+        let (marks, words) = (&line[..own_marks(line)], &line[words_in(line)]);
         let name = match to {
             None => return Some((format!("{marks}{words}"), marks.len())),
             Some(NoteAlign::Left) => "left",
@@ -748,6 +768,8 @@ pub enum Block {
     /// A box whose text folds away under its title.
     Toggle,
     Formula,
+    /// An equation among the words of a line.
+    InlineFormula,
     /// A picture of this computer, copied beside the note.
     Picture,
     /// A picture at an address.
@@ -760,7 +782,7 @@ pub enum Block {
 }
 
 impl Block {
-    pub const ALL: [Block; 21] = [
+    pub const ALL: [Block; 22] = [
         Block::Text,
         Block::Heading1,
         Block::Heading2,
@@ -776,6 +798,7 @@ impl Block {
         Block::Divider,
         Block::PageBreak,
         Block::Formula,
+        Block::InlineFormula,
         Block::Picture,
         Block::PictureLink,
         Block::Video,
@@ -801,7 +824,8 @@ impl Block {
             Block::Divider => "Divider",
             Block::PageBreak => "Page break",
             Block::Toggle => "Foldable box",
-            Block::Formula => "Formula",
+            Block::Formula => "Block equation",
+            Block::InlineFormula => "Inline equation",
             Block::Picture => "Picture from this computer",
             Block::PictureLink => "Picture from a link",
             Block::Video => "Video from this computer",
@@ -829,6 +853,7 @@ impl Block {
             Block::PageBreak => "page_break",
             Block::Toggle => "toggle",
             Block::Formula => "formula",
+            Block::InlineFormula => "inline_formula",
             Block::Picture => "picture",
             Block::PictureLink => "picture_link",
             Block::Video => "video",
@@ -858,6 +883,7 @@ impl Block {
             Block::Divider => "minus",
             Block::PageBreak => "file-plus-2",
             Block::Formula => "fx",
+            Block::InlineFormula => "text_superscript",
             Block::Picture => "image-plus",
             Block::PictureLink => "image",
             Block::Embed => "globe",
@@ -884,6 +910,7 @@ impl Block {
             Block::PageBreak => ("<div style=\"page-break-after: always;\"></div>\n", 46),
             Block::Toggle => ("> [!note]- \n> ", 11),
             Block::Formula => ("$$\n\n$$", 3),
+            Block::InlineFormula => ("$x$", 2),
             Block::Picture | Block::PictureLink | Block::Video | Block::YouTube => ("![]()", 4),
             Block::Embed => ("<iframe src=\"\"></iframe>", 13),
             Block::Html => ("```html live\n\n```", 13),
@@ -932,6 +959,11 @@ pub fn insert_block(text: &str, caret: usize, replace: Option<Range<usize>>, blo
         text.replace_range(start..end, "");
         at = start;
     }
+    if block == Block::InlineFormula {
+        // It goes among the words, its first letter chosen to be typed over.
+        text.insert_str(at, block.text().0);
+        return edited(text, at + 1, at + 2);
+    }
     let line = line_around(&text, at);
     let (insert, caret_in) = block.text();
     let (start, prefix) = if text[line.clone()].trim().is_empty() {
@@ -955,6 +987,8 @@ pub enum Wrap {
     Strike,
     Highlight,
     Code,
+    /// An equation, written in LaTeX.
+    Math,
     /// The text's colour.
     Color([u8; 3]),
     /// The colour behind the text.
@@ -974,6 +1008,7 @@ impl Wrap {
             Wrap::Strike => ("~~".into(), "~~".into()),
             Wrap::Highlight => ("==".into(), "==".into()),
             Wrap::Code => ("`".into(), "`".into()),
+            Wrap::Math => ("$".into(), "$".into()),
             Wrap::Color([r, g, b]) => (format!("<span style=\"color:#{r:02x}{g:02x}{b:02x}\">"), "</span>".into()),
             Wrap::Back([r, g, b]) => (format!("<mark style=\"background:#{r:02x}{g:02x}{b:02x}\">"), "</mark>".into()),
             Wrap::Size(size) => (format!("<span style=\"font-size:{}em\">", f32::from(size) / 100.0), "</span>".into()),
@@ -987,6 +1022,9 @@ impl Wrap {
 pub fn wrap(text: &str, anchor: usize, caret: usize, wrap: Wrap) -> Edited {
     let (from, to) = (byte_of(text, anchor.min(caret)), byte_of(text, anchor.max(caret)));
     let mut pieces = if wrap == Wrap::Link { Vec::new() } else { words_of_lines(text, from, to) };
+    if wrap == Wrap::Math && from == to {
+        return insert_block(text, caret, None, Block::InlineFormula);
+    }
     if pieces.is_empty() {
         let (open, close) = wrap.marks();
         let out = format!("{}{open}{}{close}{}", &text[..from], &text[from..to], &text[to..]);
@@ -1163,7 +1201,7 @@ pub fn link_under(text: &str, at: usize) -> Option<LinkTo> {
 /// of them have it: the toolbar's heading and list buttons.
 pub fn toggle_line(text: &str, anchor: usize, caret: usize, block: Block) -> Edited {
     let (insert, _) = block.text();
-    if insert.contains('\n') {
+    if insert.contains('\n') || block == Block::InlineFormula {
         return insert_block(text, caret, None, block);
     }
     let lines = lines_of(text, anchor, caret);
@@ -1262,7 +1300,10 @@ pub fn slash_query(text: &str, caret: usize) -> Option<(Range<usize>, String)> {
 /// The blocks whose label (or id) holds `query`, ignoring case: the "/" menu's rows.
 pub fn matching_blocks(query: &str, label: impl Fn(Block) -> String) -> Vec<Block> {
     let query = query.to_lowercase();
-    Block::ALL.into_iter().filter(|b| query.is_empty() || label(*b).to_lowercase().contains(&query) || b.id().contains(&query)).collect()
+    // What an equation is asked for as, too.
+    let maths = |b: Block| matches!(b, Block::Formula | Block::InlineFormula) && ["latex", "math"].iter().any(|word| word.starts_with(&query));
+    let named = |b: Block| label(b).to_lowercase().contains(&query) || b.id().contains(&query) || maths(b);
+    Block::ALL.into_iter().filter(|b| query.is_empty() || named(*b)).collect()
 }
 
 /// `text` with task `line` (0-based) checked or unchecked: the reading view's check boxes.

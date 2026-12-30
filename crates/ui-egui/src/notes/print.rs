@@ -105,6 +105,8 @@ fn draw(asked: &Asked) -> Drawn {
                     state: &mut state,
                     embeds: &mut embeds,
                     chosen: None,
+                    search: None,
+                    scale: 1.0,
                     paper: None,
                     printing: Some((inks, &mut pictures)),
                 };
