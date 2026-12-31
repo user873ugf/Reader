@@ -14,7 +14,7 @@ myapp-edit = { workspace = true }
 myapp-fonts = { workspace = true }
 myapp-model = { workspace = true }
 serde = { workspace = true }
-skrifa = "0.44"
+skrifa = "0.47"
 
 [dev-dependencies]
 myapp-render = { workspace = true }
